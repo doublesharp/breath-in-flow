@@ -623,8 +623,6 @@
 <script setup lang="ts">
 import { chartColors } from './charts/chartColors';
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue';
-import { Capacitor } from '@capacitor/core';
-import { KeepAwake } from '@capacitor-community/keep-awake';
 import HrTachogram from './hrv/HrTachogram.vue';
 import SignalQualityIndicator from './hrv/SignalQualityIndicator.vue';
 import HrvMetricsDashboard from './hrv/HrvMetricsDashboard.vue';
@@ -635,6 +633,7 @@ import HrvTrends from './HrvTrends.vue';
 import LabInsights from './LabInsights.vue';
 import { ppgService, listCameras } from '../services/ppgService';
 import type { PPGCallbacks } from '../services/ppgService';
+import { setScreenAwake } from '../services/screenWake';
 import { soundService } from '../services/soundService';
 import { scgService } from '../services/scgService';
 import { sensorFusionService } from '../services/sensorFusion';
@@ -855,7 +854,7 @@ async function startSensor(protocol: MeasurementProtocol): Promise<MeasurementSt
           'No detected heart beats were received. Reposition the sensor and try again.';
         isMeasuring.value = false;
         showRecoveryActions.value = true;
-        void disableKeepAwake();
+        void setScreenAwake(false);
       }
     },
   });
@@ -1223,26 +1222,6 @@ function cancelPendingStart() {
   prepProtocol.value = null;
 }
 
-async function enableKeepAwake() {
-  if (Capacitor.isNativePlatform()) {
-    try {
-      await KeepAwake.keepAwake();
-    } catch {
-      /* ignore */
-    }
-  }
-}
-
-async function disableKeepAwake() {
-  if (Capacitor.isNativePlatform()) {
-    try {
-      await KeepAwake.allowSleep();
-    } catch {
-      /* ignore */
-    }
-  }
-}
-
 // A null protocol is a freeform capture that runs until it is stopped.
 async function startCapture(protocol: Protocol | null, generation: number) {
   selectedProtocol.value = protocol;
@@ -1279,11 +1258,11 @@ async function startCapture(protocol: Protocol | null, generation: number) {
   }
   captureStartedAt = performance.now();
   isMeasuring.value = true;
-  void enableKeepAwake();
+  void setScreenAwake(true);
 }
 
 function stopMeasurement() {
-  void disableKeepAwake();
+  void setScreenAwake(false);
   if (selectedSensor.value === 'dual') sensorFusionService.reset();
   const capturedSamples = measurementSession?.getResult().samples ?? [];
   const protocol = (selectedProtocol.value?.id as MeasurementProtocol | undefined) ?? 'freeform';
@@ -1331,7 +1310,7 @@ function interruptMeasurement() {
   const hasActiveSession = sessionState === 'starting' || sessionState === 'acquiring' || sessionState === 'measuring';
   if (!hasActiveSession && !isMeasuring.value) return;
 
-  void disableKeepAwake();
+  void setScreenAwake(false);
   if (selectedSensor.value === 'dual') sensorFusionService.reset();
   measurementSession?.interrupt(MEASUREMENT_INTERRUPTION_MESSAGE);
   measurementSession = null;
@@ -1539,7 +1518,7 @@ onUnmounted(() => {
     if (selectedSensor.value === 'dual') sensorFusionService.reset();
     measurementSession.interrupt('Measurement closed before completion.');
     measurementSession = null;
-    void disableKeepAwake();
+    void setScreenAwake(false);
   }
 });
 </script>

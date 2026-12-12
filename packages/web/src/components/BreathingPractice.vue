@@ -1166,8 +1166,6 @@
 
 <script setup lang="ts">
 import { ref, reactive, watch, inject, onMounted, onUnmounted, computed } from 'vue';
-import { Capacitor } from '@capacitor/core';
-import { KeepAwake } from '@capacitor-community/keep-awake';
 import BreathingVisualizer from './BreathingVisualizer.vue';
 import PatternSummary from './PatternSummary.vue';
 import SoundThemeSelector from './SoundThemeSelector.vue';
@@ -1198,6 +1196,7 @@ import {
   type TimerState,
   type UserGoal,
 } from '@breath-in-flow/shared';
+import { setScreenAwake } from '../services/screenWake';
 import { soundService } from '../services/soundService';
 import { ttsService } from '../services/ttsService';
 
@@ -1597,63 +1596,11 @@ const isToleranceExtendedHold = computed(() => {
   return mode === 'TOLERANCE';
 });
 
-const isNativePlatform = Capacitor.isNativePlatform();
-
-// Reconcile the latest desired state after each native operation. A lifecycle
-// sleep request can therefore overtake an in-flight keep-awake request safely.
-let keepAwakeDesired = false;
-let keepAwakeActive = false;
-let keepAwakeReconcilePromise: Promise<void> | null = null;
-
-function reconcileKeepAwake(): Promise<void> {
-  if (!isNativePlatform) return Promise.resolve();
-  if (keepAwakeReconcilePromise) return keepAwakeReconcilePromise;
-
-  let failedTarget: boolean | null = null;
-  const reconciliation = (async () => {
-    while (keepAwakeActive !== keepAwakeDesired) {
-      const targetAwake = keepAwakeDesired;
-      try {
-        if (targetAwake) await KeepAwake.keepAwake();
-        else await KeepAwake.allowSleep();
-        keepAwakeActive = targetAwake;
-      } catch (error) {
-        failedTarget = targetAwake;
-        console.warn(targetAwake ? 'KeepAwake.keepAwake failed' : 'KeepAwake.allowSleep failed', error);
-        break;
-      }
-    }
-  })();
-  keepAwakeReconcilePromise = reconciliation;
-  void reconciliation.finally(() => {
-    if (keepAwakeReconcilePromise !== reconciliation) return;
-    keepAwakeReconcilePromise = null;
-    if (keepAwakeActive !== keepAwakeDesired && keepAwakeDesired !== failedTarget) {
-      void reconcileKeepAwake();
-    }
-  });
-  return reconciliation;
-}
-
-function enableKeepAwake(): Promise<void> {
-  keepAwakeDesired = true;
-  return reconcileKeepAwake();
-}
-
-function allowSleep(): Promise<void> {
-  keepAwakeDesired = false;
-  return reconcileKeepAwake();
-}
-
 watch(
   () => ({ running: timer.isRunning.value, paused: timer.isPaused.value }),
   ({ running, paused }) => {
-    if (running && !paused) {
-      void enableKeepAwake();
-    } else {
-      ttsService.stop();
-      void allowSleep();
-    }
+    void setScreenAwake(running && !paused);
+    if (!running || paused) ttsService.stop();
   },
   { immediate: true }
 );
@@ -1674,7 +1621,7 @@ onUnmounted(() => {
   window.removeEventListener('keydown', handleKeydown);
   clearTimeout(notificationTimeout);
   document.body.style.overflow = bodyOverflowBeforeSession;
-  void allowSleep();
+  void setScreenAwake(false);
   // Stop all TTS watchers
   ttsWatchStopHandles.forEach((stop) => stop());
   soundService.setEnabled(false);

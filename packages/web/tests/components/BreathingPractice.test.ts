@@ -568,6 +568,27 @@ describe('BreathingPractice.vue', () => {
     }
   });
 
+  it('keeps the screen on during a session in a browser and lets it sleep while paused', async () => {
+    isNativePlatform.mockReturnValue(false);
+    const wrapper = mount(BreathingPractice, { global: { stubs: ['BreathingVisualizer'] } });
+    isRunning.value = true;
+    await flushPromises();
+    expect(keepAwakeMock).toHaveBeenCalledOnce();
+
+    timerIsPaused.value = true;
+    await flushPromises();
+    expect(allowSleepMock).toHaveBeenCalledOnce();
+
+    // A browser may refuse, for example while saving battery. The session goes on.
+    keepAwakeMock.mockRejectedValueOnce(new Error('Screen Wake Lock refused'));
+    timerIsPaused.value = false;
+    await flushPromises();
+    expect(keepAwakeMock).toHaveBeenCalledTimes(2);
+    expect(pauseMock).not.toHaveBeenCalled();
+    isRunning.value = false;
+    wrapper.unmount();
+  });
+
   it('reconciles to asleep when backgrounding occurs while keep-awake is still pending', async () => {
     let resolveKeepAwake!: () => void;
     keepAwakeMock.mockReturnValueOnce(

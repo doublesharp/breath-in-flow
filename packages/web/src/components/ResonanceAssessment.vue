@@ -584,8 +584,6 @@ export function buildAssessmentTrials(
 
 <script setup lang="ts">
 import { ref, reactive, computed, nextTick, onMounted, onUnmounted, shallowRef, watch } from 'vue';
-import { Capacitor } from '@capacitor/core';
-import { KeepAwake } from '@capacitor-community/keep-awake';
 import BreathingVisualizer from './BreathingVisualizer.vue';
 import HrOscillation from './hrv/HrOscillation.vue';
 import SignalQualityIndicator from './hrv/SignalQualityIndicator.vue';
@@ -621,6 +619,7 @@ import { sensorFusionService } from '../services/sensorFusion';
 import type { FusedIBISample } from '../services/sensorFusion';
 import { MeasurementSession, type MeasurementStartOutcome } from '../services/measurementSession';
 import { getPermissionDeniedMessage, requestSensorPermissions } from '../services/permissionService';
+import { setScreenAwake } from '../services/screenWake';
 import { soundService } from '../services/soundService';
 import { ttsService } from '../services/ttsService';
 import { scoreTrial, findSuggestedRate } from '../utils/assessmentScoring';
@@ -1002,28 +1001,6 @@ function stopSensorAndAnalyze() {
   }
 }
 
-// ======================== Keep Awake ========================
-
-async function enableKeepAwake() {
-  if (Capacitor.isNativePlatform()) {
-    try {
-      await KeepAwake.keepAwake();
-    } catch {
-      // best-effort
-    }
-  }
-}
-
-async function disableKeepAwake() {
-  if (Capacitor.isNativePlatform()) {
-    try {
-      await KeepAwake.allowSleep();
-    } catch {
-      // best-effort
-    }
-  }
-}
-
 // ======================== Phase Transitions ========================
 
 const ASSESSMENT_INTERRUPTION_MESSAGE =
@@ -1063,7 +1040,7 @@ async function startAssessment() {
       return;
     }
 
-    void enableKeepAwake();
+    void setScreenAwake(true);
     const warmupTrial = ASSESSMENT_TRIALS.find((t) => t.rate === assessmentConfig.warmupRate) ?? ASSESSMENT_TRIALS[1];
     const warmupReps = Math.ceil(
       assessmentConfig.warmupDurationSeconds / (warmupTrial.inhaleTime + warmupTrial.exhaleTime)
@@ -1099,7 +1076,7 @@ function completeCurrentTrial() {
   if (currentTrialIndex.value < 4) {
     startRest();
   } else {
-    void disableKeepAwake();
+    void setScreenAwake(false);
     autoPopulateScoring();
     phase.value = 'SCORING';
   }
@@ -1196,7 +1173,7 @@ function confirmCancel() {
   ttsService.stop();
   clearRestInterval();
   clearFinishingDataTimeout();
-  disableKeepAwake();
+  void setScreenAwake(false);
   if (selectedSensorMode.value === 'dual') sensorFusionService.reset();
   measurementSession?.interrupt('Assessment cancelled before completion.');
   measurementSession = null;
@@ -1213,7 +1190,7 @@ function interruptAssessment() {
   ttsService.stop();
   clearRestInterval();
   clearFinishingDataTimeout();
-  void disableKeepAwake();
+  void setScreenAwake(false);
   if (selectedSensorMode.value === 'dual') sensorFusionService.reset();
   measurementSession?.interrupt(ASSESSMENT_INTERRUPTION_MESSAGE);
   measurementSession = null;
@@ -1367,7 +1344,7 @@ onUnmounted(() => {
   ttsService.setEnabled(false);
   clearRestInterval();
   clearFinishingDataTimeout();
-  disableKeepAwake();
+  void setScreenAwake(false);
   if (selectedSensorMode.value === 'dual') sensorFusionService.reset();
   measurementSession?.interrupt('Assessment closed before completion.');
   measurementSession = null;
