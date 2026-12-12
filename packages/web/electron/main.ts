@@ -83,9 +83,19 @@ async function createWindow() {
   }
 }
 
-// This method will be called when Electron has finished
-// initialization and is ready to create browser windows.
-app.whenReady().then(createWindow);
+// A second instance would open the same profile without being able to save to it
+// reliably, so show the window that is already open instead.
+if (app.requestSingleInstanceLock()) {
+  app.on('second-instance', () => {
+    if (mainWindow?.isMinimized()) mainWindow.restore();
+    mainWindow?.focus();
+  });
+  // This method will be called when Electron has finished
+  // initialization and is ready to create browser windows.
+  app.whenReady().then(createWindow);
+} else {
+  app.quit();
+}
 
 // Quit when all windows are closed
 app.on('window-all-closed', () => {

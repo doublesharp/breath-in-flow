@@ -645,6 +645,34 @@ describe('useStorage', () => {
       );
     });
 
+    it('keeps records saved by another tab instead of overwriting them', () => {
+      const { createConfig, createSession, updateSession, getAllSessions, getAllConfigs } =
+        useStorage();
+      const mine = createSession(createConfig(createTestConfigInput()));
+      const saved = (key: string) => JSON.parse(localStorageMock.getItem(key)!);
+
+      // The other tab adds a session and a preset to what it loaded.
+      const sessionId = crypto.randomUUID();
+      const configId = crypto.randomUUID();
+      const [session] = saved('breath-in-flow-sessions');
+      const [config] = saved('breath-in-flow-configs');
+      for (const [key, records] of [
+        ['breath-in-flow-sessions', [{ ...session, id: sessionId }, session]],
+        ['breath-in-flow-configs', [config, { ...config, id: configId }]],
+      ] as const) {
+        localStorageMock.setItem(key, JSON.stringify(records));
+        window.dispatchEvent(new StorageEvent('storage', { key }));
+      }
+      expect(getAllConfigs().map(({ id }) => id)).toEqual([config.id, configId]);
+
+      updateSession(mine.id!, { notes: 'Still here' });
+      expect(getAllSessions().map(({ id }) => id)).toEqual([sessionId, mine.id]);
+      expect(saved('breath-in-flow-sessions').map(({ id }: { id: string }) => id)).toEqual([
+        sessionId,
+        mine.id,
+      ]);
+    });
+
     it('does not recreate the legacy assessment key while saving normal app state', () => {
       const storage = useStorage();
       const config = storage.createConfig(createTestConfigInput({ name: 'Boundary Test' }));
@@ -731,7 +759,10 @@ describe('useStorage', () => {
 
     it('refuses text that would make the whole record unreadable on the next launch', async () => {
       const { createConfig, updateConfig, createSession, updateSession } = useStorage();
-      const config = createConfig({ ...DEFAULT_BREATHING_CONFIG, name: 'x'.repeat(MAX_PRESET_NAME_LENGTH) });
+      const config = createConfig({
+        ...DEFAULT_BREATHING_CONFIG,
+        name: 'x'.repeat(MAX_PRESET_NAME_LENGTH),
+      });
       const session = createSession(config);
       updateSession(session.id!, { notes: 'x'.repeat(MAX_SESSION_NOTES_LENGTH) });
 

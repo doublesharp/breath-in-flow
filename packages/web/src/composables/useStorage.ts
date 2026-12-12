@@ -167,6 +167,18 @@ function reconcileInterruptedSessions() {
 
 reconcileInterruptedSessions();
 
+// Every tab keeps its own copy of these records and writes whole lists. Reload when
+// another tab saves, or the next write here would erase what it added. Browsers send
+// this event only to the other tabs; a null key means storage was cleared.
+window.addEventListener('storage', ({ key }) => {
+  const isPracticeData =
+    key === null ||
+    key === CONFIGS_STORAGE_KEY ||
+    key === SESSIONS_STORAGE_KEY ||
+    key === SOUND_THEME_STORAGE_KEY;
+  if (isPracticeData) loadFromStorage();
+});
+
 // For testing: reset the storage state
 export function resetStorageForTesting() {
   configs.value = [];
