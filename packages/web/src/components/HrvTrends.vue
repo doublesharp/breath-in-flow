@@ -31,9 +31,20 @@
       </button>
     </div>
 
-    <p class="mb-4 text-xs text-muted" data-testid="comparison-guidance">
-      Compare readings collected with the same protocol, duration, sensor, and conditions.
-    </p>
+    <div class="mb-4 space-y-1.5">
+      <p class="text-xs text-muted" data-testid="comparison-guidance">
+        Compare readings collected with the same protocol, duration, sensor, and conditions.
+      </p>
+      <p
+        v-if="hasSeparatedAlgorithmVersions"
+        class="text-xs text-muted"
+        data-testid="algorithm-version-notice"
+      >
+        Pulse variability (RMSSD) and frequency trends only compare readings from the same pulse-timing version, so
+        earlier readings are kept separate rather than showing a false change. Average pulse rate continues across
+        versions.
+      </p>
+    </div>
 
     <!-- Charts -->
     <div class="space-y-4">
@@ -203,7 +214,10 @@ import { ref, computed, watch, onMounted, nextTick } from 'vue';
 import type { HrvMeasurement } from '../composables/useHrvStorage';
 import { useRedrawOnResize } from '../composables/useRedrawOnResize';
 import { formatLocalDate } from '../utils/localDate';
-import { getLatestComparableMeasurements } from '../utils/measurementTrends';
+import {
+  getLatestComparableMeasurements,
+  hasDifferentAlgorithmVersionMeasurements,
+} from '../utils/measurementTrends';
 
 // ─── Props ────────────────────────────────────────────────────────────────────
 
@@ -244,6 +258,8 @@ function filterSelectedRange(measurements: HrvMeasurement[]): HrvMeasurement[] {
   return measurements.filter((measurement) => measurement.completedAt >= cutoff);
 }
 
+const rangeMeasurements = computed(() => filterSelectedRange(props.measurements));
+
 const rmssdMeasurements = computed(() =>
   filterSelectedRange(getLatestComparableMeasurements(props.measurements, 'rmssd'))
 );
@@ -255,6 +271,12 @@ const pulseMeasurements = computed(() =>
 );
 const morningMeasurements = computed(() =>
   filterSelectedRange(getLatestComparableMeasurements(props.measurements, 'rmssd', 'morning-readiness'))
+);
+const hasSeparatedAlgorithmVersions = computed(
+  () =>
+    hasDifferentAlgorithmVersionMeasurements(rangeMeasurements.value, 'rmssd') ||
+    hasDifferentAlgorithmVersionMeasurements(rangeMeasurements.value, 'frequency-domain') ||
+    hasDifferentAlgorithmVersionMeasurements(rangeMeasurements.value, 'rmssd', 'morning-readiness')
 );
 
 // ─── Plotted trend data ──────────────────────────────────────────────────────

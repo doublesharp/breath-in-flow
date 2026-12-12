@@ -9,6 +9,10 @@ export interface WellnessInsight {
 
 export type ComparableMetric = 'rmssd' | 'average-pulse' | 'frequency-domain';
 
+function getAlgorithmVersion(measurement: HrvMeasurement): number {
+  return measurement.algorithmVersion ?? 1;
+}
+
 function hasAvailableMetric(measurement: HrvMeasurement, metric: ComparableMetric): boolean {
   const eligibility = measurement.eligibility;
   if (!eligibility?.eligible || !eligibility.availableMetrics.includes(metric)) return false;
@@ -48,6 +52,41 @@ function hasComparableContext(measurement: HrvMeasurement, anchor: HrvMeasuremen
   return measurement.breathingRateBPM === anchor.breathingRateBPM;
 }
 
+function hasComparableAlgorithmVersion(
+  measurement: HrvMeasurement,
+  anchor: HrvMeasurement,
+  metric: ComparableMetric
+): boolean {
+  if (metric === 'average-pulse') return true;
+  return getAlgorithmVersion(measurement) === getAlgorithmVersion(anchor);
+}
+
+function matchesAnchorCohort(
+  measurement: HrvMeasurement,
+  anchor: HrvMeasurement,
+  metric: ComparableMetric
+): boolean {
+  return (
+    measurement.type === anchor.type &&
+    hasComparableDuration(measurement, anchor) &&
+    hasComparableContext(measurement, anchor) &&
+    hasAvailableMetric(measurement, metric)
+  );
+}
+
+function getLatestEligibleAnchor(
+  measurements: HrvMeasurement[],
+  metric: ComparableMetric,
+  type?: HrvMeasurement['type']
+): HrvMeasurement | undefined {
+  return measurements
+    .filter(
+      (measurement) =>
+        (!type || measurement.type === type) && hasAvailableMetric(measurement, metric)
+    )
+    .sort((left, right) => right.completedAt.getTime() - left.completedAt.getTime())[0];
+}
+
 export function getComparableMeasurements(
   measurements: HrvMeasurement[],
   anchor: HrvMeasurement,
@@ -56,10 +95,8 @@ export function getComparableMeasurements(
   return measurements
     .filter(
       (measurement) =>
-        measurement.type === anchor.type &&
-        hasComparableDuration(measurement, anchor) &&
-        hasComparableContext(measurement, anchor) &&
-        hasAvailableMetric(measurement, metric)
+        matchesAnchorCohort(measurement, anchor, metric) &&
+        hasComparableAlgorithmVersion(measurement, anchor, metric)
     )
     .sort((left, right) => left.completedAt.getTime() - right.completedAt.getTime());
 }
@@ -69,30 +106,34 @@ export function getLatestComparableMeasurements(
   metric: ComparableMetric,
   type?: HrvMeasurement['type']
 ): HrvMeasurement[] {
-  const anchor = measurements
-    .filter(
-      (measurement) =>
-        (!type || measurement.type === type) && hasAvailableMetric(measurement, metric)
-    )
-    .sort((left, right) => right.completedAt.getTime() - left.completedAt.getTime())[0];
+  const anchor = getLatestEligibleAnchor(measurements, metric, type);
   return anchor ? getComparableMeasurements(measurements, anchor, metric) : [];
 }
 
+export function hasDifferentAlgorithmVersionMeasurements(
+  measurements: HrvMeasurement[],
+  metric: ComparableMetric,
+  type?: HrvMeasurement['type']
+): boolean {
+  if (metric === 'average-pulse') return false;
+  const anchor = getLatestEligibleAnchor(measurements, metric, type);
+  if (!anchor) return false;
+  return measurements.some(
+    (measurement) =>
+      matchesAnchorCohort(measurement, anchor, metric) &&
+      !hasComparableAlgorithmVersion(measurement, anchor, metric)
+  );
+}
+
 export function buildWithinPersonInsights(measurements: HrvMeasurement[]): WellnessInsight[] {
-  const eligibleMeasurements = measurements
-    .filter((measurement) => hasAvailableMetric(measurement, 'rmssd'))
-    .sort((left, right) => right.completedAt.getTime() - left.completedAt.getTime());
-  const anchor = eligibleMeasurements[0];
+  const anchor = getLatestEligibleAnchor(measurements, 'rmssd');
   if (!anchor) return [];
   // The message describes the latest eligible reading. An older protocol
   // cohort cannot substitute for a missing baseline for that reading.
-  const prior = eligibleMeasurements.filter(
+  const prior = getComparableMeasurements(measurements, anchor, 'rmssd').filter(
     (measurement) =>
       measurement.id !== anchor.id &&
-      measurement.completedAt.getTime() < anchor.completedAt.getTime() &&
-      measurement.type === anchor.type &&
-      hasComparableDuration(measurement, anchor) &&
-      hasComparableContext(measurement, anchor)
+      measurement.completedAt.getTime() < anchor.completedAt.getTime()
   );
   if (prior.length < 2) return [];
   const priorAverage =

@@ -369,4 +369,39 @@ describe('LabInsights', () => {
     expect(card.html()).not.toContain('border-l-sage/50');
     expect(card.html()).not.toContain('border-l-sand/50');
   });
+
+  it('does not generate a false comparison when older v2 readings precede a new v3 reading', () => {
+    const mixedVersionMeasurements = [
+      makeMeasurement({ daysAgo: 5, rmssd: 60, algorithmVersion: 2 }),
+      makeMeasurement({ daysAgo: 4, rmssd: 62, algorithmVersion: 2 }),
+      makeMeasurement({ daysAgo: 3, rmssd: 58, algorithmVersion: 2 }),
+      makeMeasurement({ daysAgo: 1, rmssd: 30, algorithmVersion: 3 }),
+    ];
+
+    const wrapper = mount(LabInsights, {
+      props: { measurements: mixedVersionMeasurements, latestAssessment: null },
+    });
+
+    expect(wrapper.find('[data-testid="insight-card-rmssd-comparison"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="no-data-card"]').exists()).toBe(true);
+  });
+
+  it('compares only matching v3 readings once three v3 readings exist alongside older v2 readings', () => {
+    const measurements = [
+      makeMeasurement({ daysAgo: 6, rmssd: 65, algorithmVersion: 2 }),
+      makeMeasurement({ daysAgo: 5, rmssd: 65, algorithmVersion: 2 }),
+      makeMeasurement({ daysAgo: 3, rmssd: 30, algorithmVersion: 3 }),
+      makeMeasurement({ daysAgo: 2, rmssd: 31, algorithmVersion: 3 }),
+      makeMeasurement({ daysAgo: 1, rmssd: 30, algorithmVersion: 3 }),
+    ];
+
+    const wrapper = mount(LabInsights, {
+      props: { measurements, latestAssessment: null },
+    });
+
+    expect(wrapper.find('[data-testid="no-data-card"]').exists()).toBe(false);
+    const card = wrapper.get('[data-testid="insight-card-rmssd-comparison"]');
+    expect(card.text()).toContain('close to your recent comparable measurements');
+    expect(card.text()).not.toContain('lower than');
+  });
 });

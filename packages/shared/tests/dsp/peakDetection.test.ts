@@ -342,6 +342,53 @@ describe('StreamingPeakDetector', () => {
     }
   });
 
+  it.each([
+    ['on the sample grid', 25, 0],
+    ['a quarter sample away', 16, 0],
+    ['half a sample away', 8, 0],
+    ['between unevenly spaced samples', 8, 6],
+  ])('times a crest %s', (_name, offset, unevenness) => {
+    const detector = new StreamingPeakDetector({
+      minPeakDistance: 15,
+      thresholdFactor: 0.3,
+      adaptiveWindow: 30,
+    });
+    const crests: number[] = [];
+    for (let n = 0; n < 150; n++) {
+      const time = offset + (n * 1000) / 30 + unevenness * Math.sin(n * 2.1);
+      const peak = detector.addSample(Math.sin((2 * Math.PI * time) / 900), time);
+      if (peak) crests.push(peak.timestamp!);
+    }
+
+    expect(crests.length).toBeGreaterThanOrEqual(5);
+    // The wave crests at 225 ms and then every 900 ms.
+    for (const crest of crests) {
+      const nearest = 225 + 900 * Math.round((crest - 225) / 900);
+      expect(Math.abs(crest - nearest)).toBeLessThan(1);
+    }
+  });
+
+  it('keeps the sample time when timestamps do not advance', () => {
+    const detector = new StreamingPeakDetector({ minPeakDistance: 1, adaptiveWindow: 3 });
+    const peaks = [0, 1, 0].map((value) => detector.addSample(value, 500)).filter(Boolean);
+
+    expect(peaks).toEqual([{ index: 1, amplitude: 1, timestamp: 500 }]);
+  });
+
+  it.each([
+    ['underflowed rise slope', [0, 1e-300, 0], [0, 1e200, 2e200], 1e200],
+    ['underflowed fall slope', [0, 1e-300, 0], [0, 1e-300, 1e200], 1e-300],
+    ['non-finite peak slopes', [0, Infinity, 0], [0, 1, 2], 1],
+    ['missing neighbor timestamp', [0, 1, 0], [undefined, 500, 1000], 500],
+  ])('falls back to sample timestamp on %s', (_label, values, times, expectedTimestamp) => {
+    const detector = new StreamingPeakDetector({ minPeakDistance: 1, adaptiveWindow: 3 });
+    const peaks = values
+      .map((value, index) => detector.addSample(value, times[index]))
+      .filter(Boolean);
+
+    expect(peaks).toEqual([{ index: 1, amplitude: values[1], timestamp: expectedTimestamp }]);
+  });
+
   it('streaming results are consistent with batch results', () => {
     const signal = generateSine(1, 100, 500, 1, 0);
     const opts = {

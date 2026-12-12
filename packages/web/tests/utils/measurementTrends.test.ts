@@ -3,6 +3,8 @@ import type { HrvMeasurement } from '../../src/composables/useHrvStorage';
 import {
   buildWithinPersonInsights,
   getComparableMeasurements,
+  getLatestComparableMeasurements,
+  hasDifferentAlgorithmVersionMeasurements,
 } from '../../src/utils/measurementTrends';
 
 function makeMeasurement(
@@ -273,5 +275,275 @@ describe('measurement trends', () => {
     // Only the middle reading matches both others. Neither earlier reading
     // has two prior matches, so there is no valid comparison yet.
     expect(buildWithinPersonInsights(measurements)).toEqual([]);
+  });
+
+  it('isolates RMSSD and frequency-domain comparisons by algorithmVersion while keeping average pulse continuous', () => {
+    const frequencyAnalysis = {
+      ...makeMeasurement('base', '2026-07-01T08:00:00Z').analysis,
+      frequencyDomain: {
+        available: true as const,
+        value: {
+          lfPowerNorm: 58,
+          hfPowerNorm: 42,
+          lfHfRatio: 1.38,
+          lfPeak: 0.1,
+          hfPeak: 0.25,
+          spectrum: [],
+        },
+      },
+    };
+    const frequencyEligibility = {
+      ...makeMeasurement('base', '2026-07-01T08:00:00Z').eligibility!,
+      availableMetrics: [
+        'average-pulse',
+        'rmssd',
+        'pnn50',
+        'sdnn',
+        'frequency-domain',
+      ] as NonNullable<HrvMeasurement['eligibility']>['availableMetrics'],
+    };
+
+    const legacyUndefined = makeMeasurement('legacy-undef', '2026-07-01T08:00:00Z', {
+      type: 'full-analysis',
+      durationSeconds: 300,
+      breathingRateBPM: undefined,
+      algorithmVersion: undefined,
+      analysis: frequencyAnalysis,
+      eligibility: frequencyEligibility,
+    });
+    const explicitV1 = makeMeasurement('v1-explicit', '2026-07-02T08:00:00Z', {
+      type: 'full-analysis',
+      durationSeconds: 300,
+      breathingRateBPM: undefined,
+      algorithmVersion: 1,
+      analysis: frequencyAnalysis,
+      eligibility: frequencyEligibility,
+    });
+    const v2 = makeMeasurement('v2-reading', '2026-07-03T08:00:00Z', {
+      type: 'full-analysis',
+      durationSeconds: 300,
+      breathingRateBPM: undefined,
+      algorithmVersion: 2,
+      analysis: frequencyAnalysis,
+      eligibility: frequencyEligibility,
+    });
+    const v3Older = makeMeasurement('v3-older', '2026-07-04T08:00:00Z', {
+      type: 'full-analysis',
+      durationSeconds: 300,
+      breathingRateBPM: undefined,
+      algorithmVersion: 3,
+      analysis: frequencyAnalysis,
+      eligibility: frequencyEligibility,
+    });
+    const v3Latest = makeMeasurement('v3-latest', '2026-07-05T08:00:00Z', {
+      type: 'full-analysis',
+      durationSeconds: 300,
+      breathingRateBPM: undefined,
+      algorithmVersion: 3,
+      analysis: frequencyAnalysis,
+      eligibility: frequencyEligibility,
+    });
+    const all = [v3Latest, v2, legacyUndefined, v3Older, explicitV1];
+
+    // Missing algorithmVersion is treated as version 1.
+    expect(getComparableMeasurements(all, explicitV1, 'rmssd').map(({ id }) => id)).toEqual([
+      'legacy-undef',
+      'v1-explicit',
+    ]);
+    expect(getComparableMeasurements(all, legacyUndefined, 'frequency-domain').map(({ id }) => id)).toEqual([
+      'legacy-undef',
+      'v1-explicit',
+    ]);
+
+    // v3 anchor isolates RMSSD and frequency-domain from v1 and v2.
+    expect(getComparableMeasurements(all, v3Latest, 'rmssd').map(({ id }) => id)).toEqual([
+      'v3-older',
+      'v3-latest',
+    ]);
+    expect(getComparableMeasurements(all, v3Latest, 'frequency-domain').map(({ id }) => id)).toEqual([
+      'v3-older',
+      'v3-latest',
+    ]);
+
+    // Average pulse rate stays continuous across algorithm versions.
+    expect(getComparableMeasurements(all, v3Latest, 'average-pulse').map(({ id }) => id)).toEqual([
+      'legacy-undef',
+      'v1-explicit',
+      'v2-reading',
+      'v3-older',
+      'v3-latest',
+    ]);
+
+    expect(getLatestComparableMeasurements(all, 'rmssd').map(({ id }) => id)).toEqual([
+      'v3-older',
+      'v3-latest',
+    ]);
+    expect(getLatestComparableMeasurements(all, 'frequency-domain').map(({ id }) => id)).toEqual([
+      'v3-older',
+      'v3-latest',
+    ]);
+    expect(getLatestComparableMeasurements(all, 'average-pulse').map(({ id }) => id)).toEqual([
+      'legacy-undef',
+      'v1-explicit',
+      'v2-reading',
+      'v3-older',
+      'v3-latest',
+    ]);
+    expect(getLatestComparableMeasurements([], 'rmssd')).toEqual([]);
+    expect(getLatestComparableMeasurements(all, 'rmssd', 'morning-readiness')).toEqual([]);
+  });
+
+  it('requires matching algorithmVersion in within-person RMSSD insights', () => {
+    const withRmssd = (id: string, completedAt: string, rmssd: number, algorithmVersion?: number) =>
+      makeMeasurement(id, completedAt, {
+        algorithmVersion,
+        analysis: {
+          ...makeMeasurement('base', completedAt).analysis,
+          timeDomain: {
+            ...makeMeasurement('base', completedAt).analysis.timeDomain,
+            rmssd,
+          },
+        },
+      });
+
+    // Two older v2 readings + one newer v3 reading must not produce a false drop.
+    expect(buildWithinPersonInsights([])).toEqual([]);
+    const mixed = [
+      withRmssd('v2-1', '2026-07-01T08:00:00Z', 65, 2),
+      withRmssd('v2-2', '2026-07-02T08:00:00Z', 65, 2),
+      withRmssd('v3-1', '2026-07-03T08:00:00Z', 30, 3),
+    ];
+    expect(buildWithinPersonInsights(mixed)).toEqual([]);
+
+    // Missing algorithmVersion matches explicit version 1.
+    const legacyV1 = [
+      withRmssd('legacy-1', '2026-07-01T08:00:00Z', 30, undefined),
+      withRmssd('legacy-2', '2026-07-02T08:00:00Z', 30, undefined),
+      withRmssd('v1-3', '2026-07-03T08:00:00Z', 50, 1),
+    ];
+    expect(buildWithinPersonInsights(legacyV1)[0]).toMatchObject({ direction: 'higher' });
+
+    // Once three v3 readings exist, older high-RMSSD v2 readings must not skew the comparison.
+    const withThreeV3 = [
+      ...mixed,
+      withRmssd('v3-2', '2026-07-04T08:00:00Z', 31, 3),
+      withRmssd('v3-3', '2026-07-05T08:00:00Z', 30, 3),
+    ];
+    expect(buildWithinPersonInsights(withThreeV3)[0]).toMatchObject({ direction: 'similar' });
+  });
+
+  it('detects when eligible comparable readings were excluded solely due to algorithmVersion', () => {
+    const frequencyAnalysis = {
+      ...makeMeasurement('base', '2026-07-01T08:00:00Z').analysis,
+      frequencyDomain: {
+        available: true as const,
+        value: {
+          lfPowerNorm: 55,
+          hfPowerNorm: 45,
+          lfHfRatio: 1.22,
+          lfPeak: 0.1,
+          hfPeak: 0.25,
+          spectrum: [],
+        },
+      },
+    };
+    const frequencyEligibility = {
+      ...makeMeasurement('base', '2026-07-01T08:00:00Z').eligibility!,
+      availableMetrics: [
+        'average-pulse',
+        'rmssd',
+        'pnn50',
+        'sdnn',
+        'frequency-domain',
+      ] as NonNullable<HrvMeasurement['eligibility']>['availableMetrics'],
+    };
+
+    // Empty / no eligible anchor.
+    expect(hasDifferentAlgorithmVersionMeasurements([], 'rmssd')).toBe(false);
+
+    const v2Quick = makeMeasurement('v2-quick', '2026-07-01T08:00:00Z', { algorithmVersion: 2 });
+    const v3Quick = makeMeasurement('v3-quick', '2026-07-02T08:00:00Z', { algorithmVersion: 3 });
+
+    // Excluded solely due to algorithmVersion for RMSSD.
+    expect(hasDifferentAlgorithmVersionMeasurements([v2Quick, v3Quick], 'rmssd')).toBe(true);
+    // Average pulse never excludes readings by algorithmVersion.
+    expect(hasDifferentAlgorithmVersionMeasurements([v2Quick, v3Quick], 'average-pulse')).toBe(
+      false
+    );
+
+    // Same version (including undefined === 1) returns false.
+    const undefQuick = makeMeasurement('undef-quick', '2026-07-01T08:00:00Z', {
+      algorithmVersion: undefined,
+    });
+    const v1Quick = makeMeasurement('v1-quick', '2026-07-02T08:00:00Z', { algorithmVersion: 1 });
+    expect(hasDifferentAlgorithmVersionMeasurements([undefQuick, v1Quick], 'rmssd')).toBe(false);
+
+    // Different version that ALSO differs by protocol, duration, context, or eligibility returns false.
+    const differentProtocol = makeMeasurement('diff-proto', '2026-07-01T08:00:00Z', {
+      type: 'full-analysis',
+      algorithmVersion: 2,
+    });
+    const differentDuration = makeMeasurement('diff-dur', '2026-07-01T09:00:00Z', {
+      durationSeconds: 300,
+      algorithmVersion: 2,
+    });
+    const differentContext = makeMeasurement('diff-ctx', '2026-07-01T10:00:00Z', {
+      sensorMode: 'accelerometer',
+      algorithmVersion: 2,
+    });
+    const limitedCoverage = makeMeasurement('limited-cov', '2026-07-01T11:00:00Z', {
+      algorithmVersion: 2,
+      eligibility: {
+        ...v2Quick.eligibility!,
+        warnings: ['limited-coverage'],
+      },
+    });
+    expect(
+      hasDifferentAlgorithmVersionMeasurements(
+        [differentProtocol, differentDuration, differentContext, limitedCoverage, v3Quick],
+        'rmssd'
+      )
+    ).toBe(false);
+
+    // Respects optional type filter and frequency-domain metric.
+    const v2Morning = makeMeasurement('v2-morning', '2026-07-01T08:00:00Z', {
+      type: 'morning-readiness',
+      algorithmVersion: 2,
+    });
+    const v3Morning = makeMeasurement('v3-morning', '2026-07-02T08:00:00Z', {
+      type: 'morning-readiness',
+      algorithmVersion: 3,
+    });
+    const newerV3Quick = makeMeasurement('newer-v3-quick', '2026-07-03T08:00:00Z', {
+      algorithmVersion: 3,
+    });
+    const v2Full = makeMeasurement('v2-full', '2026-07-01T08:00:00Z', {
+      type: 'full-analysis',
+      durationSeconds: 300,
+      algorithmVersion: 2,
+      analysis: frequencyAnalysis,
+      eligibility: frequencyEligibility,
+    });
+    const v3Full = makeMeasurement('v3-full', '2026-07-02T08:00:00Z', {
+      type: 'full-analysis',
+      durationSeconds: 300,
+      algorithmVersion: 3,
+      analysis: frequencyAnalysis,
+      eligibility: frequencyEligibility,
+    });
+
+    expect(
+      hasDifferentAlgorithmVersionMeasurements(
+        [v2Morning, v3Morning, newerV3Quick],
+        'rmssd',
+        'morning-readiness'
+      )
+    ).toBe(true);
+    expect(
+      hasDifferentAlgorithmVersionMeasurements([v2Morning, v3Morning, newerV3Quick], 'rmssd')
+    ).toBe(false);
+    expect(
+      hasDifferentAlgorithmVersionMeasurements([v2Full, v3Full, newerV3Quick], 'frequency-domain')
+    ).toBe(true);
   });
 });

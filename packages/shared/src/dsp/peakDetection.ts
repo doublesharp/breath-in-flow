@@ -3,8 +3,6 @@
  * Supports both batch and streaming (real-time) modes.
  */
 
-import { mean, standardDeviation } from './statistics.js';
-
 export interface PeakDetectionOptions {
   minPeakDistance: number; // Minimum samples between peaks (refractory period)
   thresholdFactor?: number; // Threshold as fraction of signal range (default 0.5)
@@ -20,23 +18,28 @@ export interface DetectedPeak {
 }
 
 /**
- * Compute adaptive threshold at each point using a moving window.
- * Threshold = moving mean + thresholdFactor * moving std dev.
+ * Compute adaptive threshold (mean + thresholdFactor * std dev) over signal[start..endInclusive]
+ * without allocating intermediate slice or squared-difference arrays.
  */
-function computeAdaptiveThreshold(
+function windowThreshold(
   signal: number[],
-  windowSize: number,
+  start: number,
+  endInclusive: number,
   thresholdFactor: number
-): number[] {
-  const thresholds: number[] = [];
-  for (let i = 0; i < signal.length; i++) {
-    const start = Math.max(0, i - windowSize + 1);
-    const window = signal.slice(start, i + 1);
-    const windowMean = mean(window);
-    const windowStd = standardDeviation(window);
-    thresholds.push(windowMean + thresholdFactor * windowStd);
+): number {
+  const count = endInclusive - start + 1;
+  let sum = 0;
+  for (let i = start; i <= endInclusive; i++) {
+    sum += signal[i];
   }
-  return thresholds;
+  const avg = sum / count;
+
+  let sqDiffSum = 0;
+  for (let i = start; i <= endInclusive; i++) {
+    const diff = signal[i] - avg;
+    sqDiffSum += diff * diff;
+  }
+  return avg + thresholdFactor * Math.sqrt(sqDiffSum / count);
 }
 
 /**
@@ -101,7 +104,6 @@ export function detectPeaks(signal: number[], options: PeakDetectionOptions): De
 
   if (signal.length < 3) return [];
 
-  const thresholds = computeAdaptiveThreshold(signal, adaptiveWindow, thresholdFactor);
   const candidatePeaks: DetectedPeak[] = [];
 
   for (let i = 1; i < signal.length - 1; i++) {
@@ -109,7 +111,8 @@ export function detectPeaks(signal: number[], options: PeakDetectionOptions): De
     // Local maximum
     if (val > signal[i - 1] && val > signal[i + 1]) {
       // Above adaptive threshold
-      if (val > thresholds[i]) {
+      const windowStart = Math.max(0, Math.min(i, i - adaptiveWindow + 1));
+      if (val > windowThreshold(signal, windowStart, i, thresholdFactor)) {
         candidatePeaks.push({ index: i, amplitude: val });
       }
     }
@@ -155,6 +158,29 @@ function median(arr: number[]): number {
   const sorted = [...arr].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+}
+
+/**
+ * Time of the crest around a local maximum: the top of the parabola through the sample and
+ * its two neighbors. Samples from a 30 fps camera are 33 ms apart, and rounding each beat to
+ * one of them adds about 24 ms of false variation to RMSSD.
+ */
+function crestTime(
+  values: number[],
+  times: (number | undefined)[],
+  index: number
+): number | undefined {
+  const before = times[index - 1];
+  const sample = times[index];
+  const after = times[index + 1];
+  if (before === undefined || sample === undefined || after === undefined) return sample;
+  if (!(before < sample && sample < after)) return sample;
+
+  // The slope is `rise` halfway before the sample and `-fall` halfway after it.
+  const rise = (values[index] - values[index - 1]) / (sample - before);
+  const fall = (values[index] - values[index + 1]) / (after - sample);
+  if (!(rise > 0 && fall > 0 && Number.isFinite(rise + fall))) return sample;
+  return (before + sample) / 2 + ((after - before) / 2) * (rise / (rise + fall));
 }
 
 /**
@@ -214,18 +240,6 @@ export class StreamingPeakDetector {
       return null;
     }
 
-    // Compute adaptive threshold from the window ending at the candidate
-    const windowSize = this.options.adaptiveWindow;
-    const windowStart = Math.max(0, candidateBufferIdx - windowSize + 1);
-    const window = this.buffer.slice(windowStart, candidateBufferIdx + 1);
-    const windowMean = mean(window);
-    const windowStd = standardDeviation(window);
-    const threshold = windowMean + this.options.thresholdFactor * windowStd;
-
-    if (candidateValue <= threshold) {
-      return null;
-    }
-
     // The global sample index for the candidate
     const candidateGlobalIndex = currentIndex - 1;
 
@@ -234,8 +248,25 @@ export class StreamingPeakDetector {
       ? this.currentRefractoryPeriod
       : this.options.minPeakDistance;
 
-    // Refractory period check
+    // Refractory period check before O(window) threshold computation
     if (candidateGlobalIndex - this.lastPeakIndex < effectiveRefractory) {
+      return null;
+    }
+
+    // Compute adaptive threshold from the window ending at the candidate
+    const windowSize = this.options.adaptiveWindow;
+    const windowStart = Math.max(
+      0,
+      Math.min(candidateBufferIdx, candidateBufferIdx - windowSize + 1)
+    );
+    const threshold = windowThreshold(
+      this.buffer,
+      windowStart,
+      candidateBufferIdx,
+      this.options.thresholdFactor
+    );
+
+    if (candidateValue <= threshold) {
       return null;
     }
 
@@ -277,7 +308,7 @@ export class StreamingPeakDetector {
     return {
       index: candidateGlobalIndex,
       amplitude: candidateValue,
-      timestamp: this.timestamps[candidateBufferIdx],
+      timestamp: crestTime(this.buffer, this.timestamps, candidateBufferIdx),
     };
   }
 

@@ -636,7 +636,11 @@ describe('LabTab.vue', () => {
     await flushPromises();
     expect(hrvStorageMock.saveMeasurement).toHaveBeenCalledTimes(2);
     expect(hrvStorageMock.saveMeasurement).toHaveBeenLastCalledWith(
-      expect.objectContaining({ durationSeconds: 300, notes: 'Measured before practice' })
+      expect.objectContaining({
+        durationSeconds: 300,
+        notes: 'Measured before practice',
+        algorithmVersion: 3,
+      })
     );
     expect(document.body.querySelector('[data-testid="measurement-dialog"]')).toBeNull();
 
@@ -1142,7 +1146,11 @@ describe('LabTab.vue', () => {
     await vm.saveResults();
 
     expect(hrvStorageMock.saveMeasurement).toHaveBeenCalledWith(
-      expect.objectContaining({ sensorMode: 'dual', acquisitionSources: ['ppg'] })
+      expect.objectContaining({
+        sensorMode: 'dual',
+        acquisitionSources: ['ppg'],
+        algorithmVersion: 3,
+      })
     );
     wrapper.unmount();
   });

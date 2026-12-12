@@ -38,6 +38,16 @@ export class BiquadFilter {
     this.y1 = 0;
     this.y2 = 0;
   }
+
+  /** Continue as if the input had always been `level`. Returns the matching output. */
+  settleAt(level: number): number {
+    const denominator = 1 + this.a[1] + this.a[2];
+    const gain =
+      Math.abs(denominator) >= 1e-12 ? (this.b[0] + this.b[1] + this.b[2]) / denominator : 0;
+    this.x1 = this.x2 = level;
+    this.y1 = this.y2 = level * gain;
+    return this.y1;
+  }
 }
 
 export class SOSFilter {
@@ -58,6 +68,17 @@ export class SOSFilter {
   reset(): void {
     for (const section of this.sections) {
       section.reset();
+    }
+  }
+
+  /**
+   * Continue as if the input had always been `level`. A filter that starts from zero sees a
+   * large constant offset as a step, and its swing can hide a small signal for seconds.
+   */
+  settleAt(level: number): void {
+    let output = level;
+    for (const section of this.sections) {
+      output = section.settleAt(output);
     }
   }
 

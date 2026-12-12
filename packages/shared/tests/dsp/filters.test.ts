@@ -236,6 +236,42 @@ describe('createBandpassFilter', () => {
   });
 });
 
+describe('SOSFilter.settleAt', () => {
+  it('starts at a constant level without a start-up swing', () => {
+    const level = Array.from({ length: 60 }, () => 190);
+    const band = createBandpassFilter(0.7, 3.5, 30, 4);
+    const low = createLowpassFilter(3.5, 30, 4);
+    band.settleAt(190);
+    low.settleAt(190);
+
+    for (const value of band.filterBatch(level)) expect(value).toBeCloseTo(0, 6);
+    for (const value of low.filterBatch(level)) expect(value).toBeCloseTo(190, 6);
+    // From zero, the same filter swings by far more than a 3-unit pulse.
+    const swing = createBandpassFilter(0.7, 3.5, 30, 4).filterBatch(level);
+    expect(Math.max(...swing.map(Math.abs))).toBeGreaterThan(50);
+  });
+
+  it('matches a filter that has already seen that level for a long time', () => {
+    const signal = generateSineSignal([1.2], [3], 30, 90).map((value) => value + 190);
+    const settled = createBandpassFilter(0.7, 3.5, 30, 4);
+    settled.settleAt(190);
+    const warm = createBandpassFilter(0.7, 3.5, 30, 4);
+    warm.filterBatch(Array.from({ length: 3000 }, () => 190));
+
+    const expected = warm.filterBatch(signal);
+    settled.filterBatch(signal).forEach((value, i) => expect(value).toBeCloseTo(expected[i], 6));
+  });
+
+  it('guards against zero or near-zero DC denominator in BiquadFilter.settleAt', () => {
+    const integrator = new BiquadFilter([1, 0, 0], [1, -1, 0]);
+    expect(integrator.settleAt(190)).toBe(0);
+    expect(Number.isFinite(integrator.filter(190))).toBe(true);
+
+    const nearPole = new BiquadFilter([1, 0, 0], [1, -1 + 1e-14, 0]);
+    expect(nearPole.settleAt(190)).toBe(0);
+  });
+});
+
 describe('filter fuzz invariants', () => {
   it('keeps randomized valid filter outputs finite and repeatable after reset', () => {
     const rng = createRng(0xf1172026);

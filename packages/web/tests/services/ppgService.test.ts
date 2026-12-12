@@ -150,6 +150,20 @@ function generateSyntheticPPG(
   return { values, timestamps };
 }
 
+/** Feed fingertip brightness that rises with each beat, the way the camera loop does. */
+function feedBeats(service: typeof ppgService, beats: number[]): IBISample[] {
+  const samples: IBISample[] = [];
+  service.setCallbacks({ onIBI: (sample) => samples.push(sample) });
+  const frames = Math.floor((beats.at(-1)! * 30) / 1000);
+  for (let frame = 0; frame < frames; frame++) {
+    const time = (frame * 1000) / 30;
+    const pulse = beats.reduce((sum, beat) => sum + Math.exp(-(((time - beat) / 90) ** 2)), 0);
+    service.processSignalSample(190 + 3 * pulse, time);
+    if (frame % 300 === 299) (service as unknown as TestPPGService).updateAdaptiveFilter();
+  }
+  return samples;
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -952,6 +966,53 @@ describe('ppgService', () => {
       expect(avgInterval).toBeLessThan(867);
     });
 
+    it('finds beats within a few seconds of a clean signal', () => {
+      const beats = Array.from({ length: 12 }, (_, index) => 400 + index * 1_000);
+
+      expect(feedBeats(createFreshService(), beats)[0].timestamp).toBeLessThan(2_500);
+    });
+
+    it('reports steady beats as steady although they fall between camera frames', () => {
+      const beats = Array.from({ length: 40 }, (_, index) => 400 + index * 845);
+
+      const intervals = feedBeats(createFreshService(), beats).map((sample) => sample.interval);
+      expect(intervals.length).toBeGreaterThan(30);
+      for (const interval of intervals.slice(5)) expect(Math.abs(interval - 845)).toBeLessThan(8);
+    });
+
+    it('keeps tracking accurately while the filter follows a changing heart rate', () => {
+      const beats = [400];
+      while (beats.at(-1)! < 70_000) beats.push(beats.at(-1)! + 1_000 - beats.at(-1)! / 300);
+      const service = createFreshService();
+
+      const samples = feedBeats(service, beats);
+      expect((service as unknown as TestPPGService).currentHighCut).toBeLessThan(3.5);
+
+      const gaps = samples.slice(1).map((sample, i) => sample.timestamp - samples[i].timestamp);
+      // Each mid-stream filter switch clears lastPeakTimestamp so no interval spans a
+      // group-delay shift, leaving one ~2-beat gap per switch (6 switches in 70s) without
+      // a multi-second unsettled-filter outage.
+      expect(Math.max(...gaps)).toBeLessThan(2_500);
+      expect(gaps.filter((gap) => gap > 1_200).length).toBeLessThanOrEqual(6);
+
+      // Every IBI emitted after the filter first adapts stays close to the true beat period.
+      const adaptedSamples = samples.filter((sample) => sample.timestamp > 10_000);
+      expect(adaptedSamples.length).toBeGreaterThan(50);
+      for (const sample of adaptedSamples) {
+        let nearestIdx = 1;
+        let nearestDist = Infinity;
+        for (let i = 1; i < beats.length; i++) {
+          const dist = Math.abs(beats[i] - sample.timestamp);
+          if (dist < nearestDist) {
+            nearestDist = dist;
+            nearestIdx = i;
+          }
+        }
+        const truePeriod = beats[nearestIdx] - beats[nearestIdx - 1];
+        expect(Math.abs(sample.interval - truePeriod)).toBeLessThan(10);
+      }
+    });
+
     it('does not emit IBI when only one peak detected (no previous peak)', () => {
       const ibiSamples: IBISample[] = [];
       ppgService.setCallbacks({ onIBI: (s) => ibiSamples.push(s) });
@@ -1305,11 +1366,19 @@ describe('ppgService', () => {
       mockGetUserMediaSuccess(stream);
 
       // captureFrame reads the central 160 x 120 ROI of a 320 x 240 frame.
-      const mockPixels = new Uint8ClampedArray(160 * 120 * 4);
-      for (let index = 0; index < 160 * 120; index++) {
-        mockPixels.set([red[index % 2], green[index % 2], 30, 255], index * 4);
-      }
-      const getImageData = vi.fn().mockReturnValue({ data: mockPixels });
+      const makeRoiPixels = (rPair: number[], gPair: number[]) => {
+        const pixels = new Uint8ClampedArray(160 * 120 * 4);
+        for (let index = 0; index < 160 * 120; index++) {
+          pixels.set([rPair[index % 2], gPair[index % 2], 30, 255], index * 4);
+        }
+        return pixels;
+      };
+      const isValid = expected >= 1 && expected <= 254;
+      const pulseStep = (pair: number[]) => pair.map((v) => (v >= 1 && v <= 252 ? v + 2 : v));
+      const getImageData = vi
+        .fn()
+        .mockReturnValueOnce({ data: makeRoiPixels(red, green) })
+        .mockReturnValueOnce({ data: makeRoiPixels(pulseStep(red), pulseStep(green)) });
       const rawValues: number[] = [];
       const processSample = vi.spyOn(ppgService, 'processSignalSample');
       const createElement = document.createElement.bind(document);
@@ -1347,19 +1416,26 @@ describe('ppgService', () => {
         callbacks: { onRawSignal: (value) => rawValues.push(value) },
       });
 
-      // Manually trigger a frame via captureFrame
+      // Manually trigger two frames via captureFrame: frame 1 settles the filter on the
+      // baseline light level, and frame 2 applies a small pulse delta to verify acceptance.
       const captureFrame = (
         ppgService as unknown as { captureFrame: (t: number) => void }
       ).captureFrame.bind(ppgService);
       // Set lastFrameTime far enough back to not throttle
       (ppgService as unknown as { lastFrameTime: number }).lastFrameTime = 0;
       captureFrame(10000);
+      captureFrame(10034);
 
-      expect(getImageData).toHaveBeenCalledExactlyOnceWith(80, 60, 160, 120);
-      expect(processSample).toHaveBeenCalledExactlyOnceWith(expected, 10000);
-      expect(rawValues).toHaveLength(1);
-      if (expected < 1 || expected > 254) expect(rawValues[0]).toBe(0);
-      else expect(rawValues[0]).not.toBe(0);
+      expect(getImageData).toHaveBeenCalledTimes(2);
+      expect(getImageData).toHaveBeenNthCalledWith(1, 80, 60, 160, 120);
+      expect(getImageData).toHaveBeenNthCalledWith(2, 80, 60, 160, 120);
+      expect(processSample).toHaveBeenCalledTimes(2);
+      expect(processSample).toHaveBeenNthCalledWith(1, expected, 10000);
+      expect(processSample).toHaveBeenNthCalledWith(2, isValid ? expected + 2 : expected, 10034);
+      expect(rawValues).toHaveLength(2);
+      expect(rawValues[0]).toBeCloseTo(0, 6);
+      if (isValid) expect(rawValues[1]).not.toBe(0);
+      else expect(rawValues[1]).toBe(0);
       ppgService.stop();
     });
   });
@@ -1447,6 +1523,17 @@ describe('ppgService', () => {
       // high cut should have moved toward 2.5 (from 3.5)
       expect(highCut).toBeLessThanOrEqual(3.5);
       expect(highCut).toBeGreaterThan(2.0);
+    });
+
+    it('does not settle the adaptive filter at -1 before the first sample arrives', () => {
+      const service = createFreshService();
+      const internal = service as unknown as TestPPGService & {
+        bandpassFilter: { filter: (sample: number) => number };
+      };
+      internal.recentIBIsMs = [1_000, 1_000, 1_000];
+      internal.updateAdaptiveFilter();
+
+      expect(internal.bandpassFilter.filter(0)).toBe(0);
     });
 
     it('keeps default cutoffs when insufficient data has not drifted', () => {

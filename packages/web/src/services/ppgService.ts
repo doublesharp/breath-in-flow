@@ -585,6 +585,9 @@ class PPGService {
         }
       }
     }
+    // Start a fresh filter at the current light level. From zero, it would see a step far
+    // larger than the pulse and miss the next few seconds of beats.
+    if (this.signalInterrupted || this.lastRawValue < 0) this.bandpassFilter.settleAt(value);
     this.reacquisitionValues = [];
     this.signalInterrupted = false;
     this.lastRawValue = value;
@@ -608,11 +611,19 @@ class PPGService {
     }
 
     let normalized = 0;
-    if (this.normBuffer.length >= 10) {
-      const mean = this.normBuffer.reduce((s, v) => s + v, 0) / this.normBuffer.length;
-      const variance =
-        this.normBuffer.reduce((s, v) => s + (v - mean) ** 2, 0) / this.normBuffer.length;
-      const std = Math.sqrt(variance);
+    const normLen = this.normBuffer.length;
+    if (normLen >= 10) {
+      let sum = 0;
+      for (let i = 0; i < normLen; i++) {
+        sum += this.normBuffer[i];
+      }
+      const mean = sum / normLen;
+      let sqDiffSum = 0;
+      for (let i = 0; i < normLen; i++) {
+        const diff = this.normBuffer[i] - mean;
+        sqDiffSum += diff * diff;
+      }
+      const std = Math.sqrt(sqDiffSum / normLen);
       normalized = std > 1e-8 ? (filtered - mean) / std : 0;
     }
 
@@ -768,14 +779,7 @@ class PPGService {
         this.currentLowCut !== DEFAULT_LOW_CUT_HZ ||
         this.currentHighCut !== DEFAULT_HIGH_CUT_HZ
       ) {
-        this.currentLowCut = DEFAULT_LOW_CUT_HZ;
-        this.currentHighCut = DEFAULT_HIGH_CUT_HZ;
-        this.bandpassFilter = createBandpassFilter(
-          this.currentLowCut,
-          this.currentHighCut,
-          this.SAMPLE_RATE,
-          DEFAULT_FILTER_ORDER
-        );
+        this.replaceFilter(DEFAULT_LOW_CUT_HZ, DEFAULT_HIGH_CUT_HZ, DEFAULT_FILTER_ORDER);
       }
       return;
     }
@@ -793,15 +797,22 @@ class PPGService {
       Math.abs(newLowCut - this.currentLowCut) > 0.05 ||
       Math.abs(newHighCut - this.currentHighCut) > 0.05
     ) {
-      this.currentLowCut = newLowCut;
-      this.currentHighCut = newHighCut;
-      this.bandpassFilter = createBandpassFilter(
-        this.currentLowCut,
-        this.currentHighCut,
-        this.SAMPLE_RATE,
-        ADAPTIVE_FILTER_ORDER
-      );
+      this.replaceFilter(newLowCut, newHighCut, ADAPTIVE_FILTER_ORDER);
     }
+  }
+
+  /**
+   * Change the passband mid-capture, continuing from the current light level. The new filter
+   * delays the signal by a different amount, so no beat interval may span the change.
+   */
+  private replaceFilter(lowCut: number, highCut: number, order: number): void {
+    this.currentLowCut = lowCut;
+    this.currentHighCut = highCut;
+    this.bandpassFilter = createBandpassFilter(lowCut, highCut, this.SAMPLE_RATE, order);
+    if (this.lastRawValue >= 0) {
+      this.bandpassFilter.settleAt(this.lastRawValue);
+    }
+    this.lastPeakTimestamp = null;
   }
 
   private captureFrame(timestamp: number, generation = this.startGeneration): void {

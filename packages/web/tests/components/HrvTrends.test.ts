@@ -398,4 +398,135 @@ describe('HrvTrends', () => {
     );
     expect(wrapper.find('[data-testid="readiness-chart-container"]').exists()).toBe(true);
   });
+
+  it('isolates RMSSD and Normalized LF by algorithmVersion while keeping average pulse continuous', () => {
+    const frequencyEligibility = {
+      ...makeMeasurement().eligibility!,
+      availableMetrics: [
+        'average-pulse',
+        'rmssd',
+        'pnn50',
+        'sdnn',
+        'frequency-domain',
+        'poincare',
+      ] as NonNullable<HrvMeasurement['eligibility']>['availableMetrics'],
+    };
+    const measurements = [
+      makeMeasurement({
+        id: 'v2-older',
+        type: 'full-analysis',
+        daysAgo: 10,
+        algorithmVersion: 2,
+        eligibility: frequencyEligibility,
+      }),
+      makeMeasurement({
+        id: 'v2-recent',
+        type: 'full-analysis',
+        daysAgo: 5,
+        algorithmVersion: 2,
+        eligibility: frequencyEligibility,
+      }),
+      makeMeasurement({
+        id: 'v3-latest',
+        type: 'full-analysis',
+        daysAgo: 1,
+        algorithmVersion: 3,
+        eligibility: frequencyEligibility,
+      }),
+    ];
+
+    const wrapper = mount(HrvTrends, { props: { measurements, days: 30 } });
+
+    expect(wrapper.get('[data-testid="rmssd-chart-container"]').text()).toContain(
+      '1 comparable readings'
+    );
+    expect(wrapper.get('[data-testid="lf-comparable-count"]').text()).toContain(
+      '1 comparable readings'
+    );
+    expect(wrapper.get('[data-testid="hr-chart-container"]').text()).toContain(
+      '3 comparable readings'
+    );
+    expect(wrapper.get('[data-testid="comparison-guidance"]').text()).toBe(
+      'Compare readings collected with the same protocol, duration, sensor, and conditions.'
+    );
+
+    const notice = wrapper.find('[data-testid="algorithm-version-notice"]');
+    expect(notice.exists()).toBe(true);
+    expect(notice.text()).toContain('pulse-timing version');
+    expect(notice.text()).toContain('Average pulse rate continues across versions');
+  });
+
+  it('shows the algorithm version notice only when excluded readings fall within the selected range', async () => {
+    const measurements = [
+      makeMeasurement({ id: 'v2-older', daysAgo: 20, algorithmVersion: 2 }),
+      makeMeasurement({ id: 'v3-recent', daysAgo: 2, algorithmVersion: 3 }),
+    ];
+
+    const wrapper = mount(HrvTrends, { props: { measurements, days: 30 } });
+    expect(wrapper.find('[data-testid="algorithm-version-notice"]').exists()).toBe(true);
+
+    await wrapper.get('[data-testid="range-btn-7d"]').trigger('click');
+    expect(wrapper.find('[data-testid="algorithm-version-notice"]').exists()).toBe(false);
+
+    await wrapper.get('[data-testid="range-btn-All"]').trigger('click');
+    expect(wrapper.find('[data-testid="algorithm-version-notice"]').exists()).toBe(true);
+  });
+
+  it('shows the algorithm version notice when only morning protocol RMSSD has separated versions', () => {
+    const measurements = [
+      makeMeasurement({
+        id: 'morning-v2',
+        type: 'morning-readiness',
+        daysAgo: 10,
+        algorithmVersion: 2,
+      }),
+      makeMeasurement({
+        id: 'morning-v3',
+        type: 'morning-readiness',
+        daysAgo: 5,
+        algorithmVersion: 3,
+      }),
+      makeMeasurement({
+        id: 'quick-v3',
+        type: 'quick-check',
+        daysAgo: 1,
+        algorithmVersion: 3,
+      }),
+    ];
+
+    const wrapper = mount(HrvTrends, { props: { measurements, days: 30 } });
+
+    expect(wrapper.get('[data-testid="morning-comparable-count"]').text()).toContain(
+      '1 comparable readings'
+    );
+    expect(wrapper.find('[data-testid="algorithm-version-notice"]').exists()).toBe(true);
+  });
+
+  it('hides the algorithm version notice when all readings match version or differ by protocol', () => {
+    const sameVersionWrapper = mount(HrvTrends, {
+      props: {
+        measurements: [
+          makeMeasurement({ daysAgo: 5, algorithmVersion: 3 }),
+          makeMeasurement({ daysAgo: 1, algorithmVersion: 3 }),
+        ],
+        days: 30,
+      },
+    });
+    expect(sameVersionWrapper.find('[data-testid="algorithm-version-notice"]').exists()).toBe(
+      false
+    );
+
+    const differentProtocolWrapper = mount(HrvTrends, {
+      props: {
+        measurements: [
+          makeMeasurement({ type: 'full-analysis', daysAgo: 5, algorithmVersion: 2 }),
+          makeMeasurement({ type: 'quick-check', daysAgo: 1, algorithmVersion: 3 }),
+        ],
+        days: 30,
+      },
+    });
+    expect(
+      differentProtocolWrapper.find('[data-testid="algorithm-version-notice"]').exists()
+    ).toBe(false);
+  });
 });

@@ -1401,7 +1401,7 @@ async function saveResults() {
       sensorMode: selectedSensor.value,
       acquisitionSources: currentAcquisitionSources.value.length > 0 ? [...currentAcquisitionSources.value] : undefined,
       analysis: currentAnalysis.value,
-      algorithmVersion: 2,
+      algorithmVersion: 3,
       eligibility: currentEligibility.value ?? undefined,
       sampleProvenance: {
         sources: [...new Set(currentSampleProvenance.value.map((item) => item.source))],
