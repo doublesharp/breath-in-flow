@@ -302,7 +302,7 @@
                     </svg>
                     Release Hold
                   </span>
-                  <span class="mt-2 block text-xs text-surface-page">Press Space or Enter</span>
+                  <span v-if="isToleranceExtendedHold" class="mt-2 block text-xs text-surface-page">Press Space or Enter</span>
                 </button>
               </div>
 
@@ -687,15 +687,15 @@
                 <template v-if="config.extendedHoldEnabled">
                   <div class="grid grid-cols-2 gap-4">
                     <div>
-                      <label class="form-label">Hold Type</label>
-                      <select v-model="config.extendedHoldType" class="form-select">
+                      <label for="extended-hold-type" class="form-label">Hold Type</label>
+                      <select id="extended-hold-type" v-model="config.extendedHoldType" class="form-select">
                         <option value="INHALE">Inhale Hold</option>
                         <option value="EXHALE">Exhale Hold</option>
                       </select>
                     </div>
                     <div>
-                      <label class="form-label">Mode</label>
-                      <select v-model="config.extendedHoldMode" class="form-select">
+                      <label for="extended-hold-mode" class="form-label">Mode</label>
+                      <select id="extended-hold-mode" v-model="config.extendedHoldMode" class="form-select">
                         <option value="TOLERANCE">Tolerance</option>
                         <option value="TIMED">Timed</option>
                       </select>
@@ -703,8 +703,9 @@
                   </div>
 
                   <div v-if="config.extendedHoldMode === 'TIMED'">
-                    <label class="form-label">Hold Duration (sec)</label>
+                    <label for="extended-hold-duration" class="form-label">Hold Duration (sec)</label>
                     <input
+                      id="extended-hold-duration"
                       v-model.number="config.extendedHoldDuration"
                       type="number"
                       min="1"
@@ -784,8 +785,8 @@
                     Sets
                   </h3>
                   <div class="space-y-4">
-                    <label class="form-label">Target Sets (0 = unlimited)</label>
-                    <input v-model.number="config.targetSets" type="number" min="0" max="20" class="form-input" />
+                    <label for="target-sets" class="form-label">Target Sets (0 = unlimited)</label>
+                    <input id="target-sets" v-model.number="config.targetSets" type="number" min="0" max="20" class="form-input" />
                     <div>
                       <label class="form-label" for="rest-between-sets">Rest between sets (sec)</label>
                       <input
@@ -949,6 +950,7 @@
             <div
               v-if="configValidationError"
               data-testid="config-validation-error"
+              role="status"
               class="mb-4 rounded-xl border border-clay/30 bg-clay/10 px-4 py-3 text-sm text-sand"
             >
               {{ configValidationError }}
@@ -1356,10 +1358,21 @@ const configValidationError = computed(() => {
   if (result.success) return '';
 
   const issue = result.error.issues[0];
-  const field = String(issue?.path[0] ?? '');
-  const label = configFieldLabels[field] ?? 'Practice settings';
-  return `${label}: ${issue?.message ?? 'Please check this value'}`;
+  const label = configFieldLabels[String(issue.path[0])] ?? 'Practice settings';
+  return `${label}: ${describeConfigIssue(issue)}`;
 });
+
+type ConfigIssue = NonNullable<ReturnType<typeof parseCurrentConfig>['error']>['issues'][number];
+
+function describeConfigIssue(issue: ConfigIssue): string {
+  if (issue.code === 'invalid_type') {
+    return issue.expected === 'int' ? 'Enter a whole number' : 'Enter a number';
+  }
+  if (issue.code === 'too_small') return `Use at least ${issue.minimum}`;
+  if (issue.code === 'too_big') return `Use ${issue.maximum} or less`;
+  // The schema's only custom rules reject a timed hold without a duration.
+  return issue.code === 'custom' ? 'A timed hold needs at least 1 second' : issue.message;
+}
 
 const canUseConfig = computed(() => configValidationError.value === '');
 

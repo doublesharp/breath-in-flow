@@ -51,6 +51,23 @@ describe('BreathingVisualizer', () => {
     expect(wrapper.text()).toContain('Breathe out steadily');
   });
 
+  it.each([
+    [0, 'Hold as long as comfortable'],
+    [15, 'Hold for the timer'],
+  ])('matches the extended-hold instruction to a %ss timer', (totalTime, instruction) => {
+    const wrapper = mount(BreathingVisualizer, {
+      props: {
+        phase: 'EXTENDED_EXHALE_HOLD',
+        currentTime: totalTime,
+        totalTime,
+        scale: 0.6,
+        isRunning: true,
+      },
+    });
+
+    expect(wrapper.text()).toContain(instruction);
+  });
+
   it('should apply correct scale transform', () => {
     const wrapper = mount(BreathingVisualizer, {
       props: {

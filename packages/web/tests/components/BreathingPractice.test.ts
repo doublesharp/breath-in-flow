@@ -1076,6 +1076,56 @@ describe('BreathingPractice.vue', () => {
     expect(page.get(settingsSelector).get('input[aria-label="Preset name"]').element).toHaveProperty('value', 'Evening Reset');
   });
 
+  it('names every practice setting and explains invalid values in plain words', async () => {
+    localStorage.setItem(
+      LAST_CONFIG_STORAGE_KEY,
+      JSON.stringify({ extendedHoldEnabled: true, extendedHoldMode: 'TIMED', extendedHoldDuration: 10 })
+    );
+    mount(BreathingPractice, { props: { openSettings: true }, attachTo: document.body });
+    await flushPromises();
+    const settings = page.get(settingsSelector);
+    for (const field of settings.findAll('input, select')) {
+      const named =
+        field.attributes('aria-label') ||
+        field.element.closest('label') ||
+        settings.find(`label[for="${field.element.id}"]`).exists();
+      expect(named, field.html()).toBeTruthy();
+    }
+
+    const error = () => settings.get('[data-testid="config-validation-error"]').text();
+    await settings.get('#practice-inhale').setValue('');
+    expect(error()).toBe('Inhale time: Enter a number');
+    await settings.get('#practice-inhale').setValue('61');
+    expect(error()).toBe('Inhale time: Use 60 or less');
+    await settings.get('#practice-inhale').setValue('0');
+    expect(error()).toBe('Inhale time: Use at least 1');
+    await settings.get('#practice-inhale').setValue('4');
+    await settings.get('#practice-repetitions').setValue('2.5');
+    expect(error()).toBe('Repetitions: Enter a whole number');
+    await settings.get('#practice-repetitions').setValue('4');
+    await settings.get('#extended-hold-duration').setValue('0');
+    expect(error()).toBe('Extended hold duration: A timed hold needs at least 1 second');
+  });
+
+  it.each([
+    ['TOLERANCE', true],
+    ['TIMED', false],
+  ])('offers the keyboard release only when it works, during a %s hold', async (mode, offered) => {
+    localStorage.setItem(
+      LAST_CONFIG_STORAGE_KEY,
+      JSON.stringify({ extendedHoldEnabled: true, extendedHoldMode: mode, extendedHoldDuration: 10 })
+    );
+    isRunning.value = true;
+    timerPhase.value = 'EXTENDED_INHALE_HOLD';
+    mount(BreathingPractice, { attachTo: document.body });
+    await flushPromises();
+
+    const release = page.get('button[aria-label^="Release hold"]');
+    expect(release.text().includes('Press Space or Enter')).toBe(offered);
+    await page.get('[data-testid="session-dialog"]').trigger('keydown', { key: ' ' });
+    expect(endExtendedHoldMock).toHaveBeenCalledTimes(offered ? 1 : 0);
+  });
+
   it('limits preset names and session notes to the length that can be stored', async () => {
     timerPhase.value = 'SESSION_COMPLETE';
     createSessionMock.mockReturnValue({ id: 'notes', sets: [] });

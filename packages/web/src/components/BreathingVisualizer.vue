@@ -59,7 +59,7 @@
             {{ displayTime }}
           </div>
           <div class="text-primary text-base sm:text-lg mt-3 font-medium tracking-wide">
-            {{ phaseInfo.instruction }}
+            {{ instruction }}
           </div>
         </div>
       </div>
@@ -233,6 +233,10 @@ const phaseLabel = computed(() => {
   const label = pausedPhaseLabels[props.pausedPhase] ?? getPhaseInfo(props.pausedPhase).label;
   return `${label} · Paused`;
 });
+// Only a timed extended hold has a total time; a tolerance hold counts up.
+const instruction = computed(() =>
+  props.phase.startsWith('EXTENDED_') && props.totalTime > 0 ? 'Hold for the timer' : phaseInfo.value.instruction
+);
 const displayTime = computed(() => formatTime(props.currentTime));
 const ringRadius = 47;
 const circumference = 2 * Math.PI * ringRadius;
