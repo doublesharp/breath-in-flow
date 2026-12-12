@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import HrOscillation from '@/components/hrv/HrOscillation.vue';
 
@@ -114,5 +114,15 @@ describe('HrOscillation', () => {
       },
     });
     expect(wrapper.props('height')).toBe(280);
+  });
+
+  it('redraws at the new size when the window is resized', async () => {
+    const wrapper = mount(HrOscillation, {
+      props: { hrData: sampleHrData, breathingRateBPM: 6, trialDurationSeconds: 120 },
+    });
+    const fillText = vi.mocked(wrapper.get('canvas').element.getContext('2d')!.fillText);
+    fillText.mockClear();
+    window.dispatchEvent(new Event('resize'));
+    await vi.waitFor(() => expect(fillText).toHaveBeenCalled());
   });
 });

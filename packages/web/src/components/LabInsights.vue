@@ -21,9 +21,9 @@
     </div>
 
     <!-- Insight cards -->
-    <template v-if="visibleInsights.length > 0">
+    <template v-if="insights.length > 0">
       <div
-        v-for="insight in visibleInsights"
+        v-for="insight in insights"
         :key="insight.id"
         :data-testid="`insight-card-${insight.id}`"
         :class="['rounded-xl border border-line-subtle border-l-4 bg-surface-inset p-4', insightStyles[insight.type].borderColor]"
@@ -53,7 +53,7 @@
             :data-testid="`dismiss-btn-${insight.id}`"
             class="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-surface-raised hover:text-primary transition-colors"
             :aria-label="`Dismiss ${insight.title}`"
-            @click="dismiss(insight.id)"
+            @click="dismissAssessment"
           >
             <svg aria-hidden="true" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
               <path d="m6 6 12 12M18 6 6 18" stroke-linecap="round" />
@@ -69,6 +69,8 @@
 import { ref, computed } from 'vue';
 import type { AssessmentResult } from '@breath-in-flow/shared';
 import type { HrvMeasurement } from '../composables/useHrvStorage';
+import { LAB_ASSESSMENT_CARD_DISMISSED_STORAGE_KEY } from '../constants/storageKeys';
+import { formatLocalDate } from '../utils/localDate';
 import { buildWithinPersonInsights, type WellnessInsight } from '../utils/measurementTrends';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -92,10 +94,25 @@ const props = withDefaults(defineProps<{
 
 // ─── Dismissed state ─────────────────────────────────────────────────────────
 
-const dismissed = ref<Set<string>>(new Set());
+// The assessment card is the only dismissible one. A newer assessment shows it again.
+const dismissedAssessmentId = ref(readDismissedAssessmentId());
 
-function dismiss(id: string) {
-  dismissed.value = new Set([...dismissed.value, id]);
+function readDismissedAssessmentId(): string | null {
+  try {
+    return localStorage.getItem(LAB_ASSESSMENT_CARD_DISMISSED_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function dismissAssessment() {
+  if (!props.latestAssessment) return;
+  dismissedAssessmentId.value = props.latestAssessment.id;
+  try {
+    localStorage.setItem(LAB_ASSESSMENT_CARD_DISMISSED_STORAGE_KEY, props.latestAssessment.id);
+  } catch {
+    // The card stays hidden until the Lab is opened again.
+  }
 }
 
 // ─── Insight computation ──────────────────────────────────────────────────────
@@ -105,7 +122,7 @@ const measurementInsights = computed(() => buildWithinPersonInsights(props.measu
 const insights = computed<Insight[]>(() => {
   const cards: Insight[] = [];
 
-  if (props.latestAssessment) {
+  if (props.latestAssessment && props.latestAssessment.id !== dismissedAssessmentId.value) {
     const rate = props.latestAssessment.selectedRate;
     cards.push({
       id: 'rf-recommendation',
@@ -124,44 +141,32 @@ const insights = computed<Insight[]>(() => {
     });
   }
 
-  if (props.measurements.length >= 2) {
-    const days = new Set(
-      props.measurements.map((m) => {
-        const d = new Date(m.completedAt);
-        return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-      })
-    );
-
-    let streak = 0;
-    const msPerDay = 86400000;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    for (let i = 0; i < 365; i++) {
-      const d = new Date(today.getTime() - i * msPerDay);
-      const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-      if (days.has(key)) {
-        streak++;
-      } else {
-        break;
-      }
-    }
-
-    if (streak >= 2) {
-      cards.push({
-        id: 'measurement-streak',
-        type: 'streak',
-        title: 'Measurement Streak',
-        message: `You've collected Pulse Variability readings ${streak} day${streak !== 1 ? 's' : ''} in a row.`,
-        dismissible: false,
-      });
-    }
+  const streak = measurementStreak();
+  if (streak >= 2) {
+    cards.push({
+      id: 'measurement-streak',
+      type: 'streak',
+      title: 'Measurement Streak',
+      message: `You've collected Pulse Variability readings ${streak} days in a row.`,
+      dismissible: false,
+    });
   }
 
   return cards;
 });
 
-const visibleInsights = computed(() => insights.value.filter((c) => !dismissed.value.has(c.id)));
+/** Days in a row with a reading. The streak lasts until a day is missed, so today may still be open. */
+function measurementStreak(): number {
+  const days = new Set(props.measurements.map((measurement) => formatLocalDate(measurement.completedAt)));
+  const day = new Date();
+  if (!days.has(formatLocalDate(day))) day.setDate(day.getDate() - 1);
+  let streak = 0;
+  while (days.has(formatLocalDate(day))) {
+    streak += 1;
+    day.setDate(day.getDate() - 1);
+  }
+  return streak;
+}
 
 // ─── UI helpers ───────────────────────────────────────────────────────────────
 

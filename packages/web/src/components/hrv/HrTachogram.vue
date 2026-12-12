@@ -90,8 +90,9 @@ function draw() {
   const windowEnd = latestTime;
   const windowStart = dataSpan < props.duration ? earliestTime : windowEnd - props.duration;
 
-  // Y range
-  const hrs = data.map((d) => d.hr);
+  // Y range of what is on screen, so an early outlier cannot flatten the rest of a recording
+  const visibleData = data.filter((d) => d.time >= windowStart - 2 && d.time <= windowEnd + 2);
+  const hrs = visibleData.map((d) => d.hr);
   const minHR = Math.min(...hrs);
   const maxHR = Math.max(...hrs);
   const hrPad = Math.max(5, (maxHR - minHR) * 0.15);
@@ -148,7 +149,6 @@ function draw() {
   ctx.clip();
 
   // Gradient fill below HR line
-  const visibleData = data.filter((d) => d.time >= windowStart - 2 && d.time <= windowEnd + 2);
   if (visibleData.length > 1) {
     const grad = ctx.createLinearGradient(0, padT, 0, padT + plotH);
     grad.addColorStop(0, 'rgba(74, 222, 128, 0.3)');

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import LabInsights from '../../src/components/LabInsights.vue';
 import type { HrvMeasurement } from '../../src/composables/useHrvStorage';
@@ -90,6 +90,11 @@ function makeAssessment(selectedRate = 5.5): AssessmentResult {
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
 describe('LabInsights', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    localStorage.clear();
+  });
+
   it('shows "no data" message with fewer than 3 measurements', () => {
     const wrapper = mount(LabInsights, {
       props: { measurements: [], latestAssessment: null },
@@ -171,6 +176,18 @@ describe('LabInsights', () => {
     expect(wrapper.find('[data-testid="insight-card-rf-recommendation"]').exists()).toBe(false);
   });
 
+  it('remembers a dismissed assessment card until there is a newer assessment', async () => {
+    const card = '[data-testid="insight-card-rf-recommendation"]';
+    const open = (latestAssessment: AssessmentResult) =>
+      mount(LabInsights, { props: { measurements: [], latestAssessment } });
+    const first = open(makeAssessment());
+    await first.get('[data-testid="dismiss-btn-rf-recommendation"]').trigger('click');
+    first.unmount();
+
+    expect(open(makeAssessment()).find(card).exists()).toBe(false);
+    expect(open({ ...makeAssessment(), id: 'assessment-2' }).find(card).exists()).toBe(true);
+  });
+
   it('shows a higher within-person RMSSD comparison', () => {
     const recent = Array.from({ length: 7 }, (_, i) => makeMeasurement({ daysAgo: i, rmssd: 50 }));
     const previous = Array.from({ length: 7 }, (_, i) =>
@@ -236,6 +253,26 @@ describe('LabInsights', () => {
     const card = wrapper.find('[data-testid="insight-card-measurement-streak"]');
     expect(card.exists()).toBe(true);
     expect(wrapper.text()).toContain('5 days in a row');
+  });
+
+  it.each([
+    // In most of the US, clocks went forward on 8 March 2026, so that day had 23 hours.
+    ['across a clock change', new Date(2026, 2, 10, 9), [10, 9, 8, 7, 6]],
+    ["before today's reading", new Date(2026, 2, 11, 7), [10, 9, 8, 7, 6]],
+  ])('keeps the measurement streak %s', (_case, now, days) => {
+    vi.stubEnv('TZ', 'America/Los_Angeles');
+    vi.useFakeTimers({ toFake: ['Date'], now });
+    const measurements = days.map((day) => makeMeasurement({ completedAt: new Date(2026, 2, day, 8) }));
+    const wrapper = mount(LabInsights, { props: { measurements, latestAssessment: null } });
+
+    expect(wrapper.text()).toContain('5 days in a row');
+    vi.unstubAllEnvs();
+  });
+
+  it('ends the measurement streak after a missed day', () => {
+    const measurements = [2, 3, 4].map((daysAgo) => makeMeasurement({ daysAgo }));
+    const wrapper = mount(LabInsights, { props: { measurements, latestAssessment: null } });
+    expect(wrapper.find('[data-testid="insight-card-measurement-streak"]').exists()).toBe(false);
   });
 
   it('does not show streak when days are not consecutive', () => {

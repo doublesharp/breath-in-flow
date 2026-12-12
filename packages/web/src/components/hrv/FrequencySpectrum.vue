@@ -25,6 +25,7 @@
 <script setup lang="ts">
 import type { SpectralPoint } from '@breath-in-flow/shared';
 import { ref, watch, onMounted } from 'vue';
+import { useRedrawOnResize } from '@/composables/useRedrawOnResize';
 
 const props = withDefaults(
   defineProps<{
@@ -235,4 +236,5 @@ watch(() => props.spectrum, drawChart, { deep: true });
 watch([() => props.lfPeak, () => props.hfPeak], drawChart);
 
 onMounted(drawChart);
+useRedrawOnResize(drawChart);
 </script>

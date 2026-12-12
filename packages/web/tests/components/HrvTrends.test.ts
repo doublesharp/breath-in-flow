@@ -248,6 +248,59 @@ describe('HrvTrends', () => {
     }
   });
 
+  it.each([
+    ['one late reading', [new Date(2026, 6, 18, 23, 30)], ['7/18']],
+    ['one early reading', [new Date(2026, 6, 18, 6)], ['7/18']],
+    ['two readings on one day', [new Date(2026, 6, 18, 7), new Date(2026, 6, 18, 21)], ['7/18']],
+    [
+      'readings across the end of daylight saving time',
+      [new Date(2026, 9, 30, 8), new Date(2026, 10, 3, 8)],
+      ['10/31', '11/1', '11/2', '11/3'],
+    ],
+  ])('labels %s with local dates on the axis and in the table', async (_case, dates, labels) => {
+    const measurements = dates.map((completedAt) => makeMeasurement({ completedAt }));
+    const wrapper = mount(HrvTrends, { props: { measurements, days: 0 } });
+    await flushPromises();
+
+    const context = wrapper.get<HTMLCanvasElement>('[data-testid="rmssd-canvas"]').element.getContext('2d')!;
+    const axisDates = vi
+      .mocked(context.fillText)
+      .mock.calls.map(([text]) => text)
+      .filter((text) => text.includes('/'));
+    expect([...new Set(axisDates)]).toEqual(labels);
+
+    const localDay = (date: Date) => `2026-${date.getMonth() + 1}-${date.getDate()}`.replace(/-(\d)\b/g, '-0$1');
+    expect(wrapper.findAll('#rmssd-trend-data time').map((time) => time.text())).toEqual(dates.map(localDay));
+  });
+
+  it('thins the date labels so that a long history stays readable on a phone', async () => {
+    const width = 300;
+    vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue({ width, height: 160 } as DOMRect);
+    const measurements = Array.from({ length: 24 }, (_, month) =>
+      makeMeasurement({ completedAt: new Date(2025, month, 5, 8) })
+    );
+    const wrapper = mount(HrvTrends, { props: { measurements, days: 0 } });
+    await flushPromises();
+
+    const context = wrapper.get<HTMLCanvasElement>('[data-testid="rmssd-canvas"]').element.getContext('2d')!;
+    const calls = vi.mocked(context.fillText).mock.calls.filter(([text]) => text.includes('/'));
+    // The mocked context is shared by all three charts, which draw the same dates.
+    const positions = [...new Set(calls.map(([, x]) => Math.round(x)))];
+    expect(positions.length).toBeGreaterThan(2);
+    for (let i = 1; i < positions.length; i++) {
+      expect(positions[i] - positions[i - 1]).toBeGreaterThanOrEqual(36);
+    }
+  });
+
+  it('redraws at the new size when the window is resized', async () => {
+    const wrapper = mount(HrvTrends, { props: { measurements: [makeMeasurement()] } });
+    await flushPromises();
+    const context = wrapper.get<HTMLCanvasElement>('[data-testid="rmssd-canvas"]').element.getContext('2d')!;
+    vi.mocked(context.fillText).mockClear();
+    window.dispatchEvent(new Event('resize'));
+    await vi.waitFor(() => expect(context.fillText).toHaveBeenCalled());
+  });
+
   it('shows one empty message per chart when the filtered range has no measurements', async () => {
     // Measurements from 60 days ago — won't appear in default 30-day view
     const measurements = [makeMeasurement({ daysAgo: 60 })];

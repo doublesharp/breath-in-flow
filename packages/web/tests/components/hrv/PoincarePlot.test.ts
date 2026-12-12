@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import PoincarePlot from '@/components/hrv/PoincarePlot.vue';
 
@@ -68,5 +68,13 @@ describe('PoincarePlot', () => {
       props: { rrIntervals: rrData },
     });
     expect(wrapper.exists()).toBe(true);
+  });
+
+  it('redraws at the new size when the window is resized', async () => {
+    const wrapper = mount(PoincarePlot, { props: { rrIntervals: sampleRR } });
+    const fillText = vi.mocked(wrapper.get('canvas').element.getContext('2d')!.fillText);
+    fillText.mockClear();
+    window.dispatchEvent(new Event('resize'));
+    await vi.waitFor(() => expect(fillText).toHaveBeenCalled());
   });
 });

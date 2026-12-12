@@ -19,6 +19,7 @@
 
 <script setup lang="ts">
 import { ref, watch, onMounted } from 'vue';
+import { useRedrawOnResize } from '@/composables/useRedrawOnResize';
 
 interface HrPoint {
   time: number;
@@ -239,4 +240,5 @@ function drawChart() {
 
 watch([() => props.hrData, () => props.breathingRateBPM], drawChart, { deep: true });
 onMounted(drawChart);
+useRedrawOnResize(drawChart);
 </script>

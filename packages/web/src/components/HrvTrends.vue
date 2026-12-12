@@ -70,7 +70,7 @@
           <tbody>
             <tr v-for="point in rmssdTrendData" :key="point.id">
               <td>
-                <time :datetime="point.date.toISOString()">{{ formatTrendDate(point.date) }}</time>
+                <time :datetime="point.date.toISOString()">{{ formatLocalDate(point.date) }}</time>
               </td>
               <td>{{ formatRoundedMetric(point.value, 'ms') }}</td>
             </tr>
@@ -113,7 +113,7 @@
           <tbody>
             <tr v-for="point in lfPowerTrendData" :key="point.id">
               <td>
-                <time :datetime="point.date.toISOString()">{{ formatTrendDate(point.date) }}</time>
+                <time :datetime="point.date.toISOString()">{{ formatLocalDate(point.date) }}</time>
               </td>
               <td>{{ formatLfPower(point.value) }}</td>
             </tr>
@@ -149,7 +149,7 @@
           <tbody>
             <tr v-for="point in heartRateTrendData" :key="point.id">
               <td>
-                <time :datetime="point.date.toISOString()">{{ formatTrendDate(point.date) }}</time>
+                <time :datetime="point.date.toISOString()">{{ formatLocalDate(point.date) }}</time>
               </td>
               <td>{{ formatRoundedMetric(point.value, 'BPM') }}</td>
             </tr>
@@ -186,7 +186,7 @@
           <tbody>
             <tr v-for="point in morningReadinessData" :key="point.id">
               <td>
-                <time :datetime="point.date.toISOString()">{{ formatTrendDate(point.date) }}</time>
+                <time :datetime="point.date.toISOString()">{{ formatLocalDate(point.date) }}</time>
               </td>
               <td>{{ formatRoundedMetric(point.value, 'ms') }}</td>
             </tr>
@@ -201,6 +201,8 @@
 import { chartColors } from './charts/chartColors';
 import { ref, computed, watch, onMounted, nextTick } from 'vue';
 import type { HrvMeasurement } from '../composables/useHrvStorage';
+import { useRedrawOnResize } from '../composables/useRedrawOnResize';
+import { formatLocalDate } from '../utils/localDate';
 import { getLatestComparableMeasurements } from '../utils/measurementTrends';
 
 // ─── Props ────────────────────────────────────────────────────────────────────
@@ -301,10 +303,6 @@ const morningReadinessData = computed<TrendDataPoint[]>(() => {
   }));
 });
 
-function formatTrendDate(date: Date): string {
-  return date.toISOString().slice(0, 10);
-}
-
 function formatRoundedMetric(value: number, unit: 'ms' | 'BPM'): string {
   return `${Math.round(value)} ${unit}`;
 }
@@ -334,6 +332,23 @@ function computeMovingAverage(data: { date: Date; value: number }[], window: num
     const slice = data.slice(start, i + 1);
     return slice.reduce((sum, p) => sum + p.value, 0) / slice.length;
   });
+}
+
+const DATE_LABEL_WIDTH = 40;
+
+/** Local midnights to mark, far enough apart to label. Readings from one day mark the first reading instead. */
+function dateTicks(xMin: number, xMax: number, plotWidth: number): number[] {
+  const days = (xMax - xMin) / 86_400_000;
+  const maxTicks = Math.max(1, Math.floor(plotWidth / DATE_LABEL_WIDTH));
+  const step = [1, 2, 7, 14, 30, 60, 90].find((option) => days / option <= maxTicks) ?? Math.ceil(days / maxTicks);
+  const ticks: number[] = [];
+  const day = new Date(xMin);
+  day.setHours(24, 0, 0, 0);
+  while (day.getTime() <= xMax) {
+    ticks.push(day.getTime());
+    day.setDate(day.getDate() + step);
+  }
+  return ticks.length > 0 ? ticks : [xMin];
 }
 
 function drawTrendChart(ctx: CanvasRenderingContext2D, options: TrendChartOptions): void {
@@ -404,20 +419,10 @@ function drawTrendChart(ctx: CanvasRenderingContext2D, options: TrendChartOption
     ctx.stroke();
   }
 
-  // Grid lines (vertical – every 7 days or similar)
-  const msPerDay = 86400000;
-  const totalDays = (xMax - xMin) / msPerDay;
-  let xStepDays = totalDays <= 10 ? 1 : totalDays <= 35 ? 7 : totalDays <= 100 ? 14 : 30;
-  const xStepMs = xStepDays * msPerDay;
-  const firstDay = new Date(xMin);
-  firstDay.setHours(0, 0, 0, 0);
-  // align to even boundary
-  const alignedStart = Math.ceil(firstDay.getTime() / xStepMs) * xStepMs;
-
-  ctx.strokeStyle = chartColors.lineSubtle;
-  for (let t = alignedStart; t <= xMax; t += xStepMs) {
+  // Grid lines (vertical)
+  const ticks = dateTicks(xMin, xMax, plotW);
+  for (const t of ticks) {
     const x = toX(t);
-    if (x < padL || x > padL + plotW) continue;
     ctx.beginPath();
     ctx.moveTo(x, padT);
     ctx.lineTo(x, padT + plotH);
@@ -516,12 +521,9 @@ function drawTrendChart(ctx: CanvasRenderingContext2D, options: TrendChartOption
 
   // X-axis date labels
   ctx.textAlign = 'center';
-  for (let t = alignedStart; t <= xMax; t += xStepMs) {
-    const x = toX(t);
-    if (x < padL || x > padL + plotW) continue;
+  for (const t of ticks) {
     const d = new Date(t);
-    const label = `${d.getMonth() + 1}/${d.getDate()}`;
-    ctx.fillText(label, x, padT + plotH + 20);
+    ctx.fillText(`${d.getMonth() + 1}/${d.getDate()}`, toX(t), padT + plotH + 20);
   }
 
   // Y-axis label
@@ -656,6 +658,8 @@ onMounted(async () => {
   await nextTick();
   drawAllCharts();
 });
+
+useRedrawOnResize(drawAllCharts);
 
 watch(
   [rmssdTrendData, lfPowerTrendData, heartRateTrendData, morningReadinessData],

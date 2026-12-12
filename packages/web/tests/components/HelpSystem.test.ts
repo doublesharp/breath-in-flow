@@ -42,6 +42,20 @@ function parsedBackupFixture() {
 }
 
 describe('HelpSystem.vue', () => {
+  it('opens each topic at the top', async () => {
+    mount(HelpSystem, { props: { open: true } });
+    await flushPromises();
+    const content = () => document.body.querySelector<HTMLElement>('.help-content')!;
+    content().scrollTop = 240;
+    const practice = [...document.body.querySelectorAll<HTMLButtonElement>('.help-tab')].find(
+      (button) => button.textContent?.trim() === 'Practice'
+    )!;
+    practice.click();
+    await flushPromises();
+    expect(content().textContent).toContain('Practice');
+    expect(content().scrollTop).toBe(0);
+  });
+
   it('switches from the quick start to accurate phase colors and preset instructions', async () => {
     const wrapper = mount(HelpSystem);
     await wrapper.get('button.help-trigger').trigger('click');

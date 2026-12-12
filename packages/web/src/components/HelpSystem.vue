@@ -118,8 +118,8 @@
               </button>
             </div>
 
-            <!-- Content -->
-            <div class="help-content">
+            <!-- Content. A new container per topic starts at the top. -->
+            <div :key="activeSection" class="help-content">
               <!-- Getting Started -->
               <div v-if="activeSection === 'start'" class="help-section">
                 <h3 class="help-section-title">

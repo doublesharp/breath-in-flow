@@ -95,6 +95,22 @@ describe('HrTachogram', () => {
     expect(wrapper.exists()).toBe(true);
   });
 
+  it('scales to the visible window so one early outlier cannot flatten the rest', () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+    const steady = Array.from({ length: 30 }, (_, i) => ({ time: 100 + i, hr: 60 + (i % 3), quality: 0.9 }));
+    const wrapper = mount(HrTachogram, {
+      props: { hrData: [{ time: 2, hr: 150, quality: 0.2 }, ...steady], duration: 20 },
+    });
+    const fillText = vi.mocked(wrapper.get('canvas').element.getContext('2d')!.fillText);
+    fillText.mockClear();
+
+    frames.forEach((frame) => frame(0));
+    const bpmLabels = fillText.mock.calls.map(([text]) => Number(text)).filter(Number.isFinite);
+    expect(bpmLabels).toContain(60);
+    expect(Math.max(...bpmLabels)).toBeLessThan(75);
+  });
+
   it('coalesces redraws instead of running a continuous animation loop', async () => {
     const callbacks: FrameRequestCallback[] = [];
     const requestAnimationFrameMock = vi.fn((cb: FrameRequestCallback) => {

@@ -23,6 +23,7 @@ import {
 } from '@/utils/storedRecordValidation';
 import {
   CONFIGS_STORAGE_KEY,
+  LAB_ASSESSMENT_CARD_DISMISSED_STORAGE_KEY,
   LAB_CTA_DISMISSED_STORAGE_KEY,
   LAST_CONFIG_STORAGE_KEY,
   SESSIONS_STORAGE_KEY,
@@ -393,6 +394,7 @@ export function useStorage() {
     soundTheme.value = 'wood';
     localStorage.removeItem(SKIP_CHECK_INS_STORAGE_KEY);
     localStorage.removeItem(LAB_CTA_DISMISSED_STORAGE_KEY);
+    localStorage.removeItem(LAB_ASSESSMENT_CARD_DISMISSED_STORAGE_KEY);
     localStorage.removeItem(LAST_CONFIG_STORAGE_KEY);
     practiceResetVersion.value += 1;
   }

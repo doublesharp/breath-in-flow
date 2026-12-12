@@ -5,6 +5,7 @@ import { LAST_CONFIG_STORAGE_KEY } from '@/constants/storageKeys';
 import { goBackInModal } from '@/composables/useModalIsolation';
 import { resetStorageForTesting, useStorage } from '@/composables/useStorage';
 import LabTab from '@/components/LabTab.vue';
+import HrTachogram from '@/components/hrv/HrTachogram.vue';
 import HrvTrends from '@/components/HrvTrends.vue';
 import LabInsights from '@/components/LabInsights.vue';
 import { ppgService } from '@/services/ppgService';
@@ -12,7 +13,12 @@ import { scgService } from '@/services/scgService';
 import { sensorFusionService } from '@/services/sensorFusion';
 import { requestSensorPermissions } from '@/services/permissionService';
 import type { HrvMeasurement } from '@/composables/useHrvStorage';
-import type { HRVAnalysis, IBISample, PoincareUnavailableReason } from '@breath-in-flow/shared';
+import type {
+  HeartRateEstimate,
+  HRVAnalysis,
+  IBISample,
+  PoincareUnavailableReason,
+} from '@breath-in-flow/shared';
 
 enableAutoUnmount(afterEach);
 afterEach(() => vi.useRealTimers());
@@ -635,6 +641,67 @@ describe('LabTab.vue', () => {
     expect(document.body.querySelector('[data-testid="measurement-dialog"]')).toBeNull();
 
     wrapper.unmount();
+  });
+
+  it('places live beats on both charts by the time they were sensed', async () => {
+    vi.useFakeTimers();
+    const wrapper = mount(LabTab, {
+      attachTo: document.body,
+      global: { stubs: { HrTachogram: true, HrvTrends: true } },
+    });
+    await wrapper.get('[data-testid="protocol-quick-check"]').trigger('click');
+    await flushPromises();
+    let finishStarting!: (result: { ok: true }) => void;
+    vi.mocked(ppgService.start).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishStarting = resolve;
+      })
+    );
+    clickBodyButton('Start');
+    await flushPromises();
+
+    const { callbacks } = vi.mocked(ppgService.start).mock.calls.at(-1)![0] as unknown as {
+      callbacks: {
+        onIBI: (sample: IBISample) => void;
+        onRawSignal: (value: number, timestamp: number) => void;
+        onHeartRateEstimate: (estimate: HeartRateEstimate) => void;
+      };
+    };
+    const early = { timestamp: performance.now() + 60_000, bpm: 50, quality: 0.5 };
+    callbacks.onHeartRateEstimate({ ...early, source: 'ppg', method: 'autocorrelation-estimate' });
+    vi.advanceTimersByTime(700);
+    finishStarting({ ok: true });
+    await flushPromises();
+    const start = performance.now();
+    const canvas = document.body.querySelector<HTMLCanvasElement>('[data-testid="measurement-dialog"] canvas')!;
+    Object.defineProperty(canvas, 'clientWidth', { value: 400 });
+    const arc = vi.mocked(canvas.getContext('2d')!.arc);
+    arc.mockClear();
+    for (let at = 0; at <= 5_000; at += 100) callbacks.onRawSignal(Math.sin(at), start + at);
+    for (const at of [1_800, 2_600, 3_400]) {
+      callbacks.onIBI({
+        timestamp: start + at,
+        interval: 800,
+        quality: 0.9,
+        provenance: { source: 'ppg', method: 'peak-detected' },
+      });
+    }
+    callbacks.onHeartRateEstimate({
+      timestamp: start + 3_000,
+      bpm: 74,
+      quality: 0.6,
+      source: 'ppg',
+      method: 'autocorrelation-estimate',
+    });
+    vi.advanceTimersByTime(100);
+    await wrapper.vm.$nextTick();
+
+    const points = wrapper.getComponent(HrTachogram).props('hrData') as Array<{ time: number; hr: number }>;
+    expect(points.map(({ time }) => Number(time.toFixed(3)))).toEqual([1.8, 2.6, 3, 3.4]);
+    expect(points[2].hr).toBe(74);
+    // Beats sit at 1.8, 2.6 and 3.4 s of a 5 s signal. The estimate is not a beat.
+    const markers = new Set(arc.mock.calls.map(([x]) => Math.round(x)));
+    expect([...markers]).toEqual([144, 208, 272]);
   });
 
   it('caps Full Analysis overrun when a final beat stalls before the eligible window', async () => {

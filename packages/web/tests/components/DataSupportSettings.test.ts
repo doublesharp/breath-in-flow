@@ -130,8 +130,10 @@ describe('DataSupportSettings.vue', () => {
     storage.setSoundTheme('water');
     usePreferences().setGoal('RELAX');
     localStorage.setItem(storageKeys.LAST_CONFIG_STORAGE_KEY, JSON.stringify(config));
-    localStorage.setItem(storageKeys.SKIP_CHECK_INS_STORAGE_KEY, 'true');
-    localStorage.setItem('lab-cta-dismissed', 'true');
+    // Every declared setting must go, including ones added after this test.
+    for (const key of Object.values(storageKeys)) {
+      if (localStorage.getItem(key) === null) localStorage.setItem(key, 'true');
+    }
     localStorage.setItem('breath-in-flow-assessments', '[{"id":"old"}]');
     localStorage.setItem('breath-in-flow-assessments-migration-v1', 'complete');
     localStorage.setItem('unrelated', 'keep');

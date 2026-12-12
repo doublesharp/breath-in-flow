@@ -747,7 +747,17 @@ const currentAcquisitionSources = ref<Array<'ppg' | 'scg'>>([]);
 const measurements = ref<HrvMeasurement[]>([]);
 const recentMeasurements = computed(() => measurements.value.slice(0, 5));
 const latestAssessment = ref<AssessmentResult | null>(null);
-const hrDataPoints = ref<Array<{ time: number; hr: number; quality: number }>>([]);
+interface HrDataPoint {
+  /** Seconds since the capture started. */
+  time: number;
+  hr: number;
+  quality: number;
+  /** False for an estimate made while no beats could be detected. */
+  isBeat: boolean;
+}
+const hrDataPoints = ref<HrDataPoint[]>([]);
+// Every sensor stamps its samples on the performance.now() timeline.
+let captureStartedAt = 0;
 const rawSignalData = ref<Array<{ time: number; value: number }>>([]);
 const debugLog = ref<string[]>([]);
 const showDebug = ref(false);
@@ -853,10 +863,7 @@ async function startSensor(protocol: MeasurementProtocol): Promise<MeasurementSt
   if (selectedSensor.value === 'dual') {
     sensorFusionService.reset();
     sensorFusionService.setCallbacks({
-      onFusedIBI: (sample) => {
-        measurementSession?.addDetectedSample(sample);
-        addHrDataPoint(sample);
-      },
+      onFusedIBI: addBeat,
       onQualityChange: (q: number) => {
         sensorQuality.value = q;
       },
@@ -914,8 +921,7 @@ async function startSensor(protocol: MeasurementProtocol): Promise<MeasurementSt
   } else {
     const callbacks = {
       onIBI: (sample: IBISample) => {
-        measurementSession?.addDetectedSample(sample);
-        addHrDataPoint(sample);
+        addBeat(sample);
         addDebugLine(
           `IBI: ${sample.interval.toFixed(0)}ms (${(60000 / sample.interval).toFixed(0)} BPM) q=${sample.quality.toFixed(2)}`
         );
@@ -963,26 +969,25 @@ async function startSensor(protocol: MeasurementProtocol): Promise<MeasurementSt
   }
 }
 
-function addHrDataPoint(sample: IBISample) {
-  const hr = 60000 / sample.interval;
-  hrDataPoints.value.push({
-    time: elapsedSeconds.value,
-    hr,
-    quality: sample.quality,
-  });
+function addHrDataPoint(timestamp: number, point: Omit<HrDataPoint, 'time'>) {
+  // One sensor can report while the other is still starting, before the capture clock is set.
+  if (!isMeasuring.value) return;
+  const time = (timestamp - captureStartedAt) / 1_000;
+  const points = hrDataPoints.value;
+  // Two sensors report with different delays, so a point can arrive after a later one.
+  let index = points.length;
+  while (index > 0 && points[index - 1].time > time) index -= 1;
+  points.splice(index, 0, { time, ...point });
 }
 
-function addHeartRateEstimateDataPoint(estimate: HeartRateEstimate) {
-  hrDataPoints.value.push({
-    time: elapsedSeconds.value,
-    hr: estimate.bpm,
-    quality: estimate.quality,
-  });
+function addBeat(sample: IBISample) {
+  measurementSession?.addDetectedSample(sample);
+  addHrDataPoint(sample.timestamp, { hr: 60_000 / sample.interval, quality: sample.quality, isBeat: true });
 }
 
 function recordHeartRateEstimate(estimate: HeartRateEstimate) {
   measurementSession?.addHeartRateEstimate(estimate);
-  addHeartRateEstimateDataPoint(estimate);
+  addHrDataPoint(estimate.timestamp, { hr: estimate.bpm, quality: estimate.quality, isBeat: false });
 }
 
 // Raw signal canvas
@@ -1012,8 +1017,7 @@ function drawRawSignal() {
     return;
   }
 
-  // Show the most recent 5 seconds based on timestamps
-  const VISIBLE_SECONDS = 8; // Show 8 seconds — enough for ~8-10 heartbeats
+  const VISIBLE_SECONDS = 8; // Enough for ~8-10 heartbeats
   const latestTime = data[data.length - 1].time;
   const cutoffTime = latestTime - VISIBLE_SECONDS * 1000;
   let startIdx = data.length - 1;
@@ -1049,7 +1053,8 @@ function drawRawSignal() {
   const maxV = med + iqr * 1.5;
   const range = maxV - minV || 0.01;
 
-  // Helper to map value to Y pixel
+  const firstTime = visible[0].time;
+  const toX = (timestamp: number) => ((timestamp - firstTime) / (latestTime - firstTime || 1)) * w;
   const toY = (v: number) => {
     const clamped = Math.max(minV, Math.min(maxV, v));
     return h - ((clamped - minV) / range) * h;
@@ -1062,7 +1067,7 @@ function drawRawSignal() {
   ctx.beginPath();
   ctx.moveTo(0, h);
   for (let i = 0; i < smoothed.length; i++) {
-    ctx.lineTo((i / (smoothed.length - 1)) * w, toY(smoothed[i]));
+    ctx.lineTo(toX(visible[i].time), toY(smoothed[i]));
   }
   ctx.lineTo(w, h);
   ctx.closePath();
@@ -1074,32 +1079,21 @@ function drawRawSignal() {
   ctx.strokeStyle = chartColors.sage;
   ctx.lineWidth = 1.5;
   for (let i = 0; i < smoothed.length; i++) {
-    const x = (i / (smoothed.length - 1)) * w;
+    const x = toX(visible[i].time);
     if (i === 0) ctx.moveTo(x, toY(smoothed[i]));
     else ctx.lineTo(x, toY(smoothed[i]));
   }
   ctx.stroke();
 
-  // Overlay detected heartbeat markers from recent IBIs
   if (hrDataPoints.value.length > 0) {
-    const recentBeats = hrDataPoints.value.filter((p) => {
-      const beatTimeMs = p.time * 1000; // p.time is in seconds elapsed
-      return beatTimeMs >= elapsedSeconds.value * 1000 - VISIBLE_SECONDS * 1000;
-    });
-
-    // Show beat markers as vertical ticks at the top of the chart
+    // Mark each detected beat above the waveform
     ctx.fillStyle = `${chartColors.sand}b3`;
-    for (const beat of recentBeats) {
-      // Map beat time to X position (approximate — beats are in seconds, chart is in ms)
-      const beatMs = beat.time * 1000;
-      const xFrac = (beatMs - (elapsedSeconds.value * 1000 - VISIBLE_SECONDS * 1000)) / (VISIBLE_SECONDS * 1000);
-      if (xFrac >= 0 && xFrac <= 1) {
-        const x = xFrac * w;
-        // Small triangle/dot at top
-        ctx.beginPath();
-        ctx.arc(x, 6, 3, 0, Math.PI * 2);
-        ctx.fill();
-      }
+    for (const beat of hrDataPoints.value) {
+      const beatTime = captureStartedAt + beat.time * 1_000;
+      if (!beat.isBeat || beatTime < firstTime || beatTime > latestTime) continue;
+      ctx.beginPath();
+      ctx.arc(toX(beatTime), 6, 3, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     // Show live BPM in top-right
@@ -1283,6 +1277,7 @@ async function startCapture(protocol: Protocol | null, generation: number) {
       outcome.degradedSources.includes('scg') ? 'the camera' : 'the chest sensor'
     } only.`;
   }
+  captureStartedAt = performance.now();
   isMeasuring.value = true;
   void enableKeepAwake();
 }

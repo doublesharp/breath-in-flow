@@ -10,6 +10,7 @@
 
 <script setup lang="ts">
 import { ref, watch, onMounted } from 'vue';
+import { useRedrawOnResize } from '@/composables/useRedrawOnResize';
 
 const props = withDefaults(
   defineProps<{
@@ -182,4 +183,5 @@ function drawPlot() {
 
 watch(() => props.rrIntervals, drawPlot, { deep: true });
 onMounted(drawPlot);
+useRedrawOnResize(drawPlot);
 </script>
