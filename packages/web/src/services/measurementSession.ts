@@ -40,6 +40,9 @@ export interface MeasurementStartOutcome {
   message?: string;
 }
 
+/** Extra time before the first beat, while the sensor is positioned and its filters settle. */
+const FIRST_BEAT_SETTLING_MS = 5_000;
+
 interface MeasurementSessionOptions {
   protocol: MeasurementProtocol;
   noDataTimeoutMs?: number;
@@ -284,7 +287,8 @@ export class MeasurementSession {
 
   private refreshNoDataTimeout(): void {
     this.clearNoDataTimeout();
-    this.noDataTimeoutId = setTimeout(() => this.handleNoData(), this.noDataTimeoutMs);
+    const settlingMs = this.state === 'acquiring' ? FIRST_BEAT_SETTLING_MS : 0;
+    this.noDataTimeoutId = setTimeout(() => this.handleNoData(), settlingMs + this.noDataTimeoutMs);
   }
 
   private clearNoDataTimeout(): void {

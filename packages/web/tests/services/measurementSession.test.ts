@@ -155,18 +155,18 @@ describe('MeasurementSession', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('moves to no-data and stops the sensor after five seconds without a detected beat', async () => {
+  it('gives the first beat a settling period plus five seconds before it reports no data', async () => {
     const camera = sensor({ ok: true });
-    const session = new MeasurementSession({
-      protocol: 'quick-check',
-      noDataTimeoutMs: 5_000,
-      now: () => nowMs,
-    });
+    const session = new MeasurementSession({ protocol: 'quick-check', now: () => nowMs });
 
     await session.start({ ppg: camera });
-    expect(session.getResult().state).toBe('acquiring');
 
-    vi.advanceTimersByTime(5_001);
+    // A slow resting pulse can need about five seconds to produce its first interval.
+    vi.advanceTimersByTime(9_999);
+    expect(session.getResult().state).toBe('acquiring');
+    expect(camera.stop).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(1);
 
     expect(session.getResult().state).toBe('no-data');
     expect(camera.stop).toHaveBeenCalledOnce();
