@@ -4,7 +4,10 @@
 // verifies cleanly instead of false-failing at the 'verify' stage.
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+import App from '../../src/App.vue';
 import { createDefaultBackupService } from '../../src/services/appBackupService';
+import { ttsService } from '../../src/services/ttsService';
 import { useStorage, resetStorageForTesting } from '../../src/composables/useStorage';
 import { usePreferences } from '../../src/composables/usePreferences';
 import { useHrvStorage } from '../../src/composables/useHrvStorage';
@@ -124,6 +127,36 @@ describe('appBackupService integration (real repositories)', () => {
     expect(prefs.selectedGoal.value).toBe('BUILD_CONSISTENCY');
     expect(storage.getSoundTheme()).toBe('water');
     expect(storage.getAllConfigs()).toHaveLength(1);
+  });
+
+  it('reloads the open Practice screen with the restored settings', async () => {
+    const storage = useStorage();
+    const saveLastConfig = (name: string, inhaleTime: number) =>
+      localStorage.setItem(
+        LAST_CONFIG_STORAGE_KEY,
+        JSON.stringify({ ...DEFAULT_BREATHING_CONFIG, name, inhaleTime })
+      );
+    const readLastConfig = () => JSON.parse(localStorage.getItem(LAST_CONFIG_STORAGE_KEY)!);
+    saveLastConfig('From the backup', 7);
+    storage.setSoundTheme('water');
+    const service = createDefaultBackupService();
+    const backup = service.parseBackupText((await service.createBackup()).json);
+
+    saveLastConfig('On this device', 3);
+    storage.setSoundTheme('wood');
+    vi.spyOn(ttsService, 'loadVoices').mockResolvedValue([]);
+    const wrapper = mount(App, {
+      global: { stubs: { GoalOnboarding: true, HelpSystem: true, BreathingVisualizer: true } },
+    });
+    onTestFinished(() => wrapper.unmount());
+    await flushPromises();
+    expect(wrapper.get('#practice-title').text()).toBe('On this device');
+
+    await service.restoreBackup(backup);
+    await flushPromises();
+
+    expect(wrapper.get('#practice-title').text()).toBe('From the backup');
+    expect(readLastConfig()).toMatchObject({ name: 'From the backup', inhaleTime: 7 });
   });
 
   it('preserves all real stores when the atomic HRV replacement keeps failing', async () => {

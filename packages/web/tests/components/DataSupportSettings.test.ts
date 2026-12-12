@@ -288,6 +288,28 @@ describe('DataSupportSettings.vue', () => {
     expect(dialog?.getAttribute('aria-labelledby')).toBeTruthy();
   });
 
+  it('keeps the confirmation open and shows progress until the restore finishes', async () => {
+    let finishRestore = () => {};
+    backupServiceMock.restoreBackup.mockReturnValue(
+      new Promise<void>((resolve) => { finishRestore = resolve; })
+    );
+    const wrapper = mount(DataSupportSettings, { attachTo: document.body });
+    await attachFile(wrapper).trigger('change');
+    await flushPromises();
+    const confirm = wrapper.get('[data-testid="confirm-restore"]');
+    await confirm.trigger('click');
+    expect(confirm.text()).toBe('Restoring…');
+
+    const dialog = '[data-testid="restore-confirm-dialog"]';
+    await wrapper.get(dialog).trigger('keydown', { key: 'Escape' });
+    expect(wrapper.find(dialog).exists()).toBe(true);
+
+    finishRestore();
+    await flushPromises();
+    expect(wrapper.find(dialog).exists()).toBe(false);
+    expect(wrapper.get('[data-testid="restore-status"]').text()).toContain('has been restored');
+  });
+
   it('cancels without performing any write', async () => {
     const wrapper = mount(DataSupportSettings);
     const input = attachFile(wrapper);

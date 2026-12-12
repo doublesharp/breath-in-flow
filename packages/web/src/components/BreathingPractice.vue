@@ -1331,10 +1331,13 @@ const configFieldLabels: Record<string, string> = {
   restBetweenSetsSeconds: 'Rest between sets',
 };
 
+// The sound theme has its own saved preference, shared with the Lab and other tabs.
+// Reading it here keeps a theme change from rewriting the rest of these settings.
 function parseCurrentConfig() {
   return BreathingConfigSchema.safeParse({
     ...DEFAULT_BREATHING_CONFIG,
     ...config,
+    soundTheme: storage.soundTheme.value,
   });
 }
 
@@ -1654,10 +1657,7 @@ onUnmounted(() => {
   if (saveConfigTimeout !== null) persistCurrentConfig();
 });
 
-watch(storage.soundTheme, (theme) => {
-  config.soundTheme = theme;
-  soundService.setTheme(theme);
-}, { immediate: true, flush: 'sync' });
+watch(storage.soundTheme, (theme) => soundService.setTheme(theme), { immediate: true, flush: 'sync' });
 
 // Watch for config changes from parent (when loading presets)
 watch(
@@ -1675,7 +1675,6 @@ watch(
       } catch {
         notify('The preset’s sound theme could not be saved. Please try again.', 'error');
       }
-      config.soundTheme = storage.soundTheme.value;
       // Clear the selected config so it doesn't persist if user navigates away and back
       clearSelectedConfig?.();
     }
@@ -1955,7 +1954,6 @@ function handleRecommendedAdjust(sessionConfig: BreathingConfig) {
     ...sessionConfig,
     soundEnabled: config.soundEnabled,
     ttsEnabled: config.ttsEnabled,
-    soundTheme: storage.soundTheme.value,
     ttsVoice: sessionConfig.ttsVoice ?? config.ttsVoice,
   });
   configName.value = sessionConfig.name;

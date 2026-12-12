@@ -231,7 +231,7 @@
             :disabled="restoring"
             @click="confirmRestore"
           >
-            Restore
+            {{ restoring ? 'Restoring…' : 'Restore' }}
           </button>
         </div>
       </div>
@@ -317,6 +317,7 @@ const confirmTitleRef = ref<HTMLElement | null>(null);
 const confirmOpen = computed(() => pendingRestore.value !== null);
 useModalIsolation(confirmDialogRef, confirmOpen, {
   initialFocus: () => confirmTitleRef.value,
+  canEscape: () => !restoring.value,
   onEscape: () => cancelRestore(),
 });
 

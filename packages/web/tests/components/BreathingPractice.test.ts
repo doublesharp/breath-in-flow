@@ -1,5 +1,5 @@
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 import { nextTick, ref } from 'vue';
 import {
   DEFAULT_BREATHING_CONFIG,
@@ -1337,6 +1337,9 @@ describe('BreathingPractice.vue', () => {
     });
 
     it('saves a trimmed custom preset name and the selected theme in both saved configurations', async () => {
+      // Hold the settings debounce, so leaving is what saves them with the final theme.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      onTestFinished(() => { vi.useRealTimers(); });
       const setTheme = vi.spyOn(soundService, 'setTheme');
       const preset = { ...DEFAULT_BREATHING_CONFIG, name: 'Preset A', soundTheme: 'wind' as const };
       const wrapper = mount(BreathingPractice, {

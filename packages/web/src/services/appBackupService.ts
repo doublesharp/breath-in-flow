@@ -75,5 +75,17 @@ export function createDefaultBackupService(): BackupService {
     },
   };
 
-  return createBackupService(repositories);
+  const service = createBackupService(repositories);
+  return {
+    ...service,
+    async restoreBackup(parsed) {
+      try {
+        await service.restoreBackup(parsed);
+      } finally {
+        // The open screen still holds the replaced settings and readings. Reload it
+        // so its next save cannot write them back over the restored ones.
+        useStorage().practiceResetVersion.value += 1;
+      }
+    },
+  };
 }

@@ -9,7 +9,7 @@ import { goBackInModal } from '@/composables/useModalIsolation';
 import { soundService } from '@/services/soundService';
 import RecommendedActions from '@/components/RecommendedActions.vue';
 import { presetConfig, guidedPresets } from '@/data/guidedPresets';
-import type { BreathingConfig, Session } from '@breath-in-flow/shared';
+import { DEFAULT_BREATHING_CONFIG, type BreathingConfig, type Session } from '@breath-in-flow/shared';
 
 enableAutoUnmount(afterEach);
 
@@ -1152,6 +1152,21 @@ describe('BreathingPractice with real timer and storage', () => {
       .querySelector('[data-testid="session-dialog"] [data-testid="completed-set-count"]')
       ?.textContent?.trim();
   }
+
+  it('leaves newer saved settings alone when only the shared sound theme changes', async () => {
+    wrapper = mount(BreathingPractice, { global: { stubs: ['BreathingVisualizer'] } });
+    await flushPromises();
+
+    // A restore or another tab saves newer settings and changes the shared theme.
+    const newer = JSON.stringify({ ...DEFAULT_BREATHING_CONFIG, name: 'Newer settings' });
+    localStorage.setItem(LAST_CONFIG_STORAGE_KEY, newer);
+    useStorage().setSoundTheme('water');
+    await vi.advanceTimersByTimeAsync(1_000);
+    wrapper.unmount();
+    wrapper = undefined;
+
+    expect(localStorage.getItem(LAST_CONFIG_STORAGE_KEY)).toBe(newer);
+  });
 
   it('holds progress in the stop dialog and resumes only a running session', async () => {
     const vm = await startRealPractice({ targetSets: 1 });
