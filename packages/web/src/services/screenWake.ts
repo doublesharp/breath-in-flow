@@ -23,7 +23,8 @@ export async function setScreenAwake(awake: boolean): Promise<void> {
         await (target ? KeepAwake.keepAwake() : KeepAwake.allowSleep());
         held = target;
       } catch (error) {
-        if (Capacitor.isNativePlatform()) console.warn('Could not change the screen sleep setting', error);
+        if (Capacitor.isNativePlatform())
+          console.warn('Could not change the screen sleep setting', error);
         if (wanted === target) return;
       }
     }

@@ -1,3 +1,4 @@
+/* eslint-disable vue/one-component-per-file */
 import { enableAutoUnmount, mount } from '@vue/test-utils';
 import { defineComponent, nextTick, ref } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';

@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Practice keeps the screen awake in web browsers and the desktop app, moves the breathing circle smoothly between timer updates, and resumes audio after iOS interruptions such as phone calls, alarms, or Siri.
+- Active sessions isolate the rest of the page, and Android Back closes open dialogs or sessions before switching tabs or exiting. Finished sessions offer **Leave without saving** if storage fails, and typed notes are saved automatically when leaving the completion screen.
+- Practice settings label every control, explain invalid values in plain language, and show the Space/Enter release hint only on tolerance holds. Built-in routines no longer stay linked to the previous preset, and saving a preset updates the active practice name and link.
+- Extended hold trends compare inhale and exhale holds separately, hold times round consistently to the nearest second across Practice, History, and Analytics, long histories open 50 sessions at a time without losing focus, and the history summary labels **Completed Sessions**.
+- Camera pulse capture settles immediately at the current light level on startup, recovery, and filter updates, and times detected beats between camera frames for steadier heart-rate and RMSSD readings. Saved Lab measurements advance to algorithm version 3, and RMSSD and frequency trends compare only matching versions (explaining the split when older readings are present) while average pulse rate continues across versions.
+- Pulse Variability measurements allow a longer acquiring window for slower resting pulses, plot beats at their exact detected times, scale live charts to the visible window, redraw charts on resize or rotation, use local dates for trends and streaks (including across daylight saving changes), and remember a dismissed assessment card.
+- Lab measurements and Resonance Frequency assessments leave the page usable after closing, support Back/Cancel and editing ratings before saving, keep the selected guided mode when changing sensors, surface degraded-sensor and unscorable-trial notices clearly, and label sensor, warmup, note, and rating controls.
+- Storage validates records before saving, enforces text length limits in inputs, reports failed saves or deletes cleanly, syncs changes across browser tabs, and focuses the existing desktop window instead of opening a second instance.
+- Backups use the local date in filenames, stay downloadable long enough for browsers to finish saving, keep the confirmation dialog open until restore completes, and reload open Practice settings without overwriting restored data. Support messages include the app version on web and desktop.
+- Switching tabs or Help topics scrolls to the top, keyboard focus reveals the hidden header, in-place dialogs isolate the background page, export/restore results announce to screen readers, and stale app updates offer a reload prompt instead of a blank tab.
+
 ## 0.1.1
 
 - Turn the metronome and voice guidance on or off independently during Practice. Recommended routines use your current audio settings.
