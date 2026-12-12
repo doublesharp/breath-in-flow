@@ -279,7 +279,8 @@ const fadingStartOpacity: Partial<Record<BreathingPhase, number>> = {};
 const phaseGlowStyle = computed(() => {
   return {
     boxShadow: '0 0 32px 10px rgba(32, 30, 26, 0.26)',
-    transition: 'box-shadow 0s linear',
+    // One timer tick, so the circle glides from each update to the next.
+    transition: 'transform 0.1s linear',
   };
 });
 

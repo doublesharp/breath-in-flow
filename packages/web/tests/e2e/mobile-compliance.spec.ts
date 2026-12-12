@@ -279,7 +279,11 @@ test('gradient follows breathing pressure and freezes on pause or reduced motion
   const appearance = async () => ({
     opacity: await energy.getAttribute('opacity'),
     radius: await energy.getAttribute('r'),
-    transform: await circle.evaluate((element) => getComputedStyle(element).transform),
+    transform: await circle.evaluate(async (element) => {
+      // The installed clock does not drive CSS transitions, so let the last glide finish.
+      await Promise.all(element.getAnimations().map((animation) => animation.finished));
+      return getComputedStyle(element).transform;
+    }),
   });
   const advance = async (seconds: number) => {
     for (let second = 0; second < seconds; second += 1) await page.clock.runFor(1_000);
@@ -289,7 +293,6 @@ test('gradient follows breathing pressure and freezes on pause or reduced motion
   await advance(1);
   expect(Number(await energy.getAttribute('opacity'))).toBeGreaterThan(earlyInhale);
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
-  await advance(1); // Allow the existing CSS interpolation to settle.
   const paused = await appearance();
   await advance(2);
   expect(await appearance()).toEqual(paused);
