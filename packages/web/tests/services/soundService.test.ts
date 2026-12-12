@@ -86,7 +86,7 @@ class FakeFilter {
 class FakeAudioContext {
   static instances: FakeAudioContext[] = [];
   public currentTime = 100;
-  public state: 'running' | 'suspended' = 'running';
+  public state: AudioContextState = 'running';
   public destination = {};
   public sampleRate = 44100;
   public _oscillators: FakeOscillator[] = [];
@@ -385,16 +385,37 @@ describe('soundService', () => {
     expect(ctx._gains).toHaveLength(3);
   });
 
-  it('resumes a suspended context before scheduling the completion chime', async () => {
-    const context = new FakeAudioContext();
-    context.state = 'suspended';
-    (soundService as unknown as { audioContext: FakeAudioContext }).audioContext = context;
+  it.each(['suspended', 'interrupted'] as const)(
+    'resumes a context that is %s before scheduling the completion chime',
+    async (state) => {
+      const context = new FakeAudioContext();
+      context.state = state;
+      (soundService as unknown as { audioContext: FakeAudioContext }).audioContext = context;
 
-    soundService.playCompletionChime();
+      soundService.playCompletionChime();
+      await Promise.resolve();
+
+      expect(context.resumed).toBe(true);
+      expect(context._started).toHaveLength(3);
+    }
+  );
+
+  it('brings practice sounds back after a phone call interrupts them', async () => {
+    soundService.setEnabled(true);
+    const context = FakeAudioContext.instances[0];
+    context.state = 'interrupted';
+    let finishResuming!: () => void;
+    vi.spyOn(context, 'resume').mockReturnValue(
+      new Promise((resolve) => {
+        finishResuming = resolve;
+      })
+    );
+
+    soundService.playPhaseCue();
+    expect(context._started).toHaveLength(0);
+    finishResuming();
     await Promise.resolve();
-
-    expect(context.resumed).toBe(true);
-    expect(context._started).toHaveLength(3);
+    expect(context._started).toHaveLength(1);
   });
 
   it('handles a rejected completion-chime resume without an unhandled rejection', async () => {

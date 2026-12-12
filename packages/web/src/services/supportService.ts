@@ -3,12 +3,14 @@ import { Capacitor } from '@capacitor/core';
 import { Device } from '@capacitor/device';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
+import { AppConfig } from '@breath-in-flow/shared';
 
 // User-initiated support only: this module reads no stored practice/HRV data. A
 // support message is assembled purely from App/Device info plus a static prompt,
 // so it can never leak sessions, measurements, check-ins, or camera data.
 const SUPPORT_EMAIL = 'hello@breathinflow.app';
 const SUPPORT_TITLE = 'Breath in Flow feedback';
+const DOWNLOAD_GRACE_MS = 60_000;
 
 export type SupportSendMethod = 'share' | 'email' | 'clipboard' | 'cancel';
 
@@ -48,6 +50,9 @@ export async function createSupportMessage(): Promise<string> {
   if (appResult.status === 'fulfilled') {
     const app = appResult.value;
     lines.push(`App: ${app.name} ${app.version} (${app.build})`);
+  } else {
+    // The web and desktop apps have no native app info.
+    lines.push(`App: ${AppConfig.appName} ${AppConfig.version}`);
   }
   if (deviceResult.status === 'fulfilled') {
     const device = deviceResult.value;
@@ -127,17 +132,16 @@ async function shareBackupFileWeb(json: string, filename: string): Promise<Backu
   }
 
   const url = URL.createObjectURL(file);
-  try {
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = filename;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    return { method: 'download' };
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  // Some browsers read the file only after the click returns, and cancel the
+  // download if it is already gone.
+  setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_GRACE_MS);
+  return { method: 'download' };
 }
 
 // Shares a backup JSON payload. On native it round-trips through a temporary

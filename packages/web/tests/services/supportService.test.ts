@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AppConfig } from '@breath-in-flow/shared';
 
 // Every native/web capability the support service can reach is mocked so we can
 // drive the full fallback matrix (share -> email -> clipboard) deterministically
@@ -76,6 +77,11 @@ describe('supportService', () => {
       expect(message).toContain('17.2'); // OS version
       expect(message).toContain('iPhone15,2'); // model
       expect(message).toContain('Feedback:');
+    });
+
+    it('names the app version on web and desktop, where native app info is unavailable', async () => {
+      mocks.appGetInfo.mockRejectedValue(new Error('Not implemented on web.'));
+      expect(await createSupportMessage()).toContain(`App: ${AppConfig.appName} ${AppConfig.version}`);
     });
 
     it('gathers native info only when called, never on import', async () => {
@@ -295,7 +301,8 @@ describe('supportService', () => {
       expect(share.mock.calls[0][0].files).toHaveLength(1);
     });
 
-    it('downloads via a revoked object URL when web share is unavailable', async () => {
+    it('keeps the download available until the browser has had time to save it', async () => {
+      vi.useFakeTimers();
       mocks.isNativePlatform.mockReturnValue(false);
       Object.defineProperty(navigator, 'share', { value: undefined, configurable: true });
       const createObjectURL = vi.fn().mockReturnValue('blob:mock');
@@ -307,7 +314,11 @@ describe('supportService', () => {
 
       expect(result.method).toBe('download');
       expect(createObjectURL).toHaveBeenCalledTimes(1);
-      expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock');
+      vi.advanceTimersByTime(1_000);
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+      vi.runAllTimers();
+      expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:mock');
+      vi.useRealTimers();
     });
   });
 });

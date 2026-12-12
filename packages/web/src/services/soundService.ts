@@ -65,7 +65,7 @@ class SoundService {
       if (AC) {
         this.audioContext = new (AC as unknown as typeof AudioContext)();
         // Immediately try to resume for Electron compatibility
-        if (this.audioContext.state === 'suspended') {
+        if (this.audioContext.state !== 'running') {
           this.audioContext.resume().catch(() => {
             // Resume will be retried when audio is enabled or played
           });
@@ -80,7 +80,7 @@ class SoundService {
     this.isEnabled = enabled;
     if (enabled) {
       const ctx = this.getContext();
-      if (ctx && ctx.state === 'suspended') {
+      if (ctx && ctx.state !== 'running') {
         ctx.resume().catch(() => {
           // Will be retried on next playback attempt
         });
@@ -118,8 +118,8 @@ class SoundService {
       else this.playPhaseTone(ctx);
     };
 
-    // Ensure context is running (important for Electron)
-    if (ctx.state === 'suspended') {
+    // Electron starts suspended, and iOS reports "interrupted" after a call, an alarm or Siri.
+    if (ctx.state !== 'running') {
       ctx
         .resume()
         .then(() => {
@@ -158,7 +158,7 @@ class SoundService {
     const ctx = this.getContext();
     if (!ctx) return;
 
-    const resume = ctx.state === 'suspended' ? ctx.resume() : Promise.resolve();
+    const resume = ctx.state === 'running' ? Promise.resolve() : ctx.resume();
     void resume
       .then(() => {
         const t = ctx.currentTime;
