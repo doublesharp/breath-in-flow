@@ -660,6 +660,48 @@ describe('ResonanceAssessment', () => {
       }
     });
 
+    it('explains a trial without automatic data only when a sensor was used', async () => {
+      const wrapper = mount(ResonanceAssessment);
+      wrapper.vm.setTrialAnalysisForTesting(0, resonanceAnalysis());
+      wrapper.vm.setPhaseForTesting('SCORING');
+      await wrapper.vm.$nextTick();
+      const explained = () =>
+        wrapper
+          .findAll('[data-testid="trial-card"]')
+          .map((card) => card.text().includes('did not produce enough clean beats'));
+      expect(explained()).toEqual([false, true, true, true, true]);
+
+      wrapper.vm.setPhaseForTesting('INTRO');
+      await wrapper.vm.$nextTick();
+      await wrapper
+        .findAll('button')
+        .find((button) => button.text().includes('Manual Scoring'))!
+        .trigger('click');
+      wrapper.vm.setPhaseForTesting('SCORING');
+      await wrapper.vm.$nextTick();
+      expect(explained()).toEqual([false, false, false, false, false]);
+    });
+
+    it('names every rating group and note field', async () => {
+      const wrapper = mount(ResonanceAssessment, { attachTo: document.body });
+      wrapper.vm.setPhaseForTesting('SCORING');
+      await wrapper.vm.$nextTick();
+      for (const card of wrapper.findAll('[data-testid="trial-card"]')) {
+        const names = card
+          .findAll('[role="group"]')
+          .map((group) => wrapper.get(`[id="${group.attributes('aria-labelledby')}"]`).text());
+        expect(names.map((name) => name.split(' (')[0])).toEqual([
+          'Comfort',
+          'Symptoms',
+          'HR Amplitude',
+          'Waveform Smoothness',
+        ]);
+        expect(card.get(`label[for="${card.get('textarea').attributes('id')}"]`).text()).toContain(
+          'Notes'
+        );
+      }
+    });
+
     it('calculates a result only after every trial has a comfort rating', async () => {
       const wrapper = mount(ResonanceAssessment);
       await wrapper.vm.setPhaseForTesting('SCORING');
@@ -825,6 +867,9 @@ describe('ResonanceAssessment', () => {
     expect(elapsedSeconds).toBe(132);
     expect(ppgService.stop).toHaveBeenCalledOnce();
     expect(vm.getTrialAnalysisForTesting(1)).toBeNull();
+    // Say so during the rest, while the sensor can still be repositioned.
+    expect(vm.getPhaseForTesting()).toBe('TRIAL_REST');
+    expect(wrapper.get('[role="status"]').text()).toContain('did not produce enough clean');
   });
 
   it('advances a manual assessment through warmup, trial, rest, and the next trial', async () => {
@@ -955,6 +1000,51 @@ describe('ResonanceAssessment', () => {
         id: saveAssessment.mock.calls[0][0].id,
         createdPresetId: preset.id,
       }));
+    });
+
+    it('can return to the ratings or leave when the result cannot be saved', async () => {
+      let rejectAssessment!: (error: Error) => void;
+      saveAssessment.mockReturnValueOnce(
+        new Promise((_resolve, reject) => {
+          rejectAssessment = reject;
+        })
+      );
+      const { wrapper, save } = await rateTrialsAndShowResult();
+      await save.trigger('click');
+      const cancel = wrapper.get('[data-testid="cancel-btn"]');
+      expect(cancel.attributes('disabled')).toBeDefined();
+      rejectAssessment(new Error('IndexedDB unavailable'));
+      await flushPromises();
+
+      await wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Edit ratings')!
+        .trigger('click');
+      expect(wrapper.text()).toContain('Rate Your Trials');
+
+      await wrapper.get('[data-testid="cancel-btn"]').trigger('click');
+      expect(wrapper.get('[data-testid="cancel-assessment-dialog"]').text()).toContain(
+        'All progress will be lost.'
+      );
+      await wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Confirm Cancel')!
+        .trigger('click');
+      expect(wrapper.emitted('cancel')).toHaveLength(1);
+    });
+
+    it('says the assessment is kept when leaving after only its preset failed', async () => {
+      vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+        throw new Error('Storage full');
+      });
+      const { wrapper, save } = await rateTrialsAndShowResult();
+      await save.trigger('click');
+      await flushPromises();
+
+      await wrapper.get('[data-testid="cancel-btn"]').trigger('click');
+      expect(wrapper.get('[data-testid="cancel-assessment-dialog"]').text()).toContain(
+        'Your assessment is saved'
+      );
     });
 
     it('does not create a practice preset when authoritative assessment persistence fails', async () => {

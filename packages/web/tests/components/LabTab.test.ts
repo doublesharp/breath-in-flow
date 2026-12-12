@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount, shallowMount } from '@vue/test-utils';
 import ResonanceAssessment from '@/components/ResonanceAssessment.vue';
 import { LAST_CONFIG_STORAGE_KEY } from '@/constants/storageKeys';
+import { goBackInModal } from '@/composables/useModalIsolation';
 import { resetStorageForTesting, useStorage } from '@/composables/useStorage';
 import LabTab from '@/components/LabTab.vue';
 import HrvTrends from '@/components/HrvTrends.vue';
@@ -115,6 +116,12 @@ function analysisWithPoincareUnavailable(reason: PoincareUnavailableReason): HRV
       instantaneousHR: [60, 59.4, 60.6],
     },
   };
+}
+
+function clickBodyButton(label: string) {
+  Array.from(document.body.querySelectorAll('button'))
+    .find((button) => button.textContent?.trim() === label)!
+    .click();
 }
 
 describe('LabTab.vue', () => {
@@ -254,6 +261,110 @@ describe('LabTab.vue', () => {
     expect(wrapper.text()).toContain('Change sensor');
     expect(background.hasAttribute('inert')).toBe(false);
     expect(background.hasAttribute('aria-hidden')).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('points to the visible actions on system Back instead of ending a capture or losing a result', async () => {
+    const wrapper = mount(LabTab, { attachTo: document.body });
+    await wrapper.get('[data-testid="protocol-quick-check"]').trigger('click');
+    await flushPromises();
+    clickBodyButton('Start');
+    await flushPromises();
+
+    const dialog = () => document.body.querySelector('[data-testid="measurement-dialog"]');
+    expect(goBackInModal()).toBe(true);
+    await flushPromises();
+    expect(ppgService.stop).not.toHaveBeenCalled();
+    expect(dialog()!.querySelector('[data-testid="leave-hint"]')?.textContent).toContain(
+      'Stop Measurement'
+    );
+
+    const vm = wrapper.vm as unknown as {
+      isMeasuring: boolean;
+      showResults: boolean;
+      currentAnalysis: HRVAnalysis;
+    };
+    vm.currentAnalysis = analysisWithPoincareUnavailable('protocol-not-supported');
+    vm.showResults = true;
+    vm.isMeasuring = false;
+    await flushPromises();
+    expect(dialog()!.querySelector('[data-testid="leave-hint"]')).toBeNull();
+
+    expect(goBackInModal()).toBe(true);
+    await flushPromises();
+    expect(vm.showResults).toBe(true);
+    expect(dialog()!.querySelector('[data-testid="leave-hint"]')?.textContent).toMatch(
+      /save or discard/i
+    );
+    wrapper.unmount();
+  });
+
+  it('confirms before system Back leaves a started assessment, then returns to the Lab', async () => {
+    const wrapper = mount(LabTab, { attachTo: document.body });
+    const open = wrapper
+      .findAll('button')
+      .find((button) => button.text().includes('Estimate My Breathing Response'))!;
+    const dialog = () =>
+      document.body.querySelector('[aria-labelledby="resonance-assessment-dialog-title"]');
+    const confirmation = () =>
+      document.body.querySelector('[data-testid="cancel-assessment-dialog"]');
+    const back = async () => {
+      expect(goBackInModal()).toBe(true);
+      await flushPromises();
+    };
+
+    open.element.focus();
+    await open.trigger('click');
+    await flushPromises();
+    await back();
+    expect(dialog()).toBeNull();
+
+    await open.trigger('click');
+    await flushPromises();
+    const assessment = wrapper.getComponent(ResonanceAssessment);
+    (
+      assessment.vm as unknown as { setPhaseForTesting: (phase: string) => void }
+    ).setPhaseForTesting('SCORING');
+    await flushPromises();
+    await back();
+    expect(confirmation()).not.toBeNull();
+    await back();
+    expect(confirmation()).toBeNull();
+    expect(dialog()).not.toBeNull();
+
+    await back();
+    hrvStorageMock.getLatestAssessment.mockClear();
+    clickBodyButton('Confirm Cancel');
+    await flushPromises();
+    expect(dialog()).toBeNull();
+    expect(document.activeElement).toBe(open.element);
+    expect(open.element.closest('[inert]')).toBeNull();
+    // The assessment may have been saved before its preset failed.
+    expect(hrvStorageMock.getLatestAssessment).toHaveBeenCalledOnce();
+    wrapper.unmount();
+  });
+
+  it('returns quietly to the Lab when the person cancels while the sensor is starting', async () => {
+    let resolveStart!: (result: { ok: true }) => void;
+    vi.mocked(ppgService.start).mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveStart = resolve;
+      })
+    );
+    const wrapper = mount(LabTab, { attachTo: document.body });
+    await wrapper.get('[data-testid="protocol-quick-check"]').trigger('click');
+    await flushPromises();
+    clickBodyButton('Start');
+    await flushPromises();
+    clickBodyButton('Cancel');
+    resolveStart({ ok: true });
+    await flushPromises();
+
+    expect(document.body.querySelector('[data-testid="prep-dialog"]')).toBeNull();
+    expect(document.body.querySelector('[data-testid="measurement-dialog"]')).toBeNull();
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('start cancelled');
+    expect(ppgService.stop).toHaveBeenCalled();
     wrapper.unmount();
   });
 
@@ -617,7 +728,7 @@ describe('LabTab.vue', () => {
   });
 
   it('offers recovery actions after a measurement cannot produce clean beats', async () => {
-    const wrapper = mount(LabTab);
+    const wrapper = mount(LabTab, { attachTo: document.body });
     const vm = wrapper.vm as unknown as {
       permissionError: string;
       showRecoveryActions: boolean;
@@ -637,6 +748,8 @@ describe('LabTab.vue', () => {
       .trigger('click');
     await flushPromises();
     expect(document.body.textContent).toContain('Freeform Measurement');
+    clickBodyButton('Cancel');
+    await flushPromises();
 
     vm.showRecoveryActions = true;
     vm.permissionError = 'Try another sensor.';
@@ -645,7 +758,11 @@ describe('LabTab.vue', () => {
       .findAll('button')
       .find((button) => button.text() === 'Change sensor')!
       .trigger('click');
-    expect((wrapper.vm as unknown as { mode: string }).mode).toBe('freeform');
+    // Every mode shows the sensor picker, so a guided protocol stays selected.
+    expect((wrapper.vm as unknown as { mode: string }).mode).toBe('guided');
+    expect(document.activeElement).toBe(
+      wrapper.get('[data-testid="sensor-selection"] [aria-pressed="true"]').element
+    );
 
     vm.showRecoveryActions = true;
     vm.permissionError = 'Dismiss this message.';
@@ -803,6 +920,38 @@ describe('LabTab.vue', () => {
     expect(wrapper.text()).not.toContain('Recent Results');
   });
 
+  it('names the new preset and shows the new rate after an assessment is saved', async () => {
+    const wrapper = mount(LabTab, {
+      attachTo: document.body,
+      global: { stubs: { ResonanceAssessment: true } },
+    });
+    const open = () =>
+      wrapper
+        .findAll('button')
+        .find((button) => button.text().includes('Estimate My Breathing Response'))!
+        .trigger('click');
+    await open();
+    hrvStorageMock.getLatestAssessment.mockResolvedValueOnce({
+      id: crypto.randomUUID(),
+      trials: [],
+      selectedRate: 5.5,
+      completedAt: new Date('2026-07-20T08:00:00Z'),
+      config: { warmupDurationSeconds: 120, warmupRate: 6, restDurationSeconds: 120 },
+    });
+    wrapper
+      .getComponent(ResonanceAssessment)
+      .vm.$emit('complete', { name: 'My Resonance Frequency — 5.5 BPM' });
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="assessment-notice"]').text()).toContain(
+      '“My Resonance Frequency — 5.5 BPM” is ready in Presets'
+    );
+    expect(wrapper.text()).toContain('Suggested practice rate');
+
+    await open();
+    expect(wrapper.find('[data-testid="assessment-notice"]').exists()).toBe(false);
+  });
+
   it('collects only the fused beat in dual-sensor mode', async () => {
     const wrapper = mount(LabTab, {
       attachTo: document.body,
@@ -891,6 +1040,10 @@ describe('LabTab.vue', () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain('camera only');
+    // The page is behind the capture, so the capture has to say it too.
+    expect(
+      document.body.querySelector('[data-testid="measurement-dialog"]')?.textContent
+    ).toContain('camera only');
     const vm = wrapper.vm as unknown as {
       stopMeasurement: () => void;
       saveResults: () => Promise<void>;

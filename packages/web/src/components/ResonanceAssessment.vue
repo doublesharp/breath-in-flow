@@ -55,8 +55,12 @@
 
             <div class="grid grid-cols-2 gap-4">
               <div>
-                <label class="form-label">Warmup Duration</label>
-                <select v-model.number="assessmentConfig.warmupDurationSeconds" class="form-select">
+                <label for="warmup-duration" class="form-label">Warmup Duration</label>
+                <select
+                  id="warmup-duration"
+                  v-model.number="assessmentConfig.warmupDurationSeconds"
+                  class="form-select"
+                >
                   <option :value="60">1 min</option>
                   <option :value="120">2 min</option>
                   <option :value="180">3 min</option>
@@ -64,8 +68,8 @@
               </div>
 
               <div>
-                <label class="form-label">Warmup Rate</label>
-                <select v-model.number="assessmentConfig.warmupRate" class="form-select">
+                <label for="warmup-rate" class="form-label">Warmup Rate</label>
+                <select id="warmup-rate" v-model.number="assessmentConfig.warmupRate" class="form-select">
                   <option :value="5.5">5.5 BPM</option>
                   <option :value="6.0">6.0 BPM</option>
                 </select>
@@ -74,8 +78,13 @@
           </div>
 
           <!-- Sensor Selection -->
-          <div class="mb-6 space-y-3" data-testid="sensor-selection">
-            <label class="text-sm font-medium text-secondary">Pulse Timing Measurement</label>
+          <div
+            class="mb-6 space-y-3"
+            data-testid="sensor-selection"
+            role="group"
+            aria-labelledby="pulse-timing-label"
+          >
+            <p id="pulse-timing-label" class="text-sm font-medium text-secondary">Pulse Timing Measurement</p>
             <div class="grid grid-cols-1 gap-2">
               <button
                 v-for="mode in sensorModes"
@@ -231,6 +240,14 @@
 
           <p class="text-muted mb-6">Next trial: {{ trials[currentTrialIndex + 1]?.rate }} BPM</p>
 
+          <p
+            v-if="sensorStatusMessage"
+            class="mb-6 rounded-xl border border-clay/25 bg-clay/8 p-3 text-sm text-sand"
+            role="status"
+          >
+            {{ sensorStatusMessage }}
+          </p>
+
           <!-- Controls -->
           <div class="flex flex-col sm:flex-row justify-center gap-3">
             <button @click="togglePause" :class="isPaused ? 'btn-primary' : 'btn-warning'" class="btn-action">
@@ -306,11 +323,14 @@
                 {{ expandedTrialHrv[index] ? 'Hide pulse variability data' : 'Show pulse variability data' }}
               </button>
             </div>
+            <p v-else-if="selectedSensorMode !== 'none'" class="mb-4 rounded-lg bg-clay/8 p-3 text-xs text-sand">
+              This trial did not produce enough clean beats for automatic scoring. Rate it by how it felt.
+            </p>
 
             <!-- Comfort Rating -->
             <div data-testid="comfort-rating" class="mb-4">
-              <label class="form-label">Comfort (1 = uncomfortable, 5 = very comfortable)</label>
-              <div class="flex flex-wrap gap-2">
+              <p :id="`trial-${index}-comfort`" class="form-label">Comfort (1 = uncomfortable, 5 = very comfortable)</p>
+              <div class="flex flex-wrap gap-2" role="group" :aria-labelledby="`trial-${index}-comfort`">
                 <button
                   v-for="rating in 5"
                   :key="rating"
@@ -330,8 +350,8 @@
 
             <!-- Symptoms -->
             <div class="mb-4">
-              <label class="form-label">Symptoms</label>
-              <div class="flex flex-wrap gap-2">
+              <p :id="`trial-${index}-symptoms`" class="form-label">Symptoms</p>
+              <div class="flex flex-wrap gap-2" role="group" :aria-labelledby="`trial-${index}-symptoms`">
                 <button
                   v-for="symptom in symptomOptions"
                   :key="symptom.value"
@@ -351,8 +371,8 @@
 
             <!-- HR Amplitude (optional) -->
             <div class="mb-4">
-              <label class="form-label">HR Amplitude (optional)</label>
-              <div class="flex flex-wrap gap-2">
+              <p :id="`trial-${index}-amplitude`" class="form-label">HR Amplitude (optional)</p>
+              <div class="flex flex-wrap gap-2" role="group" :aria-labelledby="`trial-${index}-amplitude`">
                 <button
                   v-for="opt in hrAmplitudeOptions"
                   :key="opt.value"
@@ -372,8 +392,8 @@
 
             <!-- Waveform Smoothness (optional) -->
             <div class="mb-4">
-              <label class="form-label">Waveform Smoothness (optional)</label>
-              <div class="flex flex-wrap gap-2">
+              <p :id="`trial-${index}-smoothness`" class="form-label">Waveform Smoothness (optional)</p>
+              <div class="flex flex-wrap gap-2" role="group" :aria-labelledby="`trial-${index}-smoothness`">
                 <button
                   v-for="opt in smoothnessOptions"
                   :key="opt.value"
@@ -393,8 +413,9 @@
 
             <!-- Notes -->
             <div>
-              <label class="form-label">Notes (optional)</label>
+              <label :for="`trial-${index}-notes`" class="form-label">Notes (optional)</label>
               <textarea
+                :id="`trial-${index}-notes`"
                 v-model="trial.notes"
                 rows="2"
                 :maxlength="MAX_TRIAL_NOTES_LENGTH"
@@ -406,9 +427,12 @@
 
           <!-- Calculate Button -->
           <div class="text-center pb-4">
-            <button @click="calculateResult" :disabled="!allTrialsRated" class="btn-success btn-action">
-              Calculate Result
-            </button>
+            <div class="flex flex-col sm:flex-row justify-center gap-3">
+              <button @click="calculateResult" :disabled="!allTrialsRated" class="btn-success btn-action">
+                Calculate Result
+              </button>
+              <button data-testid="cancel-btn" @click="requestCancel" class="btn-secondary">Cancel</button>
+            </div>
             <p v-if="!allTrialsRated" class="text-sm text-muted mt-2">Rate comfort for all 5 trials to continue</p>
           </div>
         </div>
@@ -440,9 +464,10 @@
               :key="ts.rate"
               @click="selectedRate = ts.rate"
               :disabled="isSavingResult"
+              :aria-pressed="selectedRate === ts.rate"
               :class="[
                 'stat-card cursor-pointer transition-all duration-200',
-                selectedRate === ts.rate ? 'ring-2 ring-emerald-400 ring-offset-2 ring-offset-slate-900' : '',
+                selectedRate === ts.rate ? 'ring-2 ring-sage ring-offset-2 ring-offset-surface-page' : '',
               ]"
             >
               <div class="text-lg font-bold text-primary">{{ ts.rate }} BPM</div>
@@ -462,9 +487,20 @@
             <p v-if="resultSaveError" class="mb-3 text-sm text-danger" role="alert">
               {{ resultSaveError }}
             </p>
-            <button @click="saveResult" class="btn-success btn-action" :disabled="isSavingResult">
-              Save &amp; Create Preset
-            </button>
+            <div class="flex flex-col sm:flex-row justify-center gap-3">
+              <button @click="saveResult" class="btn-success btn-action" :disabled="isSavingResult">
+                Save &amp; Create Preset
+              </button>
+              <button @click="phase = 'SCORING'" class="btn-secondary" :disabled="isSavingResult">Edit ratings</button>
+              <button
+                data-testid="cancel-btn"
+                @click="requestCancel"
+                class="btn-secondary"
+                :disabled="isSavingResult"
+              >
+                Cancel
+              </button>
+            </div>
           </div>
         </div>
       </template>
@@ -505,7 +541,13 @@
           </div>
           <div class="flex-1">
             <h3 id="cancel-assessment-title" class="text-xl font-bold text-primary mb-2">Cancel assessment?</h3>
-            <p id="cancel-assessment-description" class="text-secondary mb-6">All progress will be lost.</p>
+            <p id="cancel-assessment-description" class="text-secondary mb-6">
+              {{
+                savedAssessment
+                  ? 'Your assessment is saved, but it has no practice preset yet.'
+                  : 'All progress will be lost.'
+              }}
+            </p>
             <div class="flex gap-3 justify-end">
               <button ref="cancelSafeActionRef" @click="showCancelConfirm = false" class="btn-secondary">
                 Go Back
@@ -541,7 +583,7 @@ export function buildAssessmentTrials(
 </script>
 
 <script setup lang="ts">
-import { ref, reactive, computed, nextTick, onMounted, onUnmounted, watch } from 'vue';
+import { ref, reactive, computed, nextTick, onMounted, onUnmounted, shallowRef, watch } from 'vue';
 import { Capacitor } from '@capacitor/core';
 import { KeepAwake } from '@capacitor-community/keep-awake';
 import BreathingVisualizer from './BreathingVisualizer.vue';
@@ -1140,6 +1182,8 @@ function togglePause() {
 }
 
 function requestCancel() {
+  // Leaving mid-save could still create the preset after the dialog is gone.
+  if (isSavingResult.value) return;
   if (phase.value === 'INTRO') {
     emit('cancel');
     return;
@@ -1217,7 +1261,7 @@ const hrvStorage = useHrvStorage();
 const selectedRate = ref<number>(5.5);
 const resultSaveError = ref('');
 const isSavingResult = ref(false);
-let savedAssessment: AssessmentResult | undefined;
+const savedAssessment = shallowRef<AssessmentResult>();
 
 function calculateResult() {
   const suggested = findSuggestedRate(trials.value);
@@ -1249,10 +1293,10 @@ async function saveResult() {
   };
 
   const result: AssessmentResult = {
-    id: savedAssessment?.id ?? uuidv4(),
+    id: savedAssessment.value?.id ?? uuidv4(),
     trials: trials.value,
     selectedRate: selectedRate.value,
-    completedAt: savedAssessment?.completedAt ?? new Date(),
+    completedAt: savedAssessment.value?.completedAt ?? new Date(),
     config: { ...assessmentConfig },
   };
 
@@ -1260,9 +1304,9 @@ async function saveResult() {
   try {
     // Save the assessment before mutating presets. Linking uses the same IndexedDB key,
     // so a retry after either write fails cannot create a duplicate assessment.
-    if (savedAssessment?.selectedRate !== result.selectedRate) {
+    if (savedAssessment.value?.selectedRate !== result.selectedRate) {
       await hrvStorage.saveAssessment(result);
-      savedAssessment = result;
+      savedAssessment.value = result;
     }
 
     saveError = 'Your assessment was saved, but the practice preset could not be saved. Please try again.';
@@ -1303,6 +1347,7 @@ function getTrialAnalysisForTesting(index: number) {
 }
 
 defineExpose({
+  requestCancel,
   setPhaseForTesting,
   setTrialAnalysisForTesting,
   startTrialForTesting,

@@ -29,7 +29,13 @@
       </div>
 
       <!-- Sensor selector — compact row -->
-      <div class="grid grid-cols-3 gap-2" data-testid="sensor-selection" role="group" aria-label="Pulse sensor">
+      <div
+        ref="sensorSelectionRef"
+        class="grid grid-cols-3 gap-2"
+        data-testid="sensor-selection"
+        role="group"
+        aria-label="Pulse sensor"
+      >
         <button
           v-for="s in sensorOptions"
           :key="s.value"
@@ -209,8 +215,9 @@
           <div v-if="selectedSensor === 'camera' || selectedSensor === 'dual'" class="w-full max-w-sm space-y-3 mb-6">
             <!-- Camera picker -->
             <div v-if="availableCameras.length > 1" class="text-left">
-              <label class="text-xs font-medium text-muted block mb-1">Camera</label>
+              <label for="measurement-camera" class="text-xs font-medium text-muted block mb-1">Camera</label>
               <select
+                id="measurement-camera"
                 v-model="selectedCameraId"
                 class="w-full py-2 px-3 rounded-lg bg-surface-inset border border-line-subtle text-sm text-primary"
               >
@@ -333,6 +340,13 @@
                   : 'Phone on chest, finger on camera.'
             }}
           </p>
+          <p
+            v-if="measurementNotice"
+            class="mb-3 rounded-lg border border-clay/25 bg-clay/10 p-2 text-xs text-sand"
+            role="status"
+          >
+            {{ measurementNotice }}
+          </p>
 
           <!-- Charts area — fills remaining space -->
           <div class="flex-1 space-y-3 min-h-0 overflow-y-auto">
@@ -371,6 +385,9 @@
             </div>
           </div>
 
+          <p v-if="leaveHint" data-testid="leave-hint" class="mt-3 text-center text-sm text-sand" role="status">
+            {{ leaveHint }}
+          </p>
           <!-- Stop button — pinned to bottom -->
           <button
             @click="stopMeasurement"
@@ -463,8 +480,9 @@
           </div>
 
           <div class="card-solid !p-4">
-            <label class="text-sm font-medium text-secondary block mb-2">Notes</label>
+            <label for="measurement-notes" class="text-sm font-medium text-secondary block mb-2">Notes</label>
             <textarea
+              id="measurement-notes"
               v-model="measurementNotes"
               rows="2"
               class="form-input resize-none w-full"
@@ -473,6 +491,7 @@
           </div>
 
           <p v-if="measurementSaveError" class="text-sm text-danger" role="alert">{{ measurementSaveError }}</p>
+          <p v-if="leaveHint" data-testid="leave-hint" class="text-sm text-sand" role="status">{{ leaveHint }}</p>
           <div class="flex gap-3">
             <button @click="saveResults" class="flex-1 btn-primary py-3 rounded-xl font-semibold" :disabled="isSavingMeasurement">Save</button>
             <button @click="discardResults" class="flex-1 btn-secondary py-3 rounded-xl font-semibold" :disabled="isSavingMeasurement">Discard</button>
@@ -496,6 +515,14 @@
         </div>
       </div>
 
+      <p
+        v-if="assessmentNotice"
+        data-testid="assessment-notice"
+        class="rounded-lg border border-sage/25 bg-sage/10 p-2 text-sm text-sage"
+        role="status"
+      >
+        {{ assessmentNotice }}
+      </p>
       <button
         @click="startAssessment"
         class="flex items-center gap-3 w-full p-3 rounded-xl text-left transition-colors bg-surface-inset hover:bg-surface-raised border border-line-subtle hover:border-sage/30 active:scale-[0.98]"
@@ -536,11 +563,12 @@
       >
         <h2 id="resonance-assessment-dialog-title" class="sr-only">Resonance frequency assessment</h2>
         <ResonanceAssessment
+          ref="assessmentRef"
           :sound-enabled="true"
           :sound-theme="storage.soundTheme.value"
           :tts-enabled="true"
           :tts-voice="assessmentVoice"
-          @cancel="showAssessment = false"
+          @cancel="closeAssessment"
           @complete="onAssessmentComplete"
         />
       </div>
@@ -620,6 +648,7 @@ import { useAppLifecycle } from '../composables/useAppLifecycle';
 import { useModalIsolation } from '../composables/useModalIsolation';
 import type {
   AssessmentResult,
+  BreathingConfig,
   HeartRateEstimate,
   HRVAnalysis,
   IBISample,
@@ -681,6 +710,7 @@ function startAssessment() {
   } catch {
     assessmentVoice.value = '';
   }
+  assessmentNotice.value = '';
   showAssessment.value = true;
 }
 
@@ -699,6 +729,8 @@ const prepDialogRef = ref<HTMLElement | null>(null);
 const measurementDialogRef = ref<HTMLElement | null>(null);
 const measurementPhaseHeadingRef = ref<HTMLElement | null>(null);
 const assessmentDialogRef = ref<HTMLElement | null>(null);
+const assessmentRef = ref<InstanceType<typeof ResonanceAssessment> | null>(null);
+const sensorSelectionRef = ref<HTMLElement | null>(null);
 const prepProtocol = ref<Protocol | null>(null);
 const availableCameras = ref<{ deviceId: string; label: string }[]>([]);
 const selectedCameraId = ref('');
@@ -740,8 +772,24 @@ useModalIsolation(prepDialogRef, showPrep, { onEscape: cancelPendingStart });
 useModalIsolation(measurementDialogRef, measurementDialogOpen, {
   focusKey: measurementPhaseKey,
   initialFocus: () => measurementPhaseHeadingRef.value,
+  onBack: explainHowToLeave,
 });
-useModalIsolation(assessmentDialogRef, showAssessment);
+useModalIsolation(assessmentDialogRef, showAssessment, {
+  onBack: () => assessmentRef.value?.requestCancel(),
+});
+
+// Back is easy to press by accident while holding the phone still, so it points to
+// the visible actions rather than ending a capture or dropping an unsaved result.
+const leaveHint = ref('');
+function explainHowToLeave() {
+  leaveHint.value = isMeasuring.value
+    ? 'Still measuring. Use Stop Measurement to end early.'
+    : 'Save or discard this result to leave.';
+}
+watch(measurementPhaseKey, () => {
+  leaveHint.value = '';
+});
+
 const signalGuidance = computed(() => {
   if (hrDataPoints.value.length === 0 && sensorQuality.value <= 0) return 'Waiting for a pulse';
   if (sensorQuality.value < 0.35) {
@@ -1151,11 +1199,7 @@ async function confirmStart() {
       return;
     }
 
-    if (protocol) {
-      await startProtocol(protocol);
-    } else {
-      await startFreeform();
-    }
+    await startCapture(protocol, generation);
 
     if (generation !== startGeneration) return;
     if (lifecycleAtStart !== lifecycleGeneration || !appIsActive) {
@@ -1205,7 +1249,8 @@ async function disableKeepAwake() {
   }
 }
 
-async function startProtocol(protocol: Protocol) {
+// A null protocol is a freeform capture that runs until it is stopped.
+async function startCapture(protocol: Protocol | null, generation: number) {
   selectedProtocol.value = protocol;
   collectedIBIs.value = [];
   hrDataPoints.value = [];
@@ -1223,42 +1268,10 @@ async function startProtocol(protocol: Protocol) {
   currentAcquisitionSources.value = [];
   showRecoveryActions.value = false;
 
-  addDebugLine(`Starting ${protocol.name} with ${selectedSensor.value} sensor`);
-  const outcome = await startSensor(protocol.id as MeasurementProtocol);
-  if (!outcome.ok) {
-    permissionError.value = outcome.message ?? 'Unable to start the selected sensor.';
-    showRecoveryActions.value = true;
-    return;
-  }
-  if (outcome.degradedSources?.length) {
-    addDebugLine(`Continuing without ${outcome.degradedSources.join(' and ')}`);
-    measurementNotice.value = `One sensor is unavailable. Continuing with ${
-      outcome.degradedSources.includes('scg') ? 'the camera' : 'the chest sensor'
-    } only.`;
-  }
-  isMeasuring.value = true;
-  void enableKeepAwake();
-}
-
-async function startFreeform() {
-  selectedProtocol.value = null;
-  collectedIBIs.value = [];
-  hrDataPoints.value = [];
-  rawSignalData.value = [];
-  debugLog.value = [];
-  isMeasuring.value = false;
-  showResults.value = false;
-  elapsedSeconds.value = 0;
-  sensorQuality.value = 0;
-  measurementNotes.value = '';
-  measurementSaveError.value = '';
-  measurementStartTime.value = new Date();
-  currentEligibility.value = null;
-  currentSampleProvenance.value = [];
-  currentAcquisitionSources.value = [];
-  showRecoveryActions.value = false;
-
-  const outcome = await startSensor('freeform');
+  addDebugLine(`Starting ${protocol?.name ?? 'freeform'} with ${selectedSensor.value} sensor`);
+  const outcome = await startSensor((protocol?.id ?? 'freeform') as MeasurementProtocol);
+  // Cancelling or leaving the app ends the start on purpose; that is not an error to recover from.
+  if (generation !== startGeneration) return;
   if (!outcome.ok) {
     permissionError.value = outcome.message ?? 'Unable to start the selected sensor.';
     showRecoveryActions.value = true;
@@ -1350,9 +1363,8 @@ async function retryMeasurement() {
 }
 
 function chooseAnotherSensor() {
-  permissionError.value = null;
-  showRecoveryActions.value = false;
-  mode.value = 'freeform';
+  dismissRecovery();
+  sensorSelectionRef.value?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
 }
 
 function dismissRecovery() {
@@ -1440,9 +1452,17 @@ function discardResults() {
   currentAnalysis.value = null;
 }
 
-function onAssessmentComplete() {
+// An assessment is saved before its practice preset, so leaving after a failed
+// preset can still have a new result to show.
+function closeAssessment() {
   showAssessment.value = false;
-  loadLatestAssessment();
+  void loadLatestAssessment();
+}
+
+const assessmentNotice = ref('');
+function onAssessmentComplete(preset: BreathingConfig) {
+  closeAssessment();
+  assessmentNotice.value = `Assessment saved. “${preset.name}” is ready in Presets.`;
 }
 
 // Data loading
@@ -1516,6 +1536,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  if (rawSignalAnimId !== null) cancelAnimationFrame(rawSignalAnimId);
   appIsActive = false;
   lifecycleGeneration += 1;
   startGeneration += 1;
