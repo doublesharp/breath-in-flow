@@ -355,6 +355,8 @@ export class BreathingTimer {
 }
 
 // Utility functions
+
+/** Shows a countdown, which reaches zero only when the time is up. */
 export function formatTime(seconds: number): string {
   const roundedSeconds = Math.max(0, Math.ceil(seconds));
   const mins = Math.floor(roundedSeconds / 60);
@@ -366,14 +368,11 @@ export function formatTime(seconds: number): string {
   return `${secs}`;
 }
 
-export function formatTimeSimple(seconds: number): string {
-  const mins = Math.floor(seconds / 60);
-  const secs = Math.floor(seconds % 60);
-
-  if (mins > 0) {
-    return `${mins}:${secs.toString().padStart(2, '0')}`;
-  }
-  return `${secs}s`;
+/** Shows a recorded length of time, rounded to the nearest second. */
+export function formatDuration(seconds: number): string {
+  const roundedSeconds = Math.round(seconds);
+  if (roundedSeconds < 60) return `${roundedSeconds}s`;
+  return `${Math.floor(roundedSeconds / 60)}m ${roundedSeconds % 60}s`;
 }
 
 export function calculateTotalCycleTime(config: BreathingConfig): number {

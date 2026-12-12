@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   BreathingTimer,
   formatTime,
-  formatTimeSimple,
+  formatDuration,
   calculateTotalCycleTime,
   calculateSetTime,
   calculateSessionTime,
@@ -759,15 +759,15 @@ describe('formatTime', () => {
   });
 });
 
-describe('formatTimeSimple', () => {
-  it('should format seconds simply', () => {
-    expect(formatTimeSimple(5)).toBe('5s');
-    expect(formatTimeSimple(45)).toBe('45s');
-  });
-
-  it('should format minutes and seconds', () => {
-    expect(formatTimeSimple(65)).toBe('1:05');
-    expect(formatTimeSimple(125)).toBe('2:05');
+describe('formatDuration', () => {
+  it.each([
+    [0, '0s'],
+    [45.4, '45s'],
+    [45.6, '46s'],
+    [59.5, '1m 0s'],
+    [125, '2m 5s'],
+  ])('rounds a recorded length of %s seconds to %s', (seconds, expected) => {
+    expect(formatDuration(seconds)).toBe(expected);
   });
 });
 

@@ -66,7 +66,7 @@ export type {
 export {
   BreathingTimer,
   formatTime,
-  formatTimeSimple,
+  formatDuration,
   calculateTotalCycleTime,
   calculateSetTime,
   calculateSessionTime,

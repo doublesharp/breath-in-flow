@@ -31,13 +31,13 @@
         </div>
         <div class="stat-card">
           <div class="text-2xl font-semibold tabular-nums text-primary sm:text-3xl">
-            {{ formatTime(stats.avgHoldTime) }}
+            {{ formatDuration(stats.avgHoldTime) }}
           </div>
           <div class="text-sm text-muted mt-1">Avg Hold Time</div>
         </div>
         <div class="stat-card">
           <div class="text-2xl font-semibold tabular-nums text-sage sm:text-3xl">
-            {{ formatTime(stats.maxHoldTime) }}
+            {{ formatDuration(stats.maxHoldTime) }}
           </div>
           <div class="text-sm text-muted mt-1">Best Hold Time</div>
         </div>
@@ -182,6 +182,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { formatDuration } from '@breath-in-flow/shared';
 import { formatSessionDate, formatSessionPattern } from '../utils/practiceSummary';
 import { useStorage } from '../composables';
 import SessionStatusBadge from './SessionStatusBadge.vue';
@@ -283,14 +284,6 @@ watch(
   },
   { immediate: true }
 );
-
-function formatTime(seconds: number): string {
-  const roundedSeconds = Math.round(seconds);
-  if (roundedSeconds < 60) return `${roundedSeconds}s`;
-  const mins = Math.floor(roundedSeconds / 60);
-  const secs = roundedSeconds % 60;
-  return `${mins}m ${secs}s`;
-}
 
 function connectWearable() {
   // In a real app, this would initiate OAuth flow

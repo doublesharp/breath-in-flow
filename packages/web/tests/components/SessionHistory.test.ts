@@ -27,7 +27,7 @@ const mockSessionWithHolds: Session = {
       setNumber: 1,
       completedRepetitions: 4,
       extendedHolds: [
-        { type: 'EXHALE', mode: 'TOLERANCE', actualDuration: 30, completedAt: new Date() },
+        { type: 'EXHALE', mode: 'TOLERANCE', actualDuration: 67.6, completedAt: new Date() },
         { type: 'INHALE', mode: 'TIMED', actualDuration: 25, completedAt: new Date() },
       ],
       startedAt: new Date(),
@@ -120,8 +120,10 @@ describe('SessionHistory.vue', () => {
     expect(wrapper.text()).toContain('Extended Hold Practice');
     expect(wrapper.text()).toContain('4s · 3s · 4s · 2s');
     expect(wrapper.get('.session-status').get('svg').attributes('aria-hidden')).toBe('true');
-    expect(wrapper.text()).toContain('EXHALE');
-    expect(wrapper.text()).toContain('INHALE');
+    expect(wrapper.findAll('[data-testid="session-hold"]').map((hold) => hold.text())).toEqual([
+      'Exhale 1m 8s',
+      'Inhale 25s',
+    ]);
     expect(wrapper.text()).toContain('Extended Holds');
   });
 

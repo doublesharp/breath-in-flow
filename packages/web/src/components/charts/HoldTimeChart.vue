@@ -2,21 +2,26 @@
   <div class="card-solid flex h-full min-w-0 flex-col">
     <div class="mb-4 flex min-h-[44px] flex-wrap items-center justify-between gap-3">
       <h3 class="text-lg font-semibold text-primary">{{ title }}</h3>
-      <div v-if="improvement !== null" class="flex items-center gap-2">
+      <div v-if="trends.length" class="flex flex-wrap items-center gap-2">
         <span
+          v-for="{ type, change } in trends"
+          :key="type"
+          data-testid="hold-trend"
+          title="Change from the first holds to the latest"
           :class="[
             'inline-flex items-center gap-1 rounded-full px-3 py-1 text-sm font-medium',
-            improvement > 0
+            change > 0
               ? 'bg-sage/12 text-sage'
-              : improvement < 0
+              : change < 0
                 ? 'bg-terracotta/12 text-danger'
                 : 'bg-surface-raised text-muted',
           ]"
         >
+          {{ holdTypeLabel[type] }}
           <svg
             class="size-3.5 shrink-0"
             role="img"
-            :aria-label="improvement > 0 ? 'Increase' : improvement < 0 ? 'Decrease' : 'No change'"
+            :aria-label="change > 0 ? 'Increase' : change < 0 ? 'Decrease' : 'No change'"
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
@@ -26,15 +31,15 @@
           >
             <path
               :d="
-                improvement > 0
+                change > 0
                   ? 'M12 20V4m-6 6 6-6 6 6'
-                  : improvement < 0
+                  : change < 0
                     ? 'M12 4v16m-6-6 6 6 6-6'
                     : 'M4 12h16m-6-6 6 6-6 6'
               "
             />
           </svg>
-          {{ Math.abs(improvement).toFixed(1) }}s
+          {{ Math.abs(change).toFixed(1) }}s
         </span>
       </div>
     </div>
@@ -55,7 +60,7 @@
       </div>
       <ol aria-label="Extended hold values" class="sr-only">
         <li v-for="(hold, index) in holdData" :key="index">
-          {{ format(hold.date, 'MMM d, yyyy') }} · {{ holdTypeLabel[hold.type] }} hold · {{ hold.duration }} seconds
+          {{ format(hold.date, 'MMM d, yyyy') }} · {{ holdTypeLabel[hold.type] }} hold · {{ Math.round(hold.duration) }} seconds
         </li>
       </ol>
       <figcaption class="mt-2 text-xs text-muted">Extended holds by session date</figcaption>
@@ -69,13 +74,13 @@
       <div class="bg-surface-inset rounded-lg p-2 sm:p-3 text-center">
         <div class="text-xs text-muted uppercase tracking-wider">Average</div>
         <div class="text-lg font-semibold tabular-nums text-primary mt-1">
-          {{ formatTime(averageHold) }}
+          {{ formatDuration(averageHold) }}
         </div>
       </div>
       <div class="bg-surface-inset rounded-lg p-2 sm:p-3 text-center">
         <div class="text-xs text-muted uppercase tracking-wider">Best</div>
         <div class="text-lg font-semibold tabular-nums text-primary mt-1">
-          {{ formatTime(maxHold) }}
+          {{ formatDuration(maxHold) }}
         </div>
       </div>
       <div class="bg-surface-inset rounded-lg p-2 sm:p-3 text-center">
@@ -104,7 +109,7 @@ import {
   type ChartData,
   type ChartOptions,
 } from 'chart.js';
-import type { ExtendedHoldType, Session } from '@breath-in-flow/shared';
+import { formatDuration, type ExtendedHoldType, type Session } from '@breath-in-flow/shared';
 import { chartColors } from './chartColors';
 import { format, isSameDay } from 'date-fns';
 
@@ -180,19 +185,18 @@ const maxHold = computed(() => {
   return Math.max(...holdData.value.map((h) => h.duration));
 });
 
-const improvement = computed(() => {
-  if (holdData.value.length < 2) return null;
+// Inhale and exhale holds differ in length, so each type only compares with itself.
+const trends = computed(() =>
+  (['EXHALE', 'INHALE'] as const).flatMap((type) => {
+    const durations = holdData.value.filter((hold) => hold.type === type).map((hold) => hold.duration);
+    if (durations.length < 2) return [];
 
-  // Compare equally sized, non-overlapping groups of up to three holds.
-  const groupSize = Math.min(3, Math.floor(holdData.value.length / 2));
-  const firstHolds = holdData.value.slice(0, groupSize);
-  const lastHolds = holdData.value.slice(-groupSize);
-
-  const firstAvg = firstHolds.reduce((sum, h) => sum + h.duration, 0) / firstHolds.length;
-  const lastAvg = lastHolds.reduce((sum, h) => sum + h.duration, 0) / lastHolds.length;
-
-  return lastAvg - firstAvg;
-});
+    // Compare equally sized, non-overlapping groups of up to three holds.
+    const groupSize = Math.min(3, Math.floor(durations.length / 2));
+    const average = (group: number[]) => group.reduce((sum, duration) => sum + duration, 0) / groupSize;
+    return [{ type, change: average(durations.slice(-groupSize)) - average(durations.slice(0, groupSize)) }];
+  })
+);
 
 const chartData = computed<ChartData<'line'> | null>(() => {
   if (!holdData.value.length) return null;
@@ -243,7 +247,7 @@ const chartOptions = computed<ChartOptions<'line'>>(() => ({
         label: (context) => {
           const hold = holdData.value[context.dataIndex];
           return [
-            `${holdTypeLabel[hold.type]} hold: ${hold.duration}s`,
+            `${holdTypeLabel[hold.type]} hold: ${formatDuration(hold.duration)}`,
             format(hold.completedAt, 'h:mm a'),
           ];
         },
@@ -277,12 +281,4 @@ const chartOptions = computed<ChartOptions<'line'>>(() => ({
     },
   },
 }));
-
-function formatTime(seconds: number): string {
-  const roundedSeconds = Math.round(seconds);
-  if (roundedSeconds < 60) return `${roundedSeconds}s`;
-  const mins = Math.floor(roundedSeconds / 60);
-  const secs = roundedSeconds % 60;
-  return `${mins}m ${secs}s`;
-}
 </script>

@@ -237,7 +237,9 @@ const phaseLabel = computed(() => {
 const instruction = computed(() =>
   props.phase.startsWith('EXTENDED_') && props.totalTime > 0 ? 'Hold for the timer' : phaseInfo.value.instruction
 );
-const displayTime = computed(() => formatTime(props.currentTime));
+const displayTime = computed(() =>
+  formatTime(props.totalTime > 0 ? props.currentTime : Math.round(props.currentTime))
+);
 const ringRadius = 47;
 const circumference = 2 * Math.PI * ringRadius;
 const motionQuery = typeof window === 'undefined' ? null : window.matchMedia?.('(prefers-reduced-motion: reduce)');

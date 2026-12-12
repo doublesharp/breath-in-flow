@@ -68,6 +68,17 @@ describe('BreathingVisualizer', () => {
     expect(wrapper.text()).toContain(instruction);
   });
 
+  it.each([
+    ['a countdown', 10, 4.2, '5'],
+    ['a tolerance hold', 0, 45.2, '45'],
+  ])('shows %s the way it will be recorded', (_name, totalTime, currentTime, shown) => {
+    const wrapper = mount(BreathingVisualizer, {
+      props: { phase: 'EXTENDED_EXHALE_HOLD', currentTime, totalTime, scale: 0.6, isRunning: true },
+    });
+
+    expect(wrapper.get('[data-testid="phase-time"]').text()).toBe(shown);
+  });
+
   it('should apply correct scale transform', () => {
     const wrapper = mount(BreathingVisualizer, {
       props: {

@@ -140,13 +140,13 @@
         </div>
         <div class="stat-card">
           <div class="text-2xl font-semibold tabular-nums text-primary sm:text-3xl">
-            {{ formatTimeSimple(stats.avgHoldTime) }}
+            {{ formatDuration(stats.avgHoldTime) }}
           </div>
           <div class="text-sm text-muted mt-1">Avg Hold Time</div>
         </div>
         <div class="stat-card">
           <div class="text-2xl font-semibold tabular-nums text-sage sm:text-3xl">
-            {{ formatTimeSimple(stats.maxHoldTime) }}
+            {{ formatDuration(stats.maxHoldTime) }}
           </div>
           <div class="text-sm text-muted mt-1">Best Hold Time</div>
         </div>
@@ -237,9 +237,10 @@
               <span
                 v-for="(hold, index) in getSessionHolds(session)"
                 :key="index"
+                data-testid="session-hold"
                 class="px-3 py-1.5 bg-clay/12 text-sand rounded-lg text-sm border border-clay/25"
               >
-                {{ hold.type }}: {{ formatTimeSimple(hold.actualDuration) }}
+                {{ hold.type === 'INHALE' ? 'Inhale' : 'Exhale' }} {{ formatDuration(hold.actualDuration) }}
               </span>
             </div>
           </div>
@@ -283,7 +284,7 @@ import { useModalIsolation } from '../composables/useModalIsolation';
 import { formatSessionDate, formatSessionPattern } from '../utils/practiceSummary';
 import SessionStatusBadge from './SessionStatusBadge.vue';
 import { useStorage } from '../composables';
-import { formatTimeSimple, type FeelingScore, type Session, type ExtendedHoldRecord } from '@breath-in-flow/shared';
+import { formatDuration, type FeelingScore, type Session, type ExtendedHoldRecord } from '@breath-in-flow/shared';
 
 const FEELING_LABELS: Record<FeelingScore, string> = {
   1: 'Very uncomfortable',

@@ -278,7 +278,11 @@
                   {{ isToleranceExtendedHold ? 'Hold as long as comfortable' : 'Hold for the timer' }}
                 </p>
                 <p class="text-5xl font-mono font-bold text-clay animate-pulse-glow">
-                  {{ formatTime(isToleranceExtendedHold ? timer.extendedHoldElapsed.value : timer.currentTime.value) }}
+                  {{
+                    formatTime(
+                      isToleranceExtendedHold ? Math.round(timer.extendedHoldElapsed.value) : timer.currentTime.value
+                    )
+                  }}
                 </p>
                 <button
                   @click="endExtendedHold"

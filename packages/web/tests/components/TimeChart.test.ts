@@ -251,9 +251,45 @@ describe('HoldTimeChart.vue', () => {
     const wrapper = shallowMount(HoldTimeChart, { props: { sessions } });
     const text = wrapper.text();
 
+    const trends = wrapper.findAll('[data-testid="hold-trend"]');
+    expect(trends.map((trend) => trend.text().replace(/\s+/g, ' '))).toEqual([
+      'Exhale 18.0s',
+      'Inhale 18.0s',
+    ]);
     expect(wrapper.get('[role=img]').attributes('aria-label')).toBe('Increase');
-    expect(text).toContain('16.7s');
+    expect(text).not.toContain('16.7s');
     expect(statValue(wrapper, 'Best')).toBe('30s');
+  });
+
+  it('reports no trend for unchanged holds of both types, and rounds recorded values', () => {
+    const sessions = [1, 2, 3].map((day) => {
+      const session = makeSession(`day-${day}`, new Date(2026, 8, day, 9));
+      session.sets = [
+        {
+          setNumber: 1,
+          completedRepetitions: 1,
+          startedAt: session.startedAt,
+          extendedHolds: [
+            { completedAt: new Date(2026, 8, day, 9, 1), actualDuration: 20.0371, type: 'EXHALE', mode: 'TOLERANCE' },
+            { completedAt: new Date(2026, 8, day, 9, 2), actualDuration: 15, type: 'INHALE', mode: 'TIMED' },
+          ],
+        },
+      ];
+      return session;
+    });
+    const wrapper = shallowMount(HoldTimeChart, { props: { sessions } });
+
+    expect(wrapper.findAll('[role=img]').map((icon) => icon.attributes('aria-label'))).toEqual([
+      'No change',
+      'No change',
+    ]);
+    expect(wrapper.get('[aria-label="Extended hold values"] li').text()).toBe(
+      'Sep 1, 2026 · Exhale hold · 20 seconds'
+    );
+    const { plugins } = wrapper.getComponent(Line).vm.$attrs.options as {
+      plugins: { tooltip: { callbacks: { label: (item: TooltipItem<'line'>) => string[] } } };
+    };
+    expect(plugins.tooltip.callbacks.label({ dataIndex: 0 } as TooltipItem<'line'>)[0]).toBe('Exhale hold: 20s');
   });
 
   it.each([
