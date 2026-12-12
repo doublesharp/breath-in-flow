@@ -1319,6 +1319,16 @@ if (savedConfig) {
     console.warn('Invalid saved config in localStorage, using defaults:', error);
   }
 }
+
+// Built-in routines have no id or dates. Remove the previous preset's, or sessions
+// started from the new settings would be linked to that preset.
+function replaceConfig(next: BreathingConfig) {
+  for (const key of ['id', 'createdAt', 'updatedAt'] as const) {
+    if (!(key in next)) delete config[key];
+  }
+  Object.assign(config, next);
+}
+
 const configFieldLabels: Record<string, string> = {
   inhaleTime: 'Inhale time',
   inhaleHoldTime: 'Inhale hold time',
@@ -1664,7 +1674,7 @@ watch(
   () => selectedConfig?.value,
   (newConfig: BreathingConfig | null | undefined) => {
     if (newConfig) {
-      Object.assign(config, {
+      replaceConfig({
         ...DEFAULT_BREATHING_CONFIG,
         ...newConfig,
         ttsVoice: newConfig.ttsVoice ?? config.ttsVoice,
@@ -1780,7 +1790,8 @@ function handleSystemBack(): boolean {
 }
 
 function startValidatedExercise(candidate: BreathingConfig, before?: FeelingScore): boolean {
-  Object.assign(config, candidate);
+  if (candidate.name !== config.name) configName.value = candidate.name;
+  replaceConfig(candidate);
 
   // Create the session first; a rejected start leaves no session, so a submitted
   // pre-session score is never persisted as an orphan check-in.
@@ -1950,7 +1961,7 @@ function startRecommendedSession(sessionConfig: BreathingConfig) {
 }
 
 function handleRecommendedAdjust(sessionConfig: BreathingConfig) {
-  Object.assign(config, {
+  replaceConfig({
     ...sessionConfig,
     soundEnabled: config.soundEnabled,
     ttsEnabled: config.ttsEnabled,
@@ -2092,6 +2103,7 @@ function resetExercise() {
   if (completionSaveFailed.value && currentSession.value?.id) {
     if (!finalizeCompletedSession(currentSession.value.id)) return;
   }
+  if (!persistSessionNotes()) return;
   timer.stop();
   currentSession.value = null;
   currentSetData.value = null;
@@ -2159,17 +2171,15 @@ function savePreset(validatedConfig: BreathingConfig, existingId?: string) {
     name: configName.value.trim(),
   };
   try {
-    if (existingId) {
-      const updated = storage.updateConfig(existingId, input);
-      if (existingId === editingPresetId.value) {
-        if (!updated) {
-          notify('This preset no longer exists.', 'error');
-          return;
-        }
-        config.name = updated.name;
-      }
-    } else {
-      storage.createConfig(input);
+    const saved = existingId ? storage.updateConfig(existingId, input) : storage.createConfig(input);
+    if (existingId && !saved) {
+      notify('This preset no longer exists.', 'error');
+      return;
+    }
+    // Sessions from here on belong to the preset that now holds these settings.
+    if (saved) {
+      const { id, name, createdAt, updatedAt } = saved;
+      Object.assign(config, { id, name, createdAt, updatedAt });
     }
     notify('Configuration saved!');
   } catch {
@@ -2177,14 +2187,21 @@ function savePreset(validatedConfig: BreathingConfig, existingId?: string) {
   }
 }
 
-function saveSessionNotes() {
-  if (!currentSession.value?.id) return;
+// Reports a failed write and returns false, so the typed notes stay on screen.
+function persistSessionNotes(): boolean {
+  const id = currentSession.value?.id;
+  if (!id || sessionNotes.value === (storage.getSession(id)?.notes ?? '')) return true;
   try {
-    storage.updateSession(currentSession.value.id, { notes: sessionNotes.value });
-    notify('Notes saved!');
+    storage.updateSession(id, { notes: sessionNotes.value });
+    return true;
   } catch {
-    notify('Your session notes could not be saved. Please try again.', 'error');
+    notify('Your session notes could not be saved. Try again, or clear them to leave without saving.', 'error');
+    return false;
   }
+}
+
+function saveSessionNotes() {
+  if (currentSession.value?.id && persistSessionNotes()) notify('Notes saved!');
 }
 
 async function refreshVoices() {

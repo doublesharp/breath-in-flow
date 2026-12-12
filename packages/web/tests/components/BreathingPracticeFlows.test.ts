@@ -1241,6 +1241,71 @@ describe('BreathingPractice with real timer and storage', () => {
     expect(speakMock).not.toHaveBeenCalled();
   });
 
+  it('links sessions only to the preset whose settings are in use', async () => {
+    const preset = useStorage().createConfig({ ...DEFAULT_BREATHING_CONFIG, name: 'My preset' });
+    wrapper = mount(BreathingPractice, {
+      props: { goal: 'BUILD_CONSISTENCY' },
+      global: { provide: { selectedConfig: ref(preset) }, stubs: ['BreathingVisualizer'] },
+    });
+    await flushPromises();
+    await findByText(wrapper, 'start practice')!.trigger('click');
+    expect(persistedSession().configId).toBe(preset.id);
+    await clickCheckInControl('session-header-exit');
+    await clickBodyButton('Exit');
+
+    // A built-in routine has no saved preset, so neither it nor a later start is linked.
+    await wrapper.get('[data-testid="start-recommended"]').trigger('click');
+    await clickCheckInControl('session-header-exit');
+    await clickBodyButton('Exit');
+    expect(wrapper.get('#practice-title').text()).toBe('Coherent Breathing');
+    await findByText(wrapper, 'start practice')!.trigger('click');
+    expect(persistedSession().configSnapshot.name).toBe('Coherent Breathing');
+    expect(persistedSession().configId).toBeUndefined();
+  });
+
+  it('practices under the name of a preset once these settings are saved as one', async () => {
+    wrapper = mount(BreathingPractice, {
+      props: { openSettings: true },
+      global: { stubs: ['BreathingVisualizer'] },
+    });
+    await flushPromises();
+    const name = document.body.querySelector<HTMLInputElement>('#preset-name-input')!;
+    name.value = 'Evening Reset';
+    name.dispatchEvent(new Event('input'));
+    await clickBodyButton('Save Preset');
+    await clickBodyButton('OK');
+    await clickBodyButton('Use these settings');
+
+    expect(wrapper.get('#practice-title').text()).toBe('Evening Reset');
+    await findByText(wrapper, 'start practice')!.trigger('click');
+    expect(persistedSession()).toMatchObject({
+      configId: useStorage().getAllConfigs()[0].id,
+      configSnapshot: { name: 'Evening Reset' },
+    });
+  });
+
+  it('keeps typed notes when leaving the completion screen without saving them first', async () => {
+    await startRealPractice({ targetSets: 1 });
+    await vi.advanceTimersByTimeAsync(2000);
+    const notes = () => document.body.querySelector<HTMLTextAreaElement>('#session-notes');
+    notes()!.value = 'Calmer after the second breath';
+    notes()!.dispatchEvent(new Event('input'));
+
+    const write = rejectSessionWrites(() => true);
+    await clickCheckInControl('back-to-practice');
+    expect(document.body.querySelector('[role="alert"]')?.textContent).toContain('notes could not be saved');
+    expect(notes()?.value).toBe('Calmer after the second breath');
+
+    write.mockRestore();
+    await clickBodyButton('OK');
+    await clickCheckInControl('back-to-practice');
+    expect(document.body.querySelector('[data-testid="session-dialog"]')).toBeNull();
+    expect(persistedSession()).toMatchObject({
+      status: 'COMPLETED',
+      notes: 'Calmer after the second breath',
+    });
+  });
+
   it.each([0, 1])('freezes a manual finish with %ss rest when completion cannot be saved, then retries', async (rest) => {
     const vm = await startRealPractice({ restBetweenSetsSeconds: rest });
     await vi.advanceTimersByTimeAsync(2000);
