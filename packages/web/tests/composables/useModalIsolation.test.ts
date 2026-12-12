@@ -1,7 +1,11 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils';
 import { defineComponent, nextTick, ref } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { useModalIsolation } from '@/composables/useModalIsolation';
+import {
+  goBackInModal,
+  useModalIsolation,
+  type ModalIsolationOptions,
+} from '@/composables/useModalIsolation';
 
 enableAutoUnmount(afterEach);
 
@@ -43,6 +47,83 @@ const Harness = defineComponent({
     </div>
   `,
 });
+
+// The first dialog opens the second, and either can close before the other.
+const StackedHarness = defineComponent({
+  setup() {
+    const first = ref(false);
+    const second = ref(false);
+    const firstRef = ref<HTMLElement | null>(null);
+    const secondRef = ref<HTMLElement | null>(null);
+    useModalIsolation(firstRef, first);
+    useModalIsolation(secondRef, second);
+    return { first, second, firstRef, secondRef };
+  },
+  template: `
+    <main>
+      <button data-testid="stack-trigger" @click="first = true">Open</button>
+      <Teleport to="body">
+        <div v-if="first" ref="firstRef" role="dialog">
+          <button data-testid="stack-continue" @click="second = true">Continue</button>
+        </div>
+      </Teleport>
+      <Teleport to="body">
+        <div v-if="second" ref="secondRef" role="dialog">
+          <button data-testid="stack-inside">Inside</button>
+        </div>
+      </Teleport>
+    </main>
+  `,
+});
+
+// A confirmation that lives inside its parent dialog and disappears with it.
+const NestedConfirmation = defineComponent({
+  setup() {
+    const open = ref(false);
+    const dialogRef = ref<HTMLElement | null>(null);
+    const contentRef = ref<HTMLElement | null>(null);
+    useModalIsolation(dialogRef, open, { backgroundRef: contentRef });
+    return { open, dialogRef, contentRef };
+  },
+  template: `
+    <div ref="contentRef"><button data-testid="ask" @click="open = true">Ask</button></div>
+    <div v-if="open" ref="dialogRef" role="alertdialog">
+      <button data-testid="confirm" @click="$emit('confirm')">Confirm</button>
+    </div>
+  `,
+});
+
+const NestedHarness = defineComponent({
+  components: { NestedConfirmation },
+  setup() {
+    const open = ref(false);
+    const dialogRef = ref<HTMLElement | null>(null);
+    useModalIsolation(dialogRef, open);
+    return { open, dialogRef };
+  },
+  template: `
+    <main>
+      <button data-testid="nested-trigger" @click="open = true">Open</button>
+      <Teleport to="body">
+        <div v-if="open" ref="dialogRef" role="dialog">
+          <NestedConfirmation @confirm="open = false" />
+        </div>
+      </Teleport>
+    </main>
+  `,
+});
+
+function pageOf(element: Element): Element {
+  return Array.from(document.body.children).find((child) => child.contains(element))!;
+}
+
+async function press(testId: string) {
+  const button = document.body.querySelector<HTMLElement>(`[data-testid="${testId}"]`)!;
+  button.focus();
+  button.click();
+  await nextTick();
+  await nextTick();
+}
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -231,5 +312,111 @@ describe('useModalIsolation', () => {
     expect(removeListener).toHaveBeenCalledWith('keydown', expect.any(Function), true);
     expect(background.hasAttribute('inert')).toBe(false);
     expect(background.hasAttribute('aria-hidden')).toBe(false);
+  });
+
+  it('keeps the page isolated until the last of several dialogs closes, in any order', async () => {
+    const wrapper = mount(StackedHarness, { attachTo: document.body });
+    const vm = wrapper.vm as unknown as { first: boolean; second: boolean };
+    const page = pageOf(wrapper.element);
+    await press('stack-trigger');
+    await press('stack-continue');
+    const inside = document.body.querySelector('[data-testid="stack-inside"]');
+    expect(document.activeElement).toBe(inside);
+
+    vm.first = false;
+    await nextTick();
+    expect(page.hasAttribute('inert')).toBe(true);
+    expect(page.getAttribute('aria-hidden')).toBe('true');
+    expect(document.activeElement).toBe(inside);
+
+    vm.second = false;
+    await nextTick();
+    expect(page.hasAttribute('inert')).toBe(false);
+    expect(page.hasAttribute('aria-hidden')).toBe(false);
+    // The button that opened the second dialog is gone, so focus goes back to the page.
+    expect(document.activeElement).toBe(
+      document.body.querySelector('[data-testid="stack-trigger"]')
+    );
+  });
+
+  it('returns focus to the page when one dialog replaces another in the same update', async () => {
+    const wrapper = mount(StackedHarness, { attachTo: document.body });
+    const vm = wrapper.vm as unknown as { first: boolean; second: boolean };
+    await press('stack-trigger');
+    document.body.querySelector<HTMLElement>('[data-testid="stack-continue"]')!.focus();
+
+    vm.second = true;
+    vm.first = false;
+    await nextTick();
+    await nextTick();
+    expect(pageOf(wrapper.element).hasAttribute('inert')).toBe(true);
+
+    vm.second = false;
+    await nextTick();
+    expect(pageOf(wrapper.element).hasAttribute('inert')).toBe(false);
+    expect(document.activeElement).toBe(
+      document.body.querySelector('[data-testid="stack-trigger"]')
+    );
+  });
+
+  it('returns focus to the page when a dialog closes together with its confirmation', async () => {
+    const wrapper = mount(NestedHarness, { attachTo: document.body });
+    await press('nested-trigger');
+    await press('ask');
+    await press('confirm');
+
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(pageOf(wrapper.element).hasAttribute('inert')).toBe(false);
+    expect(document.activeElement).toBe(
+      document.body.querySelector('[data-testid="nested-trigger"]')
+    );
+  });
+
+  describe('system Back', () => {
+    async function openDialog(options: ModalIsolationOptions) {
+      const wrapper = mount(
+        defineComponent({
+          setup() {
+            const open = ref(false);
+            const dialogRef = ref<HTMLElement | null>(null);
+            useModalIsolation(dialogRef, open, options);
+            return { open, dialogRef };
+          },
+          template: `<div v-if="open" ref="dialogRef" role="dialog"><button>Inside</button></div>`,
+        }),
+        { attachTo: document.body }
+      );
+      (wrapper.vm as unknown as { open: boolean }).open = true;
+      await nextTick();
+      await nextTick();
+      return wrapper;
+    }
+
+    it('is left to the caller when no dialog is open or the dialog has no Back action', async () => {
+      expect(goBackInModal()).toBe(false);
+      await openDialog({});
+      expect(goBackInModal()).toBe(false);
+    });
+
+    it('uses the Escape action unless the dialog defines its own', async () => {
+      const onEscape = vi.fn();
+      const onBack = vi.fn();
+      await openDialog({ onEscape });
+      expect(goBackInModal()).toBe(true);
+      expect(onEscape).toHaveBeenCalledOnce();
+
+      // The newest dialog owns Back.
+      await openDialog({ onBack });
+      expect(goBackInModal()).toBe(true);
+      expect(onBack).toHaveBeenCalledOnce();
+      expect(onEscape).toHaveBeenCalledOnce();
+    });
+
+    it('is absorbed without acting while the dialog is busy', async () => {
+      const onEscape = vi.fn();
+      await openDialog({ onEscape, canEscape: () => false });
+      expect(goBackInModal()).toBe(true);
+      expect(onEscape).not.toHaveBeenCalled();
+    });
   });
 });

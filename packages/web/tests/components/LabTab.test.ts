@@ -229,6 +229,34 @@ describe('LabTab.vue', () => {
     wrapper.unmount();
   });
 
+  it('hands isolation from preparation to the capture and releases the page when it ends', async () => {
+    const wrapper = mount(LabTab, { attachTo: document.body });
+    const background = Array.from(document.body.children).find(
+      (element) => element === wrapper.element || element.contains(wrapper.element)
+    ) as HTMLElement;
+    await wrapper.get('[data-testid="protocol-quick-check"]').trigger('click');
+    await flushPromises();
+    Array.from(document.body.querySelectorAll('button'))
+      .find((button) => button.textContent?.trim() === 'Start')!
+      .click();
+    await flushPromises();
+
+    const dialog = document.body.querySelector<HTMLElement>('[data-testid="measurement-dialog"]')!;
+    expect(background.hasAttribute('inert')).toBe(true);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    Array.from(dialog.querySelectorAll('button'))
+      .find((button) => button.textContent?.trim() === 'Stop Measurement')!
+      .click();
+    await flushPromises();
+
+    // The recovery actions are on the page, so it must be usable again.
+    expect(wrapper.text()).toContain('Change sensor');
+    expect(background.hasAttribute('inert')).toBe(false);
+    expect(background.hasAttribute('aria-hidden')).toBe(false);
+    wrapper.unmount();
+  });
+
   it('keeps an active capture open on Escape and exposes a visible Stop action', async () => {
     const wrapper = mount(LabTab, { attachTo: document.body });
     await wrapper.get('[data-testid="protocol-quick-check"]').trigger('click');

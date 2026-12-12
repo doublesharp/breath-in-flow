@@ -6,12 +6,22 @@ interface ModalIsolationOptions {
   focusKey?: WatchSource<unknown>;
   onEscape?: () => void;
   canEscape?: () => boolean;
+  /** Action for a system Back press. Defaults to the Escape action. */
+  onBack?: () => void;
 }
 
-interface RestoredAttribute {
-  readonly element: HTMLElement;
+interface OriginalAttributes {
   readonly inert: boolean;
   readonly ariaHidden: string | null;
+}
+
+interface ActiveIsolation {
+  readonly dialog: HTMLElement;
+  readonly background: readonly HTMLElement[];
+  readonly goBack: () => boolean;
+  returnFocusTo: HTMLElement | null;
+  /** The focus target came from an older dialog that closed underneath this one. */
+  inheritedFocus: boolean;
 }
 
 const FOCUSABLE_SELECTOR = [
@@ -29,13 +39,48 @@ function focusableElements(dialog: HTMLElement): HTMLElement[] {
   );
 }
 
-// Active isolations, ordered oldest-first. Only the top-most (most recently
-// activated) isolation consumes Escape, so a nested dialog cancels itself
-// without the parent modal also closing.
-const activationStack: symbol[] = [];
+// Open dialogs, oldest first. Only the newest handles keys and Back, so a nested
+// dialog cancels itself without the parent also closing.
+//
+// Dialogs do not always close newest-first: a preparation dialog closes after the
+// measurement it started has opened. Background state is therefore shared. An
+// element stays isolated while any open dialog covers it, and gets its original
+// attributes back when the last of those dialogs closes.
+const activeIsolations: ActiveIsolation[] = [];
+const isolatedElements = new Map<HTMLElement, OriginalAttributes>();
 
-function isTopOfStack(id: symbol): boolean {
-  return activationStack[activationStack.length - 1] === id;
+function isolate(isolation: ActiveIsolation) {
+  activeIsolations.push(isolation);
+  for (const element of isolation.background) {
+    if (isolatedElements.has(element)) continue;
+    isolatedElements.set(element, {
+      inert: element.hasAttribute('inert'),
+      ariaHidden: element.getAttribute('aria-hidden'),
+    });
+    element.setAttribute('inert', '');
+    element.setAttribute('aria-hidden', 'true');
+  }
+}
+
+function release(isolation: ActiveIsolation) {
+  activeIsolations.splice(activeIsolations.indexOf(isolation), 1);
+  for (const element of isolation.background) {
+    if (activeIsolations.some((other) => other.background.includes(element))) continue;
+    const original = isolatedElements.get(element);
+    isolatedElements.delete(element);
+    if (!original?.inert) element.removeAttribute('inert');
+    if (original?.ariaHidden == null) element.removeAttribute('aria-hidden');
+    else element.setAttribute('aria-hidden', original.ariaHidden);
+  }
+}
+
+/**
+ * Offer a system Back press to the top-most open dialog. Returns false when no
+ * dialog is open, or when the top one has no Back action, so that the caller can
+ * apply its own navigation.
+ */
+export function goBackInModal(): boolean {
+  return activeIsolations[activeIsolations.length - 1]?.goBack() ?? false;
 }
 
 export function useModalIsolation(
@@ -43,11 +88,8 @@ export function useModalIsolation(
   openRef: Readonly<Ref<boolean>>,
   options: ModalIsolationOptions = {}
 ) {
-  let focusBeforeOpen: HTMLElement | null = null;
-  let restoredAttributes: RestoredAttribute[] = [];
-  let listening = false;
+  let isolation: ActiveIsolation | null = null;
   let activationId = 0;
-  const stackId = Symbol('modal-isolation');
 
   function backgroundElements(dialog: HTMLElement): HTMLElement[] {
     if (options.backgroundRef?.value) return [options.backgroundRef.value];
@@ -57,34 +99,19 @@ export function useModalIsolation(
       .filter((element) => element !== dialog && !element.contains(dialog));
   }
 
-  function isolateBackground(dialog: HTMLElement) {
-    restoredAttributes = backgroundElements(dialog).map((element) => ({
-      element,
-      inert: element.hasAttribute('inert'),
-      ariaHidden: element.getAttribute('aria-hidden'),
-    }));
-
-    for (const { element } of restoredAttributes) {
-      element.setAttribute('inert', '');
-      element.setAttribute('aria-hidden', 'true');
-    }
-  }
-
-  function restoreBackground() {
-    for (const { element, inert, ariaHidden } of restoredAttributes) {
-      if (inert) element.setAttribute('inert', '');
-      else element.removeAttribute('inert');
-
-      if (ariaHidden === null) element.removeAttribute('aria-hidden');
-      else element.setAttribute('aria-hidden', ariaHidden);
-    }
-    restoredAttributes = [];
+  function goBack(): boolean {
+    const action = options.onBack ?? options.onEscape;
+    if (!action) return false;
+    // A dialog that is busy still owns Back; it must not reach the page behind it.
+    if (options.canEscape?.() !== false) action();
+    return true;
   }
 
   function handleKeydown(event: KeyboardEvent) {
     const dialog = dialogRef.value;
     // Only the top-most modal handles focus and Escape while dialogs are nested.
-    if (!openRef.value || !dialog || !isTopOfStack(stackId)) return;
+    const isTopMost = activeIsolations[activeIsolations.length - 1] === isolation;
+    if (!openRef.value || !dialog || !isTopMost) return;
 
     if (event.key === 'Escape') {
       if (!options.onEscape || options.canEscape?.() === false) return;
@@ -115,50 +142,64 @@ export function useModalIsolation(
     }
   }
 
-  function listen() {
-    if (listening) return;
-    document.addEventListener('keydown', handleKeydown, true);
-    activationStack.push(stackId);
-    listening = true;
+  function focusDialog(dialog: HTMLElement) {
+    const focusTarget = options.initialFocus?.() ?? focusableElements(dialog)[0] ?? dialog;
+    focusTarget.focus();
   }
 
-  function unlisten() {
-    if (!listening) return;
-    document.removeEventListener('keydown', handleKeydown, true);
-    const index = activationStack.lastIndexOf(stackId);
-    if (index !== -1) activationStack.splice(index, 1);
-    listening = false;
+  function focusedElement(): HTMLElement | null {
+    return document.activeElement instanceof HTMLElement ? document.activeElement : null;
   }
 
   async function activate() {
     const currentActivation = ++activationId;
-    focusBeforeOpen = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusBeforeOpen = focusedElement();
     await nextTick();
     if (currentActivation !== activationId || !openRef.value || !dialogRef.value) return;
 
     const dialog = dialogRef.value;
-    isolateBackground(dialog);
-    listen();
-    const focusTarget = options.initialFocus?.() ?? focusableElements(dialog)[0] ?? dialog;
-    focusTarget.focus();
+    isolation = {
+      dialog,
+      background: backgroundElements(dialog),
+      goBack,
+      // An older dialog that closed in the meantime has already moved focus back.
+      returnFocusTo: focusBeforeOpen?.isConnected ? focusBeforeOpen : focusedElement(),
+      inheritedFocus: false,
+    };
+    isolate(isolation);
+    document.addEventListener('keydown', handleKeydown, true);
+    focusDialog(dialog);
   }
 
   async function focusChangedPhase() {
     const currentActivation = activationId;
     await nextTick();
     if (currentActivation !== activationId || !openRef.value || !dialogRef.value) return;
-    const dialog = dialogRef.value;
-    const focusTarget = options.initialFocus?.() ?? focusableElements(dialog)[0] ?? dialog;
-    focusTarget.focus();
+    focusDialog(dialogRef.value);
   }
 
   function deactivate({ restoreFocus = true } = {}) {
     activationId += 1;
-    unlisten();
-    restoreBackground();
-    const focusTarget = focusBeforeOpen;
-    focusBeforeOpen = null;
-    if (restoreFocus && focusTarget?.isConnected) focusTarget.focus();
+    if (!isolation) return;
+    const closing = isolation;
+    isolation = null;
+    document.removeEventListener('keydown', handleKeydown, true);
+    const newer = activeIsolations[activeIsolations.indexOf(closing) + 1];
+    release(closing);
+
+    if (newer) {
+      // Leave focus in the newer dialog. If it was opened from the closing one, its
+      // way back is about to disappear, so it inherits this dialog's way back.
+      const target = newer.returnFocusTo;
+      if (restoreFocus && (!target?.isConnected || closing.dialog.contains(target))) {
+        newer.returnFocusTo = closing.returnFocusTo;
+        newer.inheritedFocus = true;
+      }
+      return;
+    }
+    if ((restoreFocus || closing.inheritedFocus) && closing.returnFocusTo?.isConnected) {
+      closing.returnFocusTo.focus();
+    }
   }
 
   const stopWatching = watch(openRef, (open) => {
