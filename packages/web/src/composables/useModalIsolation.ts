@@ -94,9 +94,15 @@ export function useModalIsolation(
   function backgroundElements(dialog: HTMLElement): HTMLElement[] {
     if (options.backgroundRef?.value) return [options.backgroundRef.value];
 
-    return Array.from(document.body.children)
-      .filter((element): element is HTMLElement => element instanceof HTMLElement)
-      .filter((element) => element !== dialog && !element.contains(dialog));
+    // Everything beside the dialog, at every level up to the body. A dialog that is
+    // rendered in place shares its ancestors with the page it covers.
+    const background: HTMLElement[] = [];
+    for (let element = dialog; element.parentElement && element !== document.body; element = element.parentElement) {
+      for (const sibling of element.parentElement.children) {
+        if (sibling !== element && sibling instanceof HTMLElement) background.push(sibling);
+      }
+    }
+    return background;
   }
 
   function goBack(): boolean {

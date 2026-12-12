@@ -107,6 +107,58 @@ describe('App.vue', () => {
     wrapper.unmount();
   });
 
+  it('keeps the page behind first-run onboarding out of reach until a goal is saved', async () => {
+    const wrapper = mount(App, { attachTo: document.body, global: { stubs: childStubs } });
+    await flushPromises();
+    const page = ['header', 'main', '[data-testid="mobile-navigation"]'].map((selector) => wrapper.get(selector));
+    expect(page.every((element) => element.attributes('inert') !== undefined)).toBe(true);
+
+    await wrapper.get('[data-testid="goal-relax"]').setValue();
+    await wrapper.get('[data-testid="save-goal"]').trigger('click');
+    await flushPromises();
+    expect(page.every((element) => element.attributes('inert') === undefined)).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('starts each tab at the top of the page', async () => {
+    usePreferences().setGoal('RELAX');
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    const wrapper = mount(App, {
+      attachTo: document.body,
+      global: { stubs: { ...childStubs, transition: false } },
+    });
+    await flushPromises();
+    scrollTo.mockClear();
+    await wrapper.get('[data-testid="mobile-navigation"] [aria-label="View session history"]').trigger('click');
+    await vi.waitFor(() => expect(wrapper.find('session-history-stub').exists()).toBe(true));
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0);
+    scrollTo.mockRestore();
+    wrapper.unmount();
+  });
+
+  it('explains a tab that cannot be loaded and offers a reload', async () => {
+    vi.resetModules();
+    vi.doMock('../../src/components/AnalyticsDashboard.vue', () => {
+      throw new Error('Failed to fetch dynamically imported module');
+    });
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { default: FreshApp } = await import('../../src/App.vue');
+    const { usePreferences: freshPreferences } = await import('../../src/composables');
+    freshPreferences().setGoal('RELAX');
+    const { AnalyticsDashboard: _unstubbed, ...stubs } = childStubs;
+    const wrapper = mount(FreshApp, { global: { stubs } });
+    try {
+      await wrapper.get('[data-testid="mobile-navigation"] [aria-label="View analytics and insights"]').trigger('click');
+      await vi.waitFor(() => expect(wrapper.get('main [role="alert"]').text()).toContain('could not be loaded'));
+      expect(wrapper.get('main button').text()).toBe('Reload');
+    } finally {
+      wrapper.unmount();
+      consoleError.mockRestore();
+      vi.doUnmock('../../src/components/AnalyticsDashboard.vue');
+      vi.resetModules();
+    }
+  });
+
   it('shows first-run goal onboarding without touching camera, motion, or permission services', () => {
     const getUserMedia = vi.fn();
     Object.defineProperty(navigator, 'mediaDevices', {
@@ -266,6 +318,13 @@ describe('App.vue', () => {
 
     setScrollY(30);
     await nextTick();
+    expect(wrapper.find('header').classes()).toContain('translate-y-0');
+
+    // Keyboard focus must not land on a control that is off screen.
+    setScrollY(100);
+    await nextTick();
+    expect(wrapper.find('header').classes()).toContain('-translate-y-full');
+    await wrapper.get('header button').trigger('focusin');
     expect(wrapper.find('header').classes()).toContain('translate-y-0');
 
     wrapper.unmount();

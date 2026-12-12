@@ -13,6 +13,7 @@
         headerHidden ? '-translate-y-full' : 'translate-y-0',
       ]"
       style="background: var(--surface-page)"
+      @focusin="headerHidden = false"
     >
       <div
         data-testid="app-header-content"
@@ -150,7 +151,7 @@
     </header>
 
     <main class="max-w-5xl mx-auto app-main px-4 sm:px-6 py-4 sm:py-6">
-      <transition :key="practiceResetVersion" name="fade" mode="out-in">
+      <transition :key="practiceResetVersion" name="fade" mode="out-in" @after-leave="showTabFromTop">
         <BreathingPractice
           v-if="activeTab === 'practice'"
           key="practice"
@@ -266,12 +267,13 @@
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent, ref, provide, onMounted, onUnmounted } from 'vue';
+import { defineAsyncComponent, ref, provide, onMounted, onUnmounted, type AsyncComponentLoader } from 'vue';
 import { App as NativeApp } from '@capacitor/app';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import BreathingPractice from './components/BreathingPractice.vue';
 import GoalOnboarding from './components/GoalOnboarding.vue';
 import HelpSystem from './components/HelpSystem.vue';
+import TabLoadError from './components/TabLoadError.vue';
 import { usePreferences, useStorage } from './composables';
 import { goBackInModal } from './composables/useModalIsolation';
 import { AppConfig, type BreathingConfig, type UserGoal } from '@breath-in-flow/shared';
@@ -285,10 +287,11 @@ function handleGoalSelect(goal: UserGoal) {
   setGoal(goal);
 }
 
-const AnalyticsDashboard = defineAsyncComponent(() => import('./components/AnalyticsDashboard.vue'));
-const LabTab = defineAsyncComponent(() => import('./components/LabTab.vue'));
-const PracticePresets = defineAsyncComponent(() => import('./components/PracticePresets.vue'));
-const SessionHistory = defineAsyncComponent(() => import('./components/SessionHistory.vue'));
+const loadTab = (loader: AsyncComponentLoader) => defineAsyncComponent({ loader, errorComponent: TabLoadError });
+const AnalyticsDashboard = loadTab(() => import('./components/AnalyticsDashboard.vue'));
+const LabTab = loadTab(() => import('./components/LabTab.vue'));
+const PracticePresets = loadTab(() => import('./components/PracticePresets.vue'));
+const SessionHistory = loadTab(() => import('./components/SessionHistory.vue'));
 
 const activeTab = ref<'practice' | 'lab' | 'history' | 'configs' | 'analytics'>('practice');
 const selectedConfig = ref<BreathingConfig | null>(null);
@@ -314,6 +317,11 @@ function onScroll() {
     headerHidden.value = false;
   }
   lastScrollY = currentY;
+}
+
+// The page itself scrolls, so a new tab would otherwise open part-way down.
+function showTabFromTop() {
+  window.scrollTo(0, 0);
 }
 
 onMounted(async () => {

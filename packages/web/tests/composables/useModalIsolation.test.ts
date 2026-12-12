@@ -113,6 +113,25 @@ const NestedHarness = defineComponent({
   `,
 });
 
+// A dialog rendered in place, with page content around it at more than one level.
+const InlineHarness = defineComponent({
+  setup() {
+    const open = ref(false);
+    const dialogRef = ref<HTMLElement | null>(null);
+    useModalIsolation(dialogRef, open);
+    return { open, dialogRef };
+  },
+  template: `
+    <div>
+      <header data-testid="inline-header"></header>
+      <main data-testid="inline-main">
+        <button data-testid="inline-trigger" @click="open = true">Open</button>
+        <div v-if="open" ref="dialogRef" role="dialog"><button>Inside</button></div>
+      </main>
+    </div>
+  `,
+});
+
 function pageOf(element: Element): Element {
   return Array.from(document.body.children).find((child) => child.contains(element))!;
 }
@@ -334,6 +353,21 @@ describe('useModalIsolation', () => {
 
     expect(page.hasAttribute('inert')).toBe(true);
     expect(document.activeElement).toBe(wrapper.get('button').element);
+  });
+
+  it('isolates everything around a dialog that is rendered in place', async () => {
+    const wrapper = mount(InlineHarness, { attachTo: document.body });
+    const inert = (testId: string) => wrapper.get(`[data-testid="${testId}"]`).element.hasAttribute('inert');
+    await press('inline-trigger');
+    expect(inert('inline-header')).toBe(true);
+    expect(inert('inline-trigger')).toBe(true);
+    expect(inert('inline-main')).toBe(false);
+
+    wrapper.vm.open = false;
+    await nextTick();
+    expect(inert('inline-header')).toBe(false);
+    expect(inert('inline-trigger')).toBe(false);
+    expect(document.activeElement?.getAttribute('data-testid')).toBe('inline-trigger');
   });
 
   it('keeps focus in the dialog underneath when the control that opened a dialog is gone', async () => {
