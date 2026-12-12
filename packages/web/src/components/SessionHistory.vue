@@ -39,6 +39,7 @@
               <p class="text-muted text-sm mt-3">
                 Are you sure you want to delete this session? This action cannot be undone.
               </p>
+              <p v-if="deleteError" role="alert" class="mt-3 text-sm text-danger">{{ deleteError }}</p>
             </div>
             <div class="modal-actions">
               <button @click="cancelDelete" class="btn-secondary flex-1">Cancel</button>
@@ -81,8 +82,11 @@
               </div>
               <h3 id="clear-sessions-title" class="text-lg font-semibold text-primary mt-3">Clear All Sessions</h3>
               <p class="text-muted text-sm mt-1">
-                Are you sure you want to clear all {{ sessions.length }} sessions? This action cannot be undone.
+                Are you sure you want to clear
+                {{ sessions.length === 1 ? 'your only session' : `all ${sessions.length} sessions` }}? This action cannot
+                be undone.
               </p>
+              <p v-if="deleteError" role="alert" class="mt-3 text-sm text-danger">{{ deleteError }}</p>
             </div>
             <div class="modal-actions">
               <button @click="cancelDeleteAll" class="btn-secondary flex-1">Cancel</button>
@@ -132,7 +136,7 @@
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
         <div class="stat-card">
           <div class="text-2xl font-semibold tabular-nums text-primary sm:text-3xl">{{ stats.totalSessions }}</div>
-          <div class="text-sm text-muted mt-1">Total Sessions</div>
+          <div class="text-sm text-muted mt-1">Completed Sessions</div>
         </div>
         <div class="stat-card">
           <div class="text-2xl font-semibold tabular-nums text-primary sm:text-3xl">{{ stats.totalSets }}</div>
@@ -176,10 +180,12 @@
         <p class="text-muted text-sm mt-1">Start your first breathing practice!</p>
       </div>
 
-      <div v-else class="space-y-4">
+      <div v-else ref="sessionListRef" class="space-y-4">
         <div
-          v-for="session in sessions"
+          v-for="session in visibleSessions"
           :key="session.id"
+          data-testid="session-card"
+          tabindex="-1"
           class="rounded-xl bg-surface-raised border border-line-subtle p-3 sm:p-5"
         >
           <div class="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
@@ -274,12 +280,19 @@
           </div>
         </div>
       </div>
+
+      <div v-if="hiddenCount > 0" class="mt-5 flex flex-col items-center gap-2">
+        <p class="text-sm text-muted">Showing {{ visibleSessions.length }} of {{ sessions.length }}</p>
+        <button data-testid="show-more-sessions" class="btn-secondary" @click="showMoreSessions">
+          Show {{ Math.min(SESSIONS_PER_PAGE, hiddenCount) }} more
+        </button>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import { useModalIsolation } from '../composables/useModalIsolation';
 import { formatSessionDate, formatSessionPattern } from '../utils/practiceSummary';
 import SessionStatusBadge from './SessionStatusBadge.vue';
@@ -303,10 +316,30 @@ const storage = useStorage();
 const sessions = computed(() => storage.getAllSessions());
 const stats = computed(() => storage.stats.value);
 
+// Every card adds dozens of elements, so a long history is slow to open in full.
+const SESSIONS_PER_PAGE = 50;
+const visibleCount = ref(SESSIONS_PER_PAGE);
+const sessionListRef = ref<HTMLElement | null>(null);
+const visibleSessions = computed(() => sessions.value.slice(0, visibleCount.value));
+const hiddenCount = computed(() => sessions.value.length - visibleSessions.value.length);
+
+async function showMoreSessions() {
+  const firstNew = visibleSessions.value.length;
+  visibleCount.value += SESSIONS_PER_PAGE;
+  await focusSession(firstNew);
+}
+
+// Both buttons that change the list move or disappear with it, which would drop focus.
+async function focusSession(index: number) {
+  await nextTick();
+  (sessionListRef.value?.children[index] as HTMLElement | undefined)?.focus({ preventScroll: true });
+}
+
 // Delete confirmation modal state
 const showDeleteModal = ref(false);
 const sessionToDelete = ref<string | null>(null);
 const showDeleteAllModal = ref(false);
+const deleteError = ref('');
 const deleteDialogRef = ref<HTMLElement | null>(null);
 const deleteAllDialogRef = ref<HTMLElement | null>(null);
 
@@ -318,6 +351,7 @@ function getSessionHolds(session: Session): ExtendedHoldRecord[] {
 }
 
 function deleteSession(id: string) {
+  deleteError.value = '';
   sessionToDelete.value = id;
   showDeleteModal.value = true;
 }
@@ -327,15 +361,20 @@ function cancelDelete() {
   sessionToDelete.value = null;
 }
 
-function confirmDelete() {
-  if (sessionToDelete.value) {
-    storage.deleteSession(sessionToDelete.value);
+async function confirmDelete() {
+  const index = sessions.value.findIndex((session) => session.id === sessionToDelete.value);
+  try {
+    if (sessionToDelete.value) storage.deleteSession(sessionToDelete.value);
+  } catch {
+    deleteError.value = 'This session could not be deleted. Please try again.';
+    return;
   }
-  showDeleteModal.value = false;
-  sessionToDelete.value = null;
+  cancelDelete();
+  await focusSession(Math.min(index, visibleSessions.value.length - 1));
 }
 
 function deleteAllSessions() {
+  deleteError.value = '';
   showDeleteAllModal.value = true;
 }
 
@@ -344,25 +383,20 @@ function cancelDeleteAll() {
 }
 
 function confirmDeleteAll() {
-  storage.deleteAllSessions();
-  showDeleteAllModal.value = false;
+  try {
+    storage.deleteAllSessions();
+  } catch {
+    deleteError.value = 'Your sessions could not be cleared. Please try again.';
+    return;
+  }
+  cancelDeleteAll();
 }
 
 function formatSessionForDelete(sessionId: string): string {
   const session = sessions.value.find((s) => s.id === sessionId);
   if (!session || !session.configSnapshot) return 'Unknown session';
 
-  const date = new Date(session.startedAt).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
-
-  const pattern = `${session.configSnapshot.inhaleTime ?? 0}s / ${session.configSnapshot.inhaleHoldTime ?? 0}s / ${session.configSnapshot.exhaleTime ?? 0}s / ${session.configSnapshot.exhaleHoldTime ?? 0}s`;
-
-  return `${date} • ${pattern}`;
+  return `${formatSessionDate(session.startedAt)} • ${formatSessionPattern(session.configSnapshot)}`;
 }
 </script>
 

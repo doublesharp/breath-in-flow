@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { DOMWrapper, enableAutoUnmount, mount } from '@vue/test-utils';
+import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+import { ref } from 'vue';
 import { DEFAULT_BREATHING_CONFIG, type Session } from '@breath-in-flow/shared';
 import SessionHistory from '../../src/components/SessionHistory.vue';
 
@@ -233,6 +234,89 @@ describe('SessionHistory.vue', () => {
     expect(deleteSession).not.toHaveBeenCalled();
     expect(deleteAllSessions).not.toHaveBeenCalled();
     expect(wrapper.text()).toContain('Quick Practice');
+  });
+
+  it.each([
+    ['Delete session', 'deleteSession', 'Delete', 'could not be deleted'],
+    ['Clear All', 'deleteAllSessions', 'Clear All', 'could not be cleared'],
+  ])('keeps a failed "%s" open with an explanation until it works', async (opener, operation, confirm, message) => {
+    const remove = vi.fn().mockImplementationOnce(() => {
+      throw new Error('Storage blocked');
+    });
+    useStorageMock.mockReturnValue({
+      getAllSessions: () => [mockSession],
+      stats: { value: { totalSessions: 1, totalSets: 1, avgHoldTime: 0, maxHoldTime: 0 } },
+      [operation]: remove,
+    });
+    const wrapper = mount(SessionHistory, { attachTo: document.body });
+    await wrapper.findAll('button').find((button) =>
+      [button.text(), button.attributes('aria-label')].includes(opener)
+    )!.trigger('click');
+    const page = new DOMWrapper(document.body);
+    const confirmButton = () =>
+      page.get('[role="alertdialog"]').findAll('button').find((button) => button.text() === confirm)!;
+
+    await confirmButton().trigger('click');
+    expect(page.get('[role="alertdialog"] [role="alert"]').text()).toContain(message);
+
+    await confirmButton().trigger('click');
+    expect(remove).toHaveBeenCalledTimes(2);
+    expect(page.find('[role="alertdialog"]').exists()).toBe(false);
+  });
+
+  it('continues from the next session after one is deleted', async () => {
+    const sessions = ref(['a', 'b', 'c'].map((id) => ({ ...mockSession, id })));
+    useStorageMock.mockReturnValue({
+      getAllSessions: () => sessions.value,
+      stats: { value: { totalSessions: 3, totalSets: 3, avgHoldTime: 0, maxHoldTime: 0 } },
+      deleteSession: (id: string) => {
+        sessions.value = sessions.value.filter((session) => session.id !== id);
+      },
+    });
+    const wrapper = mount(SessionHistory, { attachTo: document.body });
+    const cards = () => wrapper.findAll('[data-testid="session-card"]');
+    const remove = async (index: number) => {
+      await cards()[index].get('[aria-label="Delete session"]').trigger('click');
+      await new DOMWrapper(document.body).get('[role="alertdialog"] .btn-danger').trigger('click');
+      await flushPromises();
+    };
+    const [, second, third] = cards().map((card) => card.element);
+
+    await remove(0);
+    expect(document.activeElement).toBe(second);
+
+    await remove(1);
+    expect(third.isConnected).toBe(false);
+    expect(document.activeElement).toBe(second);
+  });
+
+  it('opens a long history in pages and moves focus to each newly shown page', async () => {
+    const sessions = Array.from({ length: 120 }, (_, index) => ({
+      ...mockSession,
+      id: `session-${index}`,
+      configSnapshot: { ...mockSession.configSnapshot, name: `Practice ${index}` },
+    }));
+    useStorageMock.mockReturnValue({
+      getAllSessions: () => sessions,
+      stats: { value: { totalSessions: 120, totalSets: 0, avgHoldTime: 0, maxHoldTime: 0 } },
+    });
+    const wrapper = mount(SessionHistory, { attachTo: document.body });
+    const cards = () => wrapper.findAll('[data-testid="session-card"]');
+    const more = () => wrapper.find('[data-testid="show-more-sessions"]');
+    expect(cards()).toHaveLength(50);
+    expect(more().text()).toContain('Show 50 more');
+    expect(wrapper.text()).toContain('Showing 50 of 120');
+
+    await more().trigger('click');
+    expect(cards()).toHaveLength(100);
+    expect(document.activeElement).toBe(cards()[50].element);
+    expect(more().text()).toContain('Show 20 more');
+
+    await more().trigger('click');
+    expect(cards()).toHaveLength(120);
+    expect(cards()[119].text()).toContain('Practice 119');
+    expect(document.activeElement).toBe(cards()[100].element);
+    expect(more().exists()).toBe(false);
   });
 
   it('renders readable completed, cancelled, and in-progress states', () => {

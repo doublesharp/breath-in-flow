@@ -34,6 +34,7 @@
               <p class="text-secondary mb-6">
                 Are you sure you want to delete "{{ configToDelete?.name }}"? This action cannot be undone.
               </p>
+              <p v-if="deleteError" role="alert" class="mb-4 text-sm text-danger">{{ deleteError }}</p>
               <div class="flex gap-3 justify-end">
                 <button @click="cancelDelete" class="btn-secondary">Cancel</button>
                 <button @click="confirmDelete" class="btn-danger">Delete</button>
@@ -244,6 +245,7 @@ const configs = computed(() => storage.getAllConfigs());
 
 const showDeleteConfirmation = ref(false);
 const configToDelete = ref<BreathingConfig | null>(null);
+const deleteError = ref('');
 const deleteDialogRef = ref<HTMLElement | null>(null);
 useModalIsolation(deleteDialogRef, showDeleteConfirmation, { onEscape: cancelDelete });
 
@@ -285,14 +287,18 @@ function formatDate(date?: Date): string {
 function deleteConfig(id: string) {
   const config = storage.getAllConfigs().find((c) => c.id === id);
   if (config) {
+    deleteError.value = '';
     configToDelete.value = config;
     showDeleteConfirmation.value = true;
   }
 }
 
 function confirmDelete() {
-  if (configToDelete.value?.id) {
-    storage.deleteConfig(configToDelete.value.id);
+  try {
+    if (configToDelete.value?.id) storage.deleteConfig(configToDelete.value.id);
+  } catch {
+    deleteError.value = 'This preset could not be deleted. Please try again.';
+    return;
   }
   cancelDelete();
 }

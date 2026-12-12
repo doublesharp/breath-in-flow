@@ -69,7 +69,7 @@ describe('AnalyticsDashboard.vue', () => {
     expect(wrapper.getComponent(SessionsPerWeekChart).props('sessions')).toEqual([completed]);
     expect(wrapper.getComponent(HoldTimeChart).props('sessions')).toEqual([completed]);
     expect(wrapper.findAll('.stat-card').map((card) => card.text())).toEqual([
-      '1Total Sessions',
+      '1Completed Sessions',
       '2Total Sets',
       '1m 0sAvg Hold Time',
       '1m 30sBest Hold Time',
@@ -100,7 +100,7 @@ describe('AnalyticsDashboard.vue', () => {
     expect(wrapper.text()).not.toContain('Recent Sessions');
     expect(wrapper.text()).not.toContain('Wearable Devices');
     expect(wrapper.findAll('.stat-card').map((card) => card.text())).toEqual([
-      '0Total Sessions',
+      '0Completed Sessions',
       '0Total Sets',
       '0sAvg Hold Time',
       '0sBest Hold Time',

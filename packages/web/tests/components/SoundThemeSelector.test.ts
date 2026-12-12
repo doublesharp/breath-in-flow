@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, onTestFinished, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import SoundThemeSelector from '../../src/components/SoundThemeSelector.vue';
 import { resetStorageForTesting } from '../../src/composables/useStorage';
@@ -138,6 +138,25 @@ describe('SoundThemeSelector', () => {
     const { useStorage } = await import('../../src/composables/useStorage');
     const storage = useStorage();
     expect(storage.getSoundTheme()).toBe('chimes');
+  });
+
+  it('returns to the saved theme and explains when a change cannot be saved', async () => {
+    const wrapper = mount(SoundThemeSelector, { props: { soundEnabled: true } });
+    const select = wrapper.get('select');
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('Storage full');
+    });
+    onTestFinished(() => write.mockRestore());
+
+    await select.setValue('water');
+    expect(select.element.value).toBe('wood');
+    expect(soundService.setTheme).toHaveBeenLastCalledWith('wood');
+    expect(wrapper.get('[role="alert"]').text()).toContain('could not be saved');
+
+    write.mockRestore();
+    await select.setValue('water');
+    expect(select.element.value).toBe('water');
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
   });
 
   it('should change all themes in sequence', async () => {

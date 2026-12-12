@@ -207,6 +207,43 @@ describe('DataSupportSettings.vue', () => {
     }
   });
 
+  it('keeps the saved goal selected and explains when a change cannot be saved', async () => {
+    usePreferences().setGoal('RELAX');
+    const wrapper = mount(DataSupportSettings);
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('Storage full');
+    });
+    const goal = (testId: string) => wrapper.get<HTMLInputElement>(`[data-testid="${testId}"]`);
+    try {
+      await goal('goal-diaphragm').setValue(true);
+      expect(wrapper.get('[data-testid="goal-error"]').text()).toContain('could not be saved');
+      expect(goal('goal-diaphragm').element.checked).toBe(false);
+      expect(goal('goal-relax').element.checked).toBe(true);
+    } finally {
+      write.mockRestore();
+    }
+
+    await goal('goal-diaphragm').setValue(true);
+    expect(wrapper.find('[data-testid="goal-error"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="selected-goal"]').text()).toBe('Train my diaphragm');
+  });
+
+  it('names a backup after the local day and announces the outcome', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 12, 23, 30) });
+    try {
+      const wrapper = mount(DataSupportSettings);
+      await wrapper.get('[data-testid="export-backup"]').trigger('click');
+      await flushPromises();
+      expect(supportMocks.shareBackupFile).toHaveBeenCalledWith(
+        expect.any(String),
+        'breath-in-flow-backup-2026-12-12.json'
+      );
+      expect(wrapper.get('[data-testid="export-status"]').attributes('role')).toBe('status');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('does not touch native or backup APIs on mount', () => {
     mount(DataSupportSettings);
     expect(supportMocks.sendSupportMessage).not.toHaveBeenCalled();

@@ -30,6 +30,7 @@
         Test
       </button>
     </div>
+    <p v-if="saveError" role="alert" class="mt-2 text-sm text-danger">{{ saveError }}</p>
   </div>
 </template>
 
@@ -45,6 +46,7 @@ const props = defineProps<{
 
 const storage = useStorage();
 const selectedTheme = ref<SoundTheme>('wood');
+const saveError = ref('');
 
 onMounted(() => {
   selectedTheme.value = storage.getSoundTheme();
@@ -52,7 +54,13 @@ onMounted(() => {
 });
 
 function onThemeChange() {
-  storage.setSoundTheme(selectedTheme.value);
+  try {
+    storage.setSoundTheme(selectedTheme.value);
+    saveError.value = '';
+  } catch {
+    selectedTheme.value = storage.getSoundTheme();
+    saveError.value = 'This sound theme could not be saved. Please try again.';
+  }
   soundService.setTheme(selectedTheme.value);
 }
 

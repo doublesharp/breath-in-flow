@@ -142,6 +142,24 @@ describe('PracticePresets.vue', () => {
     wrapper.unmount();
   });
 
+  it('explains a failed deletion and lets it be retried', async () => {
+    const config = { id: 'c1', name: 'ToDelete', inhaleTime: 2, exhaleTime: 2 };
+    const deleteConfig = vi.fn().mockImplementationOnce(() => {
+      throw new Error('Storage blocked');
+    });
+    useStorageMock.mockReturnValue({ getAllConfigs: () => [config], deleteConfig });
+    const wrapper = mount(PracticePresets, { attachTo: document.body });
+    await wrapper.get('button[aria-label="Delete ToDelete"]').trigger('click');
+    const page = new DOMWrapper(document.body);
+
+    await page.get('[role="alertdialog"] .btn-danger').trigger('click');
+    expect(page.get('[role="alertdialog"] [role="alert"]').text()).toContain('could not be deleted');
+
+    await page.get('[role="alertdialog"] .btn-danger').trigger('click');
+    expect(deleteConfig).toHaveBeenCalledTimes(2);
+    expect(page.find('[role="alertdialog"]').exists()).toBe(false);
+  });
+
   it('isolates the delete modal and cancels with Escape without removing the preset', async () => {
     const deleteMock = vi.fn();
     const config = {

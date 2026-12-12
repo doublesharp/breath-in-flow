@@ -23,7 +23,7 @@
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
         <div class="stat-card">
           <div class="text-2xl font-semibold tabular-nums text-primary sm:text-3xl">{{ stats.totalSessions }}</div>
-          <div class="text-sm text-muted mt-1">Total Sessions</div>
+          <div class="text-sm text-muted mt-1">Completed Sessions</div>
         </div>
         <div class="stat-card">
           <div class="text-2xl font-semibold tabular-nums text-primary sm:text-3xl">{{ stats.totalSets }}</div>

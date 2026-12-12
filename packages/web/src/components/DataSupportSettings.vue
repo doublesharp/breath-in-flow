@@ -7,7 +7,7 @@
         Current goal:
         <strong data-testid="selected-goal" class="text-primary">{{ selectedGoalLabel }}</strong>
       </p>
-      <fieldset class="mt-3 space-y-2">
+      <fieldset ref="goalFieldsetRef" class="mt-3 space-y-2">
         <legend class="sr-only">Change your wellness goal</legend>
         <label
           v-for="choice in goalChoices"
@@ -20,16 +20,18 @@
           "
         >
           <input
-            v-model="goalModel"
             type="radio"
             name="data-support-goal"
             class="mt-1 h-4 w-4 shrink-0 accent-sage"
             :value="choice.goal"
+            :checked="selectedGoal === choice.goal"
             :data-testid="choice.testId"
+            @change="chooseGoal(choice.goal)"
           />
           <span class="block text-sm font-medium text-primary">{{ choice.label }}</span>
         </label>
       </fieldset>
+      <p v-if="goalError" data-testid="goal-error" role="alert" class="mt-2 text-sm text-danger">{{ goalError }}</p>
     </div>
 
     <!-- Backup -->
@@ -64,6 +66,7 @@
       <p
         v-if="exportStatus"
         data-testid="export-status"
+        :role="exportStatus.ok ? 'status' : 'alert'"
         class="mt-2 text-sm"
         :class="exportStatus.ok ? 'text-sage' : 'text-danger'"
       >
@@ -72,6 +75,7 @@
       <p
         v-if="restoreStatus"
         data-testid="restore-status"
+        :role="restoreStatus.ok ? 'status' : 'alert'"
         class="mt-2 text-sm"
         :class="restoreStatus.ok ? 'text-sage' : 'text-danger'"
       >
@@ -179,7 +183,7 @@
       >
         Send feedback
       </button>
-      <p v-if="feedbackStatus" data-testid="feedback-status" class="mt-2 text-sm text-secondary">
+      <p v-if="feedbackStatus" data-testid="feedback-status" role="status" class="mt-2 text-sm text-secondary">
         {{ feedbackStatus }}
       </p>
     </div>
@@ -250,6 +254,7 @@ import { useModalIsolation } from '@/composables/useModalIsolation';
 import { createDefaultBackupService } from '@/services/appBackupService';
 import { BackupRestoreError, type ParsedBackup } from '@/services/backupService';
 import { sendSupportMessage, shareBackupFile } from '@/services/supportService';
+import { formatLocalDate } from '@/utils/localDate';
 
 const { selectedGoal, setGoal, replacePreferences } = usePreferences();
 const privacyPolicyUrl = `${import.meta.env.BASE_URL}privacy.html`;
@@ -275,12 +280,21 @@ const selectedGoalLabel = computed(
   () => goalChoices.find((choice) => choice.goal === selectedGoal.value)?.label ?? 'Not set'
 );
 
-const goalModel = computed<UserGoal | null>({
-  get: () => selectedGoal.value,
-  set: (goal) => {
-    if (goal) setGoal(goal);
-  },
-});
+const goalFieldsetRef = ref<HTMLElement | null>(null);
+const goalError = ref('');
+
+function chooseGoal(goal: UserGoal) {
+  if (setGoal(goal)) {
+    goalError.value = '';
+    return;
+  }
+  goalError.value = 'Your goal could not be saved. Please try again.';
+  // The browser already moved the selection. Put it back, or choosing this goal
+  // again would change nothing and could not retry.
+  for (const input of goalFieldsetRef.value?.querySelectorAll('input') ?? []) {
+    input.checked = input.value === selectedGoal.value;
+  }
+}
 
 // --- Export ---
 const exporting = ref(false);
@@ -291,7 +305,7 @@ async function handleExport() {
   exportStatus.value = null;
   try {
     const { json } = await backupService.createBackup();
-    const filename = `breath-in-flow-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    const filename = `breath-in-flow-backup-${formatLocalDate(new Date())}.json`;
     const result = await shareBackupFile(json, filename);
     // The user dismissing the share sheet is a quiet no-op — no status to show.
     if (result.method === 'cancel') return;
