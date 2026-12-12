@@ -16,7 +16,11 @@ import {
   SessionSchema,
   SoundThemeSchema,
 } from '@breath-in-flow/shared';
-import { assertUniqueRecordIds, validateStoredArray } from '@/utils/storedRecordValidation';
+import {
+  assertUniqueRecordIds,
+  validateStoredArray,
+  type SafeParseSchema,
+} from '@/utils/storedRecordValidation';
 import {
   CONFIGS_STORAGE_KEY,
   LAB_CTA_DISMISSED_STORAGE_KEY,
@@ -108,21 +112,36 @@ function persistPracticeState() {
   localStorage.setItem(SOUND_THEME_STORAGE_KEY, soundTheme.value);
 }
 
-function persistMutation<T, Result>(
-  state: Ref<T>,
-  storageKey: string,
-  operation: string,
-  mutate: () => Result
-): Result {
-  const previous = detachForExport(state.value);
-  const result = mutate();
+// Writes the next records before showing them, so a failed write leaves both the
+// saved data and the app state as they were.
+function commitRecords<T>(state: Ref<T[]>, storageKey: string, operation: string, next: T[]) {
   try {
-    localStorage.setItem(storageKey, JSON.stringify(state.value));
-    return result;
+    localStorage.setItem(storageKey, JSON.stringify(next));
   } catch (error) {
-    state.value = previous;
     throw new PracticeStorageError(operation, { cause: error });
   }
+  state.value = next;
+}
+
+function commitConfigs(next: BreathingConfig[]) {
+  commitRecords(configs, CONFIGS_STORAGE_KEY, 'Breathing preset', next);
+}
+
+function commitSessions(next: Session[], operation = 'Breathing session') {
+  commitRecords(sessions, SESSIONS_STORAGE_KEY, operation, next);
+}
+
+// Loading skips records that fail their schema, so saving one would lose it on the
+// next launch. Refuse it while the person can still correct it. The parsed record is
+// a plain copy that shares nothing with the caller.
+function parseStorable<T>(schema: SafeParseSchema<T>, record: unknown, operation: string): T {
+  const parsed = schema.safeParse(record);
+  if (!parsed.success) throw new PracticeStorageError(operation, { cause: parsed.error });
+  return parsed.data;
+}
+
+function replaceAt<T>(records: T[], index: number, record: T): T[] {
+  return records.map((existing, position) => (position === index ? record : existing));
 }
 
 // Initialize storage
@@ -196,25 +215,16 @@ function detachForExport<T>(value: T): T {
   return JSON.parse(JSON.stringify(source)) as T;
 }
 
-function cloneConfig(config: BreathingConfig): BreathingConfig {
-  return detachForExport(config);
-}
-
 export function useStorage() {
   // Config operations
   function createConfig(input: CreateBreathingConfig): BreathingConfig {
-    const config: BreathingConfig = {
-      ...input,
-      ttsEnabled: input.ttsEnabled ?? DEFAULT_BREATHING_CONFIG.ttsEnabled,
-      ttsVoice: input.ttsVoice ?? DEFAULT_BREATHING_CONFIG.ttsVoice,
-      id: uuidv4(),
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    };
-    return persistMutation(configs, CONFIGS_STORAGE_KEY, 'Breathing preset', () => {
-      configs.value.push(config);
-      return config;
-    });
+    const config = parseStorable(
+      BreathingConfigSchema,
+      { ...input, id: uuidv4(), createdAt: new Date(), updatedAt: new Date() },
+      'Breathing preset'
+    );
+    commitConfigs([...toRaw(configs.value), config]);
+    return config;
   }
 
   function getConfig(id: string): BreathingConfig | undefined {
@@ -229,49 +239,45 @@ export function useStorage() {
     id: string,
     updates: Partial<CreateBreathingConfig>
   ): BreathingConfig | undefined {
-    const index = configs.value.findIndex((c) => c.id === id);
+    const current = toRaw(configs.value);
+    const index = current.findIndex((c) => c.id === id);
     if (index === -1) return undefined;
 
-    return persistMutation(configs, CONFIGS_STORAGE_KEY, 'Breathing preset', () => {
-      configs.value[index] = {
-        ...configs.value[index],
-        ...updates,
-        updatedAt: new Date(),
-      };
-      return configs.value[index];
-    });
+    const updated = parseStorable(
+      BreathingConfigSchema,
+      { ...current[index], ...updates, updatedAt: new Date() },
+      'Breathing preset'
+    );
+    commitConfigs(replaceAt(current, index, updated));
+    return configs.value[index];
   }
 
   function deleteConfig(id: string): boolean {
-    const index = configs.value.findIndex((c) => c.id === id);
-    if (index === -1) return false;
+    const current = toRaw(configs.value);
+    const next = current.filter((c) => c.id !== id);
+    if (next.length === current.length) return false;
 
-    persistMutation(configs, CONFIGS_STORAGE_KEY, 'Breathing preset', () => {
-      configs.value.splice(index, 1);
-    });
+    commitConfigs(next);
     return true;
   }
 
   // Session operations
   function createSession(config: BreathingConfig, checkIn?: SessionCheckIn): Session {
-    // Ensure the snapshot is an immutable, non-reactive copy of the config
-    const configSnapshot = cloneConfig(config);
-
-    const session: Session = {
-      id: uuidv4(),
-      configId: config.id,
-      configSnapshot,
-      status: 'IN_PROGRESS',
-      sets: [],
-      targetSets: config.targetSets,
-      completedSets: 0,
-      startedAt: new Date(),
-      ...(checkIn ? { checkIn: SessionCheckInSchema.parse(checkIn) } : {}),
-    };
-    return persistMutation(sessions, SESSIONS_STORAGE_KEY, 'Breathing session', () => {
-      sessions.value.unshift(session); // Add to beginning
-      return session;
-    });
+    const session = parseStorable(
+      SessionSchema,
+      {
+        id: uuidv4(),
+        configId: config.id,
+        configSnapshot: config,
+        status: 'IN_PROGRESS',
+        targetSets: config.targetSets,
+        startedAt: new Date(),
+        ...(checkIn ? { checkIn } : {}),
+      },
+      'Breathing session'
+    );
+    commitSessions([session, ...toRaw(sessions.value)]); // Newest first
+    return session;
   }
 
   function getSession(id: string): Session | undefined {
@@ -287,26 +293,27 @@ export function useStorage() {
   }
 
   function updateSession(id: string, updates: Partial<Session>): Session | undefined {
-    const index = sessions.value.findIndex((s) => s.id === id);
+    const current = toRaw(sessions.value);
+    const index = current.findIndex((s) => s.id === id);
     if (index === -1) return undefined;
 
-    return persistMutation(sessions, SESSIONS_STORAGE_KEY, 'Breathing session', () => {
-      sessions.value[index] = {
-        ...sessions.value[index],
-        ...updates,
-      };
-      return sessions.value[index];
-    });
+    const updated = parseStorable(
+      SessionSchema,
+      { ...current[index], ...updates },
+      'Breathing session'
+    );
+    commitSessions(replaceAt(current, index, updated));
+    return sessions.value[index];
   }
 
   function addSetToSession(sessionId: string, set: SessionSet): Session | undefined {
     const session = getSession(sessionId);
     if (!session) return undefined;
 
-    return persistMutation(sessions, SESSIONS_STORAGE_KEY, 'Breathing session', () => {
-      session.sets.push(set);
-      session.completedSets = session.sets.filter((s) => s.completedAt).length;
-      return session;
+    const sets = [...session.sets, set];
+    return updateSession(sessionId, {
+      sets,
+      completedSets: sets.filter((s) => s.completedAt).length,
     });
   }
 
@@ -316,11 +323,14 @@ export function useStorage() {
     hold: ExtendedHoldRecord
   ): Session | undefined {
     const session = getSession(sessionId);
-    if (!session || !session.sets[setIndex]) return undefined;
+    const set = session?.sets[setIndex];
+    if (!session || !set) return undefined;
 
-    return persistMutation(sessions, SESSIONS_STORAGE_KEY, 'Breathing session', () => {
-      session.sets[setIndex].extendedHolds.push(hold);
-      return session;
+    return updateSession(sessionId, {
+      sets: replaceAt(session.sets, setIndex, {
+        ...set,
+        extendedHolds: [...set.extendedHolds, hold],
+      }),
     });
   }
 
@@ -350,19 +360,16 @@ export function useStorage() {
   }
 
   function deleteSession(id: string): boolean {
-    const index = sessions.value.findIndex((s) => s.id === id);
-    if (index === -1) return false;
+    const current = toRaw(sessions.value);
+    const next = current.filter((s) => s.id !== id);
+    if (next.length === current.length) return false;
 
-    persistMutation(sessions, SESSIONS_STORAGE_KEY, 'Breathing session', () => {
-      sessions.value.splice(index, 1);
-    });
+    commitSessions(next);
     return true;
   }
 
   function deleteAllSessions(): void {
-    persistMutation(sessions, SESSIONS_STORAGE_KEY, 'Breathing history', () => {
-      sessions.value = [];
-    });
+    commitSessions([], 'Breathing history');
   }
 
   function clearPracticeData(): void {

@@ -397,6 +397,7 @@
               <textarea
                 v-model="trial.notes"
                 rows="2"
+                :maxlength="MAX_TRIAL_NOTES_LENGTH"
                 class="form-input resize-none"
                 placeholder="Any observations for this trial..."
               ></textarea>
@@ -558,6 +559,7 @@ import {
   analyzeHRV,
   finalizeMeasurement,
   MAX_PLAUSIBLE_IBI_MS,
+  MAX_TRIAL_NOTES_LENGTH,
   type BreathingConfig,
   type AssessmentTrial,
   type AssessmentConfig,

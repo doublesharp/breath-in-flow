@@ -1,4 +1,4 @@
-type SafeParseSchema<T> = {
+export type SafeParseSchema<T> = {
   safeParse(value: unknown): { success: true; data: T } | { success: false; error: unknown };
 };
 

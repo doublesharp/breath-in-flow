@@ -421,6 +421,7 @@
                     id="session-notes"
                     v-model="sessionNotes"
                     rows="3"
+                    :maxlength="MAX_SESSION_NOTES_LENGTH"
                     class="form-input resize-none w-full"
                     placeholder="Add any notes about this session..."
                   ></textarea>
@@ -964,6 +965,7 @@
                   v-model="configName"
                   aria-label="Preset name"
                   type="text"
+                  :maxlength="MAX_PRESET_NAME_LENGTH"
                   class="form-input"
                 />
               </div>
@@ -1176,6 +1178,8 @@ import { useAppLifecycle } from '../composables/useAppLifecycle';
 import { useHrvStorage } from '../composables/useHrvStorage';
 import {
   DEFAULT_BREATHING_CONFIG,
+  MAX_PRESET_NAME_LENGTH,
+  MAX_SESSION_NOTES_LENGTH,
   BreathingConfigSchema,
   CreateBreathingConfigSchema,
   formatTime,

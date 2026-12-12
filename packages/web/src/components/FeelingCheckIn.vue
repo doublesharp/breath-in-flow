@@ -44,7 +44,7 @@
           v-model="comment"
           data-testid="checkin-comment"
           rows="3"
-          maxlength="500"
+          :maxlength="MAX_CHECK_IN_COMMENT_LENGTH"
           class="form-input resize-none w-full"
           placeholder="Anything you noticed about this practice..."
         ></textarea>
@@ -87,7 +87,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue';
-import type { FeelingScore } from '@breath-in-flow/shared';
+import { MAX_CHECK_IN_COMMENT_LENGTH, type FeelingScore } from '@breath-in-flow/shared';
 import { useModalIsolation } from '../composables/useModalIsolation';
 
 const props = defineProps<{

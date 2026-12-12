@@ -10,7 +10,11 @@ import type {
   SessionSet,
   ExtendedHoldRecord,
 } from '@breath-in-flow/shared';
-import { DEFAULT_BREATHING_CONFIG } from '@breath-in-flow/shared';
+import {
+  DEFAULT_BREATHING_CONFIG,
+  MAX_PRESET_NAME_LENGTH,
+  MAX_SESSION_NOTES_LENGTH,
+} from '@breath-in-flow/shared';
 
 // Mock localStorage
 const localStorageMock = (() => {
@@ -723,6 +727,34 @@ describe('useStorage', () => {
         })
       ).toThrow(/could not be saved/i);
       expect(storage.getAllConfigs()).toHaveLength(0);
+    });
+
+    it('refuses text that would make the whole record unreadable on the next launch', async () => {
+      const { createConfig, updateConfig, createSession, updateSession } = useStorage();
+      const config = createConfig({ ...DEFAULT_BREATHING_CONFIG, name: 'x'.repeat(MAX_PRESET_NAME_LENGTH) });
+      const session = createSession(config);
+      updateSession(session.id!, { notes: 'x'.repeat(MAX_SESSION_NOTES_LENGTH) });
+
+      const tooLongName = 'x'.repeat(MAX_PRESET_NAME_LENGTH + 1);
+      expect(() => createConfig({ ...DEFAULT_BREATHING_CONFIG, name: tooLongName })).toThrow(
+        /could not be saved/
+      );
+      expect(() => updateConfig(config.id!, { name: tooLongName })).toThrow(/could not be saved/);
+      expect(() =>
+        updateSession(session.id!, { notes: 'x'.repeat(MAX_SESSION_NOTES_LENGTH + 1) })
+      ).toThrow(/could not be saved/);
+
+      // Everything that was accepted survives a reload, and nothing that was refused is shown.
+      vi.resetModules();
+      const reloaded = (await import('@/composables/useStorage')).useStorage();
+      for (const storage of [useStorage(), reloaded]) {
+        expect(storage.getAllConfigs().map(({ name }) => name.length)).toEqual([
+          MAX_PRESET_NAME_LENGTH,
+        ]);
+        expect(storage.getAllSessions().map(({ notes }) => notes?.length)).toEqual([
+          MAX_SESSION_NOTES_LENGTH,
+        ]);
+      }
     });
 
     it('rolls back a nested session mutation when persistence fails', () => {

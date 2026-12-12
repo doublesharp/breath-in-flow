@@ -1,7 +1,12 @@
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { nextTick, ref } from 'vue';
-import { DEFAULT_BREATHING_CONFIG, type SoundTheme } from '@breath-in-flow/shared';
+import {
+  DEFAULT_BREATHING_CONFIG,
+  MAX_PRESET_NAME_LENGTH,
+  MAX_SESSION_NOTES_LENGTH,
+  type SoundTheme,
+} from '@breath-in-flow/shared';
 import { LAST_CONFIG_STORAGE_KEY, SKIP_CHECK_INS_STORAGE_KEY } from '@/constants/storageKeys';
 import { soundService } from '@/services/soundService';
 import BreathingPractice from '@/components/BreathingPractice.vue';
@@ -1069,6 +1074,19 @@ describe('BreathingPractice.vue', () => {
     await buttonWithText(alert, 'OK').trigger('click');
     await nextTick();
     expect(page.get(settingsSelector).get('input[aria-label="Preset name"]').element).toHaveProperty('value', 'Evening Reset');
+  });
+
+  it('limits preset names and session notes to the length that can be stored', async () => {
+    timerPhase.value = 'SESSION_COMPLETE';
+    createSessionMock.mockReturnValue({ id: 'notes', sets: [] });
+    const wrapper = mount(BreathingPractice, { attachTo: document.body });
+    const vm = wrapper.vm as unknown as { currentSession: unknown; showConfigModal: boolean };
+    vm.currentSession = { id: 'notes', sets: [] };
+    vm.showConfigModal = true;
+    await nextTick();
+
+    expect(page.get('#session-notes').attributes('maxlength')).toBe(String(MAX_SESSION_NOTES_LENGTH));
+    expect(page.get('#preset-name-input').attributes('maxlength')).toBe(String(MAX_PRESET_NAME_LENGTH));
   });
 
   it('traps focus in the top confirmation and restores it when Escape closes each layer', async () => {

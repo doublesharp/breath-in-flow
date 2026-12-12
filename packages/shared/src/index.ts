@@ -3,6 +3,10 @@ export { AppConfig } from './config.js';
 
 // Schemas and types
 export {
+  MAX_PRESET_NAME_LENGTH,
+  MAX_SESSION_NOTES_LENGTH,
+  MAX_CHECK_IN_COMMENT_LENGTH,
+  MAX_TRIAL_NOTES_LENGTH,
   SoundThemeSchema,
   BreathingPhaseSchema,
   ExtendedHoldTypeSchema,

@@ -1,6 +1,17 @@
 import { z } from 'zod';
 
 // ============================================
+// Text Limits
+// ============================================
+
+// Longest text each record accepts. Inputs apply the same limits: a stored record
+// that fails its schema is skipped when the app loads, so it must never be written.
+export const MAX_PRESET_NAME_LENGTH = 100;
+export const MAX_SESSION_NOTES_LENGTH = 1000;
+export const MAX_CHECK_IN_COMMENT_LENGTH = 500;
+export const MAX_TRIAL_NOTES_LENGTH = 500;
+
+// ============================================
 // Sound Theme Schemas
 // ============================================
 
@@ -36,7 +47,7 @@ export type ExtendedHoldMode = z.infer<typeof ExtendedHoldModeSchema>;
 
 const BaseBreathingConfigSchema = z.object({
   id: z.string().uuid().optional(),
-  name: z.string().min(1, 'Name is required').max(100),
+  name: z.string().min(1, 'Name is required').max(MAX_PRESET_NAME_LENGTH),
 
   // Core breathing times (in seconds) - must be at least 1 to prevent infinite loops
   inhaleTime: z.number().min(1).max(60).default(4),
@@ -199,7 +210,7 @@ export const SessionCheckInSchema = z
   .object({
     before: FeelingScoreSchema.optional(),
     after: FeelingScoreSchema.optional(),
-    comment: z.string().trim().max(500).optional(),
+    comment: z.string().trim().max(MAX_CHECK_IN_COMMENT_LENGTH).optional(),
   })
   .strict()
   .refine(
@@ -220,7 +231,7 @@ export const SessionSchema = z.object({
   completedSets: z.number().min(0).default(0),
   startedAt: z.date(),
   completedAt: z.date().optional(),
-  notes: z.string().max(1000).optional(),
+  notes: z.string().max(MAX_SESSION_NOTES_LENGTH).optional(),
   checkIn: SessionCheckInSchema.optional(),
 });
 
@@ -480,7 +491,7 @@ export const AssessmentTrialSchema = z.object({
   symptoms: z.array(AssessmentSymptomSchema).default([]),
   hrAmplitude: HrAmplitudeSchema.optional(),
   waveformSmoothness: WaveformSmoothnessSchema.optional(),
-  notes: z.string().max(500).optional(),
+  notes: z.string().max(MAX_TRIAL_NOTES_LENGTH).optional(),
 });
 export type AssessmentTrial = z.infer<typeof AssessmentTrialSchema>;
 

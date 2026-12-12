@@ -4,7 +4,12 @@ import ResonanceAssessment, {
   buildAssessmentTrials,
   RESONANCE_TRIAL_DURATION_SECONDS,
 } from '../../src/components/ResonanceAssessment.vue';
-import { ASSESSMENT_TRIALS, DEFAULT_BREATHING_CONFIG, type HRVAnalysis } from '@breath-in-flow/shared';
+import {
+  ASSESSMENT_TRIALS,
+  DEFAULT_BREATHING_CONFIG,
+  MAX_TRIAL_NOTES_LENGTH,
+  type HRVAnalysis,
+} from '@breath-in-flow/shared';
 import HrOscillation from '../../src/components/hrv/HrOscillation.vue';
 import { resetStorageForTesting, useStorage } from '../../src/composables/useStorage';
 import { CONFIGS_STORAGE_KEY } from '../../src/constants/storageKeys';
@@ -644,6 +649,15 @@ describe('ResonanceAssessment', () => {
       expect(wrapper.text()).toContain(
         'Automatic breathing-response metrics were unavailable for this trial.'
       );
+    });
+
+    it('limits trial notes to the length an assessment can store', async () => {
+      const wrapper = mount(ResonanceAssessment);
+      wrapper.vm.setPhaseForTesting('SCORING');
+      await wrapper.vm.$nextTick();
+      for (const notes of wrapper.findAll('[data-testid="trial-card"] textarea')) {
+        expect(notes.attributes('maxlength')).toBe(String(MAX_TRIAL_NOTES_LENGTH));
+      }
     });
 
     it('calculates a result only after every trial has a comfort rating', async () => {
