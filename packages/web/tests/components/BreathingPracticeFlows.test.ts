@@ -5,6 +5,7 @@ import BreathingPractice from '@/components/BreathingPractice.vue';
 import { LAST_CONFIG_STORAGE_KEY, SESSIONS_STORAGE_KEY, SKIP_CHECK_INS_STORAGE_KEY } from '@/constants/storageKeys';
 import { resetStorageForTesting, useStorage } from '@/composables/useStorage';
 import type { useBreathingTimer } from '@/composables/useBreathingTimer';
+import { goBackInModal } from '@/composables/useModalIsolation';
 import { soundService } from '@/services/soundService';
 import RecommendedActions from '@/components/RecommendedActions.vue';
 import { presetConfig, guidedPresets } from '@/data/guidedPresets';
@@ -852,6 +853,25 @@ describe('BreathingPractice flows', () => {
     wrapper.unmount();
   });
 
+  it('cancels a pending start on system Back instead of starting without a score', async () => {
+    const wrapper = mount(BreathingPractice, {
+      attachTo: document.body,
+      global: {
+        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
+        stubs: ['BreathingVisualizer'],
+      },
+    });
+    await findByText(wrapper, 'start practice')!.trigger('click');
+    await flushPromises();
+    expect(document.body.querySelector('[data-testid="feeling-checkin"]')).not.toBeNull();
+
+    expect(goBackInModal()).toBe(true);
+    await flushPromises();
+    expect(document.body.querySelector('[data-testid="feeling-checkin"]')).toBeNull();
+    expect(createSessionMock).not.toHaveBeenCalled();
+    expect(goBackInModal()).toBe(false);
+  });
+
   it('keeps the post-session prompt outside every inert session layer', async () => {
     createSessionMock.mockReturnValue({ id: 'post-interactive', sets: [] });
 
@@ -1249,6 +1269,22 @@ describe('BreathingPractice with real timer and storage', () => {
     expect(persistedSession()).toMatchObject({ status: 'COMPLETED', completedSets: 1 });
     expect(persistedSession().sets).toHaveLength(1);
     expect(typeof persistedSession().sets[0].completedAt).toBe('string');
+  });
+
+  it('offers a way out when a finished session cannot be saved', async () => {
+    const vm = await startRealPractice({ targetSets: 1 });
+    const write = rejectSessionWrites((session) => session.status === 'COMPLETED');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(vm.timer.phase.value).toBe('SESSION_COMPLETE');
+    await clickBodyButton('OK');
+    await clickBodyButton('Retry saving session');
+    await clickBodyButton('OK');
+
+    await clickBodyButton('Leave without saving');
+    expect(document.body.querySelector('[data-testid="session-dialog"]')).toBeNull();
+    expect(vm.currentSession).toBeNull();
+    expect(useStorage().getAllSessions()).toEqual([]);
+    write.mockRestore();
   });
 
   it('replaces a saved partial set after cancellation fails and the same set completes', async () => {

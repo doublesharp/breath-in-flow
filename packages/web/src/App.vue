@@ -153,7 +153,6 @@
       <transition :key="practiceResetVersion" name="fade" mode="out-in">
         <BreathingPractice
           v-if="activeTab === 'practice'"
-          ref="breathingPracticeRef"
           key="practice"
           :goal="selectedGoal ?? undefined"
           :open-settings="openPracticeSettings"
@@ -274,6 +273,7 @@ import BreathingPractice from './components/BreathingPractice.vue';
 import GoalOnboarding from './components/GoalOnboarding.vue';
 import HelpSystem from './components/HelpSystem.vue';
 import { usePreferences, useStorage } from './composables';
+import { goBackInModal } from './composables/useModalIsolation';
 import { AppConfig, type BreathingConfig, type UserGoal } from '@breath-in-flow/shared';
 import brandMark from '../assets/logo.svg';
 
@@ -294,7 +294,6 @@ const activeTab = ref<'practice' | 'lab' | 'history' | 'configs' | 'analytics'>(
 const selectedConfig = ref<BreathingConfig | null>(null);
 const openPracticeSettings = ref(false);
 const editingPresetId = ref<string>();
-const breathingPracticeRef = ref<{ handleSystemBack?: () => boolean } | null>(null);
 let backButtonListener: PluginListenerHandle | null = null;
 
 // Auto-hide header on scroll down, show on scroll up
@@ -322,9 +321,8 @@ onMounted(async () => {
   window.addEventListener('scroll', onScroll, { passive: true });
   if (Capacitor.isNativePlatform()) {
     backButtonListener = await NativeApp.addListener('backButton', () => {
-      if (activeTab.value === 'practice' && breathingPracticeRef.value?.handleSystemBack?.()) {
-        return;
-      }
+      // An open dialog or running session owns Back before navigation does.
+      if (goBackInModal()) return;
       if (activeTab.value !== 'practice') {
         activeTab.value = 'practice';
         return;

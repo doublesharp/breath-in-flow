@@ -623,17 +623,18 @@ describe('BreathingPractice.vue', () => {
     expect(sessionDialog.dataset.testid).toBe('session-dialog');
     expect(sessionDialog.getAttribute('role')).toBe('dialog');
     expect(sessionDialog.getAttribute('aria-modal')).toBe('true');
-    expect(wrapper.attributes('inert')).toBe('');
-    expect(wrapper.attributes('aria-hidden')).toBe('true');
-    expect(document.activeElement).toBe(sessionDialog);
+    expect(wrapper.element.closest('[inert][aria-hidden="true"]')).not.toBeNull();
+    // Controls outside the practice view, such as the navigation, are isolated too.
+    expect(trigger.closest('[inert][aria-hidden="true"]')).not.toBeNull();
+    expect(sessionDialog.closest('[inert]')).toBeNull();
     expect(document.body.style.overflow).toBe('hidden');
 
     isRunning.value = false;
     await nextTick();
     await nextTick();
 
-    expect(wrapper.attributes('inert')).toBeUndefined();
-    expect(wrapper.attributes('aria-hidden')).toBeUndefined();
+    expect(wrapper.element.closest('[inert], [aria-hidden]')).toBeNull();
+    expect(trigger.closest('[inert], [aria-hidden]')).toBeNull();
     expect(document.body.style.overflow).toBe('');
     expect(document.activeElement).toBe(trigger);
 

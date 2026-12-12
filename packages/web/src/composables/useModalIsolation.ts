@@ -1,4 +1,4 @@
-import { nextTick, onBeforeUnmount, watch, type Ref, type WatchSource } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, watch, type Ref, type WatchSource } from 'vue';
 
 interface ModalIsolationOptions {
   backgroundRef?: Ref<HTMLElement | null>;
@@ -197,9 +197,10 @@ export function useModalIsolation(
       }
       return;
     }
-    if ((restoreFocus || closing.inheritedFocus) && closing.returnFocusTo?.isConnected) {
-      closing.returnFocusTo.focus();
-    }
+    if (!restoreFocus && !closing.inheritedFocus) return;
+    const older = activeIsolations[activeIsolations.length - 1];
+    if (closing.returnFocusTo?.isConnected) closing.returnFocusTo.focus();
+    else older?.dialog.focus();
   }
 
   const stopWatching = watch(openRef, (open) => {
@@ -211,6 +212,11 @@ export function useModalIsolation(
         if (openRef.value) void focusChangedPhase();
       })
     : undefined;
+
+  // The watcher only sees changes, so cover a dialog that is open on first render.
+  onMounted(() => {
+    if (openRef.value) void activate();
+  });
 
   onBeforeUnmount(() => {
     stopWatching();

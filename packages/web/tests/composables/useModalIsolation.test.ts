@@ -63,7 +63,7 @@ const StackedHarness = defineComponent({
     <main>
       <button data-testid="stack-trigger" @click="first = true">Open</button>
       <Teleport to="body">
-        <div v-if="first" ref="firstRef" role="dialog">
+        <div v-if="first" ref="firstRef" role="dialog" tabindex="-1">
           <button data-testid="stack-continue" @click="second = true">Continue</button>
         </div>
       </Teleport>
@@ -312,6 +312,40 @@ describe('useModalIsolation', () => {
     expect(removeListener).toHaveBeenCalledWith('keydown', expect.any(Function), true);
     expect(background.hasAttribute('inert')).toBe(false);
     expect(background.hasAttribute('aria-hidden')).toBe(false);
+  });
+
+  it('isolates the page behind a dialog that is already open when it mounts', async () => {
+    const page = document.createElement('button');
+    document.body.append(page);
+    const wrapper = mount(
+      defineComponent({
+        setup() {
+          const open = ref(true);
+          const dialogRef = ref<HTMLElement | null>(null);
+          useModalIsolation(dialogRef, open);
+          return { open, dialogRef };
+        },
+        template: `<div v-if="open" ref="dialogRef" role="dialog"><button>Inside</button></div>`,
+      }),
+      { attachTo: document.body }
+    );
+    await nextTick();
+    await nextTick();
+
+    expect(page.hasAttribute('inert')).toBe(true);
+    expect(document.activeElement).toBe(wrapper.get('button').element);
+  });
+
+  it('keeps focus in the dialog underneath when the control that opened a dialog is gone', async () => {
+    const wrapper = mount(StackedHarness, { attachTo: document.body });
+    const vm = wrapper.vm as unknown as { second: boolean };
+    await press('stack-trigger');
+    await press('stack-continue');
+    document.body.querySelector('[data-testid="stack-continue"]')!.remove();
+
+    vm.second = false;
+    await nextTick();
+    expect(document.activeElement).toBe(document.body.querySelector('[role="dialog"]'));
   });
 
   it('keeps the page isolated until the last of several dialogs closes, in any order', async () => {

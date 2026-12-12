@@ -101,6 +101,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   submit: [{ score: FeelingScore; comment?: string }];
   skip: [];
+  cancel: [];
   'update:skipEveryTime': [value: boolean];
 }>();
 
@@ -149,6 +150,8 @@ useModalIsolation(dialogRef, isolationActive, {
   initialFocus: () => titleRef.value,
   // Escape skips the optional check-in, matching the app's dialog conventions.
   onEscape: () => emit('skip'),
+  // System Back leaves the prompt. Before a session, skipping would start one.
+  onBack: () => emit('cancel'),
 });
 watch(
   () => props.open,

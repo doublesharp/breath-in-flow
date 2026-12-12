@@ -76,6 +76,37 @@ describe('App.vue', () => {
     expect(nativeAppMocks.remove).toHaveBeenCalledOnce();
   });
 
+  it('lets an open dialog handle Android Back before navigating or exiting', async () => {
+    usePreferences().setGoal('RELAX');
+    const wrapper = mount(App, {
+      attachTo: document.body,
+      global: { stubs: { ...childStubs, HelpSystem: false, DataSupportSettings: true } },
+    });
+    await flushPromises();
+    const vm = wrapper.vm as unknown as { activeTab: string; helpOpen: boolean };
+    vm.activeTab = 'history';
+    vm.helpOpen = true;
+    await flushPromises();
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+
+    nativeAppMocks.backHandler?.();
+    await flushPromises();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(vm.activeTab).toBe('history');
+    expect(nativeAppMocks.exitApp).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it('lets Android Back leave the app from first-run onboarding', async () => {
+    const wrapper = mount(App, { attachTo: document.body, global: { stubs: childStubs } });
+    await flushPromises();
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(true);
+
+    nativeAppMocks.backHandler?.();
+    expect(nativeAppMocks.exitApp).toHaveBeenCalledOnce();
+    wrapper.unmount();
+  });
+
   it('shows first-run goal onboarding without touching camera, motion, or permission services', () => {
     const getUserMedia = vi.fn();
     Object.defineProperty(navigator, 'mediaDevices', {

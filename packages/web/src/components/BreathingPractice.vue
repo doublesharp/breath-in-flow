@@ -1,5 +1,5 @@
 <template>
-  <div :inert="isSessionVisible || undefined" :aria-hidden="isSessionVisible ? 'true' : undefined">
+  <div>
     <!-- Fullscreen Session Modal -->
     <Teleport to="body">
       <!-- Stop Session Confirmation Modal -->
@@ -379,8 +379,13 @@
                 v-if="completionSaveFailed"
                 class="mt-8 text-center p-8 glass rounded-2xl"
               >
-                <p class="text-secondary mb-6">Your session has ended. Save it before leaving.</p>
-                <button @click="finishSession" class="btn-primary btn-action">Retry saving session</button>
+                <p class="text-secondary mb-6">
+                  Your session has ended but could not be saved. Try again, or leave without saving it.
+                </p>
+                <div class="flex flex-col sm:flex-row justify-center gap-4">
+                  <button @click="finishSession" class="btn-primary btn-action">Retry saving session</button>
+                  <button @click="exitWithoutSavingSession" class="btn-secondary btn-action">Leave without saving</button>
+                </div>
               </div>
 
               <!-- Session Complete -->
@@ -1133,6 +1138,7 @@
         @update:skip-every-time="setSkipEveryTime"
         @submit="submitBeforeCheckIn"
         @skip="continueSessionStart()"
+        @cancel="cancelSessionStart"
       />
 
       <!-- Optional post-session comfort check-in -->
@@ -1144,13 +1150,14 @@
         @update:skip-every-time="setSkipEveryTime"
         @submit="saveAfterCheckIn"
         @skip="skipAfterCheckIn"
+        @cancel="skipAfterCheckIn"
       />
     </Teleport>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, watch, inject, onMounted, onUnmounted, computed, nextTick } from 'vue';
+import { ref, reactive, watch, inject, onMounted, onUnmounted, computed } from 'vue';
 import { Capacitor } from '@capacitor/core';
 import { KeepAwake } from '@capacitor-community/keep-awake';
 import BreathingVisualizer from './BreathingVisualizer.vue';
@@ -1683,37 +1690,38 @@ watch(
 );
 
 const isSessionVisible = computed(() => isRunning.value || timer.phase.value === 'SESSION_COMPLETE');
-let focusBeforeSession: HTMLElement | null = null;
-let bodyOverflowBeforeSession = '';
+useModalIsolation(sessionDialogRef, isSessionVisible, {
+  initialFocus: () => sessionDialogRef.value,
+  onEscape: handleSessionEscape,
+  onBack: handleSystemBack,
+});
 
+let bodyOverflowBeforeSession = '';
 watch(
   isSessionVisible,
-  async (visible) => {
+  (visible) => {
     if (visible) {
-      focusBeforeSession = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       bodyOverflowBeforeSession = document.body.style.overflow;
       document.body.style.overflow = 'hidden';
-      await nextTick();
-      sessionDialogRef.value?.focus();
-      return;
+    } else {
+      document.body.style.overflow = bodyOverflowBeforeSession;
     }
-
-    const focusTarget = focusBeforeSession;
-    focusBeforeSession = null;
-    document.body.style.overflow = bodyOverflowBeforeSession;
-    await nextTick();
-    if (focusTarget?.isConnected) focusTarget.focus();
   },
   { immediate: true }
 );
+
+// Escape must not drop the notes field on the completion screen.
+function handleSessionEscape() {
+  if (timer.phase.value !== 'SESSION_COMPLETE') confirmExit();
+}
 
 function handleKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     if (showBeforeCheckIn.value || showAfterCheckIn.value) return;
     if (showOverwriteConfirmation.value || showNotification.value || showConfigModal.value || showStopConfirmation.value) {
       handleSystemBack();
-    } else if (isSessionVisible.value && timer.phase.value !== 'SESSION_COMPLETE') {
-      confirmExit();
+    } else if (isSessionVisible.value) {
+      handleSessionEscape();
     }
     return;
   }
@@ -1754,8 +1762,7 @@ function handleSystemBack(): boolean {
     return true;
   }
   if (showBeforeCheckIn.value) {
-    showBeforeCheckIn.value = false;
-    pendingStartConfig.value = null;
+    cancelSessionStart();
     return true;
   }
   if (timer.phase.value === 'SESSION_COMPLETE') {
@@ -1768,8 +1775,6 @@ function handleSystemBack(): boolean {
   }
   return false;
 }
-
-defineExpose({ handleSystemBack });
 
 function startValidatedExercise(candidate: BreathingConfig, before?: FeelingScore): boolean {
   Object.assign(config, candidate);
@@ -1838,6 +1843,11 @@ function continueSessionStart(before?: FeelingScore) {
   showBeforeCheckIn.value = false;
   pendingStartConfig.value = null;
   beforeCheckInError.value = '';
+}
+
+function cancelSessionStart() {
+  showBeforeCheckIn.value = false;
+  pendingStartConfig.value = null;
 }
 
 function submitBeforeCheckIn(payload: { score: FeelingScore }) {
