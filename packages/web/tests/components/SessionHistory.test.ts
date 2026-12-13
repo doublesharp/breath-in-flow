@@ -11,7 +11,13 @@ enableAutoUnmount(afterEach);
 const mockSession: Session = {
   targetSets: 1,
   id: 'session-1',
-  configSnapshot: { ...DEFAULT_BREATHING_CONFIG, name: 'Quick Practice', inhaleTime: 4, exhaleTime: 4, repetitions: 4 },
+  configSnapshot: {
+    ...DEFAULT_BREATHING_CONFIG,
+    name: 'Quick Practice',
+    inhaleTime: 4,
+    exhaleTime: 4,
+    repetitions: 4,
+  },
   status: 'COMPLETED',
   sets: [],
   startedAt: new Date(),
@@ -21,7 +27,15 @@ const mockSession: Session = {
 const mockSessionWithHolds: Session = {
   targetSets: 1,
   id: 'session-2',
-  configSnapshot: { ...DEFAULT_BREATHING_CONFIG, name: 'Extended Hold Practice', inhaleTime: 4, inhaleHoldTime: 3, exhaleTime: 4, exhaleHoldTime: 2, repetitions: 4 },
+  configSnapshot: {
+    ...DEFAULT_BREATHING_CONFIG,
+    name: 'Extended Hold Practice',
+    inhaleTime: 4,
+    inhaleHoldTime: 3,
+    exhaleTime: 4,
+    exhaleHoldTime: 2,
+    repetitions: 4,
+  },
   status: 'COMPLETED',
   sets: [
     {
@@ -44,7 +58,13 @@ const mockSessionWithHolds: Session = {
 const mockSessionWithoutHolds: Session = {
   targetSets: 1,
   id: 'session-3',
-  configSnapshot: { ...DEFAULT_BREATHING_CONFIG, name: 'Simple Practice', inhaleTime: 3, exhaleTime: 3, repetitions: 5 },
+  configSnapshot: {
+    ...DEFAULT_BREATHING_CONFIG,
+    name: 'Simple Practice',
+    inhaleTime: 3,
+    exhaleTime: 3,
+    repetitions: 5,
+  },
   status: 'COMPLETED',
   sets: [
     {
@@ -63,7 +83,13 @@ const mockSessionWithoutHolds: Session = {
 const mockSessionWithCheckIn: Session = {
   targetSets: 1,
   id: 'session-4',
-  configSnapshot: { ...DEFAULT_BREATHING_CONFIG, name: 'Reflected Practice', inhaleTime: 4, exhaleTime: 4, repetitions: 4 },
+  configSnapshot: {
+    ...DEFAULT_BREATHING_CONFIG,
+    name: 'Reflected Practice',
+    inhaleTime: 4,
+    exhaleTime: 4,
+    repetitions: 4,
+  },
   status: 'COMPLETED',
   sets: [],
   completedSets: 1,
@@ -75,6 +101,25 @@ const mockSessionWithCheckIn: Session = {
 describe('SessionHistory.vue', () => {
   beforeEach(() => {
     useStorageMock.mockReset();
+  });
+
+  it('counts only completed sessions in the local week and loads the recorded rhythm', async () => {
+    const now = new Date();
+    const earlier = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7);
+    useStorageMock.mockReturnValue({
+      getAllSessions: () => [
+        { ...mockSession, startedAt: now },
+        { ...mockSession, id: 'paused', startedAt: now, status: 'CANCELLED' },
+        { ...mockSession, id: 'older', startedAt: earlier },
+      ],
+      stats: { value: { totalSessions: 2, totalSets: 2, avgHoldTime: 0, maxHoldTime: 0 } },
+    });
+    const wrapper = mount(SessionHistory);
+    expect(wrapper.findAll('.journal-week li')).toHaveLength(7);
+    expect(wrapper.findAll('.journal-week li.practiced')).toHaveLength(1);
+    expect(wrapper.text()).toContain('1 session completed');
+    await wrapper.get('.journal-repeat').trigger('click');
+    expect(wrapper.emitted('repeat')).toEqual([[mockSession.configSnapshot]]);
   });
 
   it('shows sessions and opens delete modal', async () => {
@@ -200,69 +245,80 @@ describe('SessionHistory.vue', () => {
   it.each([
     ['button[aria-label="Delete session"]', 'delete-session-title', 'Delete Session'],
     ['Clear All', 'clear-sessions-title', 'Clear All Sessions'],
-  ])('isolates the %s confirmation and restores focus after Escape', async (selector, titleId, title) => {
-    const deleteSession = vi.fn(() => true);
-    const deleteAllSessions = vi.fn();
-    useStorageMock.mockReturnValue({
-      getAllSessions: () => [mockSession],
-      stats: { value: { totalSessions: 1, totalSets: 1, avgHoldTime: 10, maxHoldTime: 20 } },
-      deleteSession,
-      deleteAllSessions,
-    });
-    const wrapper = mount(SessionHistory, { attachTo: document.body });
-    const trigger = selector === 'Clear All'
-      ? wrapper.findAll('button').find((button) => button.text() === selector)
-      : wrapper.get<HTMLButtonElement>(selector);
-    expect(trigger).toBeDefined();
-    trigger!.element.focus();
-    await trigger!.trigger('click');
-    await wrapper.vm.$nextTick();
+  ])(
+    'isolates the %s confirmation and restores focus after Escape',
+    async (selector, titleId, title) => {
+      const deleteSession = vi.fn(() => true);
+      const deleteAllSessions = vi.fn();
+      useStorageMock.mockReturnValue({
+        getAllSessions: () => [mockSession],
+        stats: { value: { totalSessions: 1, totalSets: 1, avgHoldTime: 10, maxHoldTime: 20 } },
+        deleteSession,
+        deleteAllSessions,
+      });
+      const wrapper = mount(SessionHistory, { attachTo: document.body });
+      const trigger =
+        selector === 'Clear All'
+          ? wrapper.findAll('button').find((button) => button.text() === selector)
+          : wrapper.get<HTMLButtonElement>(selector);
+      expect(trigger).toBeDefined();
+      trigger!.element.focus();
+      await trigger!.trigger('click');
+      await wrapper.vm.$nextTick();
 
-    const page = new DOMWrapper(document.body);
-    const dialogSelector = `[role="alertdialog"][aria-modal="true"][aria-labelledby="${titleId}"]`;
-    const dialog = page.get(dialogSelector);
-    expect(dialog.get(`#${titleId}`).text()).toBe(title);
-    const cancel = dialog.get('button.btn-secondary');
-    expect(cancel.text()).toBe('Cancel');
-    expect(document.activeElement).toBe(cancel.element);
-    expect(trigger!.element.closest('[inert]')).not.toBeNull();
+      const page = new DOMWrapper(document.body);
+      const dialogSelector = `[role="alertdialog"][aria-modal="true"][aria-labelledby="${titleId}"]`;
+      const dialog = page.get(dialogSelector);
+      expect(dialog.get(`#${titleId}`).text()).toBe(title);
+      const cancel = dialog.get('button.btn-secondary');
+      expect(cancel.text()).toBe('Cancel');
+      expect(document.activeElement).toBe(cancel.element);
+      expect(trigger!.element.closest('[inert]')).not.toBeNull();
 
-    await cancel.trigger('keydown', { key: 'Escape' });
-    expect(page.find(dialogSelector).exists()).toBe(false);
-    expect(trigger!.element.closest('[inert]')).toBeNull();
-    expect(document.activeElement).toBe(trigger!.element);
-    expect(deleteSession).not.toHaveBeenCalled();
-    expect(deleteAllSessions).not.toHaveBeenCalled();
-    expect(wrapper.text()).toContain('Quick Practice');
-  });
+      await cancel.trigger('keydown', { key: 'Escape' });
+      expect(page.find(dialogSelector).exists()).toBe(false);
+      expect(trigger!.element.closest('[inert]')).toBeNull();
+      expect(document.activeElement).toBe(trigger!.element);
+      expect(deleteSession).not.toHaveBeenCalled();
+      expect(deleteAllSessions).not.toHaveBeenCalled();
+      expect(wrapper.text()).toContain('Quick Practice');
+    }
+  );
 
   it.each([
     ['Delete session', 'deleteSession', 'Delete', 'could not be deleted'],
     ['Clear All', 'deleteAllSessions', 'Clear All', 'could not be cleared'],
-  ])('keeps a failed "%s" open with an explanation until it works', async (opener, operation, confirm, message) => {
-    const remove = vi.fn().mockImplementationOnce(() => {
-      throw new Error('Storage blocked');
-    });
-    useStorageMock.mockReturnValue({
-      getAllSessions: () => [mockSession],
-      stats: { value: { totalSessions: 1, totalSets: 1, avgHoldTime: 0, maxHoldTime: 0 } },
-      [operation]: remove,
-    });
-    const wrapper = mount(SessionHistory, { attachTo: document.body });
-    await wrapper.findAll('button').find((button) =>
-      [button.text(), button.attributes('aria-label')].includes(opener)
-    )!.trigger('click');
-    const page = new DOMWrapper(document.body);
-    const confirmButton = () =>
-      page.get('[role="alertdialog"]').findAll('button').find((button) => button.text() === confirm)!;
+  ])(
+    'keeps a failed "%s" open with an explanation until it works',
+    async (opener, operation, confirm, message) => {
+      const remove = vi.fn().mockImplementationOnce(() => {
+        throw new Error('Storage blocked');
+      });
+      useStorageMock.mockReturnValue({
+        getAllSessions: () => [mockSession],
+        stats: { value: { totalSessions: 1, totalSets: 1, avgHoldTime: 0, maxHoldTime: 0 } },
+        [operation]: remove,
+      });
+      const wrapper = mount(SessionHistory, { attachTo: document.body });
+      await wrapper
+        .findAll('button')
+        .find((button) => [button.text(), button.attributes('aria-label')].includes(opener))!
+        .trigger('click');
+      const page = new DOMWrapper(document.body);
+      const confirmButton = () =>
+        page
+          .get('[role="alertdialog"]')
+          .findAll('button')
+          .find((button) => button.text() === confirm)!;
 
-    await confirmButton().trigger('click');
-    expect(page.get('[role="alertdialog"] [role="alert"]').text()).toContain(message);
+      await confirmButton().trigger('click');
+      expect(page.get('[role="alertdialog"] [role="alert"]').text()).toContain(message);
 
-    await confirmButton().trigger('click');
-    expect(remove).toHaveBeenCalledTimes(2);
-    expect(page.find('[role="alertdialog"]').exists()).toBe(false);
-  });
+      await confirmButton().trigger('click');
+      expect(remove).toHaveBeenCalledTimes(2);
+      expect(page.find('[role="alertdialog"]').exists()).toBe(false);
+    }
+  );
 
   it('continues from the next session after one is deleted', async () => {
     const sessions = ref(['a', 'b', 'c'].map((id) => ({ ...mockSession, id })));
@@ -331,7 +387,11 @@ describe('SessionHistory.vue', () => {
 
     const wrapper = mount(SessionHistory);
     const statuses = wrapper.findAll('span.rounded-full.text-xs');
-    expect(statuses.map((badge) => badge.text())).toEqual(['Completed', 'Cancelled', 'In progress']);
+    expect(statuses.map((badge) => badge.text())).toEqual([
+      'Completed',
+      'Cancelled',
+      'In progress',
+    ]);
     expect(statuses[1].attributes('data-status')).toBe('CANCELLED');
     expect(statuses[1].classes()).toContain('session-status');
   });

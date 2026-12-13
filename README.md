@@ -16,14 +16,7 @@
 Take a structured breathing break while Breath in Flow handles the pace, holds, and sets. Pick a guided routine or tune every phase to match your comfort, altitude, and goals. Everything runs offline and stays on your device.
 
 <p align="center">
-  <img src="docs/screenshots/practice.png" width="200" alt="Mobile Practice home screen with the breathing guide, quick-start controls, and recommended routine" />
-  <img src="docs/screenshots/session.png" width="200" alt="Active guided breathing session showing the breathing orb, phase indicator, and pause and stop controls" />
-  <img src="docs/screenshots/configure.png" width="200" alt="Configure Practice sheet with timing, holds, sets, audio cues, and sticky save and apply bar" />
-  <img src="docs/screenshots/analytics.png" width="200" alt="Analytics dashboard with weekly session bars, breath-hold progress chart, and recent sessions" />
-</p>
-
-<p align="center">
-  <img src="docs/screenshots/desktop.png" width="840" alt="Desktop view of Breath in Flow showing Practice Home and top navigation" />
+  <img src="packages/web/src/assets/alpine-dawn.webp" width="360" alt="Sunrise over the mountain lake on the Practice screen" />
 </p>
 
 ## What it does
@@ -31,20 +24,20 @@ Take a structured breathing break while Breath in Flow handles the pace, holds, 
 - **Start quickly with guided routines.** Built-in presets cover Box Breathing, Coherent Breathing, 4-7-8 Relaxation, Altitude Adapted 3-5-7, Stress Relief, and Diaphragm Resistance Training. Save, edit, and repeat custom presets from the Routine Library.
 - **Follow visual, sound, and voice cues.** An expanding breathing guide, five metronome themes, and offline voice guidance help you follow each phase. Screen readers announce phase changes. Active sessions pause automatically if you switch away on iOS or Android.
 - **Customize every phase and hold.** Adjust inhale, hold, exhale, and rest timings, configure timed or tolerance-based extended holds (including a second hold phase), and set target sets.
-- **Track progress locally.** Session History records completed sets, full breathing patterns, extended holds, notes, and optional before-and-after feeling check-ins. Analytics charts weekly sessions and hold-time trends across completed sessions.
+- **Track progress locally.** Journal records completed sets, full breathing patterns, extended holds, notes, and optional before-and-after feeling check-ins. Analytics charts weekly sessions and hold-time trends across completed sessions.
 - **Explore Pulse Variability (optional).** Measure seated pulse variability using your phone's camera or chest motion sensors, or run a five-rate breathing response assessment to suggest a comfortable practice cadence.
 - **Own your data.** Breath in Flow requires no account and sends no telemetry. Export a local JSON backup, restore on a new device, or erase all local data in one step from **Help → Data**.
 
 ## Get started
 
 1. Choose a starting goal during onboarding and open **Practice**.
-2. Start the recommended routine, load a preset from **Presets**, or open **Configure** to customize timings and audio cues.
+2. Pick a duration, load a preset from **Routines**, or open **Adjust rhythm**. Drag the peak to balance inhale and exhale. Choose **Try one breath** to preview the timing and sound without saving a session.
 3. Tap **Start Practice** and follow the guide. Press **Space** or **Enter** on desktop to release an active tolerance hold.
-4. Use **Metronome** and **Voice guidance** at the top of the active session to turn either cue on or off for that session. Tap **Stop** to pause while you decide whether to continue, save your progress, or exit.
+4. Tap the mountain for **Horizon view** or the expand button to hide the countdown. Switch **Beat** and **Voice** on or off independently. Tap **Stop** to pause while you decide whether to continue, save your progress, or exit.
 
 When starting a breathing response assessment in **Pulse Variability**, tap **Test audio** before positioning your phone. The trial screen shows the current breathing phase.
 
-Review past sessions in **History**, trends in **Analytics**, and backup, restore, privacy, and data-erasure tools under **Help → Data**.
+Review the last seven days and repeat a past rhythm in **Journal**. Find trends in **Journal → Analytics** and backup, restore, privacy, and data-erasure tools under **Help → Data**.
 
 Desktop installers for macOS (Apple Silicon and Intel), Windows, and Linux are published under [Releases](https://github.com/doublesharp/breath-in-flow/releases) and built by [Build &amp; Release](https://github.com/doublesharp/breath-in-flow/actions/workflows/release.yml).
 

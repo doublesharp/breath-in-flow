@@ -1,15 +1,5 @@
-import { expect, test, type Page, type TestInfo } from '@playwright/test';
-
-async function reviewScreenshot(page: Page, testInfo: TestInfo, name: string) {
-  await page.screenshot({
-    path: testInfo.outputPath(`${name}.png`),
-    animations: 'disabled',
-  });
-  await expect(page).toHaveScreenshot(`${name}.png`, {
-    animations: 'disabled',
-    caret: 'hide',
-  });
-}
+import { reviewScreenshot } from './visual';
+import { expect, test } from '@playwright/test';
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => localStorage.clear());
@@ -128,6 +118,15 @@ test('first recommended session completes, saves its check-in, and returns to Pr
     },
   });
 
+  // Tab transitions use animation frames, so return control to the browser clock.
+  await page.clock.resume();
+  await page.getByRole('button', { name: 'View session history' }).click();
+  const card = page.getByTestId('session-card');
+  await expect(card).toContainText('Steady and comfortable');
+  await expect(page.getByText('1 session completed')).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('journal.png'), animations: 'disabled' });
+  await card.getByRole('button', { name: 'Repeat Coherent Breathing' }).click();
+  await expect(page.getByTestId('practice-panel')).toContainText('6 reps');
   await page.getByTestId('repeat-last').click();
   const repeatCheckIn = page.getByRole('dialog', { name: 'How do you feel right now?' });
   await expect(repeatCheckIn).toBeVisible();
@@ -162,6 +161,14 @@ test('onboarding and check-in actions remain reachable in landscape with enlarge
   await expect(skipButton).toBeInViewport();
   await expect(submitButton).toBeInViewport();
   await reviewScreenshot(page, testInfo, '07-landscape-large-text-check-in');
+  const preference = page.getByTestId('checkin-skip-always');
+  await preference.scrollIntoViewIfNeeded();
+  const box = (await preference.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(
+    (await checkIn.getByTestId('checkin-actions').boundingBox())!.y
+  );
+  await preference.check();
+  await expect(preference).toBeChecked();
 });
 
 test('Kokoro cues decode locally and real guidance stops when practice pauses', async ({
@@ -311,4 +318,70 @@ test('Kokoro cues decode locally and real guidance stops when practice pauses', 
   await session.getByRole('button', { name: 'Pause', exact: true }).click();
   await expect.poll(guidanceIsQuiet).toBe(true);
   await expect(session).toContainText('Paused');
+});
+
+test('adjust a rhythm, preview one breath, and change guides without restarting', async ({
+  page,
+}, testInfo) => {
+  await page.goto('/');
+  await page.getByTestId('goal-consistency').check();
+  await page.getByTestId('save-goal').click();
+  const duration = page.getByRole('group', { name: 'Practice duration' });
+  await duration.getByRole('button', { name: '3m' }).click();
+  await expect(page.getByTestId('practice-panel')).toContainText('18 reps');
+  await page.getByRole('button', { name: 'Sound and voice settings' }).click();
+  const settings = page.getByRole('dialog', { name: 'Configure Practice' });
+  await expect(settings.getByRole('button', { name: 'Try one breath' })).toBeInViewport();
+  const peak = settings.getByRole('slider', { name: 'Inhale duration' });
+  await peak.scrollIntoViewIfNeeded();
+  const box = (await peak.boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 40, y, { steps: 5 });
+  await page.mouse.up();
+  const inhale = settings.locator('#practice-inhale');
+  const exhale = settings.locator('#practice-exhale');
+  expect(Number(await inhale.inputValue())).toBeLessThan(5);
+  expect(Number(await inhale.inputValue()) + Number(await exhale.inputValue())).toBe(10);
+  await peak.press('Home');
+  await peak.press('ArrowRight');
+  await expect(inhale).toHaveValue('1.5');
+  await expect(exhale).toHaveValue('8.5');
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
+  const preview = settings.getByRole('button', { name: 'Try one breath' });
+  await preview.click();
+  await expect(settings.getByRole('button', { name: /Stop preview/ })).toContainText('Inhale');
+  await page.clock.runFor(1600);
+  await expect(settings.getByRole('button', { name: /Stop preview/ })).toContainText('Exhale');
+  await page.clock.runFor(8500);
+  await expect(preview).toBeVisible();
+  expect(
+    await page.evaluate(() => JSON.parse(localStorage.getItem('breath-in-flow-sessions') ?? '[]'))
+  ).toEqual([]);
+  await settings.getByRole('button', { name: 'Use these settings' }).click();
+  await page.getByRole('button', { name: 'Start Practice' }).click();
+  await page.getByTestId('checkin-skip').click();
+  const session = page.getByTestId('session-dialog');
+  await expect(session).toContainText('Breath 1 of 18');
+  await session.getByRole('button', { name: 'Horizon view' }).click();
+  await session.getByRole('button', { name: 'Hide countdown' }).click();
+  await expect(session.getByTestId('phase-time')).toBeHidden();
+  await page.clock.runFor(1000);
+  const sun = session.locator('.sun');
+  await expect(sun).toBeVisible();
+  const rising = await sun.getAttribute('style');
+  await session.getByRole('button', { name: 'Pause', exact: true }).click();
+  await page.clock.runFor(3000);
+  expect(await sun.getAttribute('style')).toBe(rising);
+  await session.getByRole('button', { name: 'Resume', exact: true }).click();
+  await page.clock.runFor(1200);
+  await expect(session.getByRole('status')).toHaveText('Exhale');
+  await reviewScreenshot(page, testInfo, '08-horizon');
+  await session.getByRole('button', { name: 'Hide countdown' }).click();
+  await expect(session.getByTestId('phase-time')).toHaveText('8');
+  await session.getByRole('button', { name: 'Horizon view' }).click();
+  await expect(session.getByTestId('breathing-pressure-field')).toBeVisible();
+  await expect(session).toContainText('Breath 1 of 18');
 });

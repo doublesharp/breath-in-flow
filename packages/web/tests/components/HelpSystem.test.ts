@@ -60,11 +60,13 @@ describe('HelpSystem.vue', () => {
     const wrapper = mount(HelpSystem);
     await wrapper.get('button.help-trigger').trigger('click');
 
-    const dialog = document.body.querySelector<HTMLElement>('[aria-labelledby="help-dialog-title"]')!;
+    const dialog = document.body.querySelector<HTMLElement>(
+      '[aria-labelledby="help-dialog-title"]'
+    )!;
     expect(dialog.querySelector('h2')?.textContent).toBe('Help & Guide');
     expect(dialog.textContent).toContain('Quick Start');
-    expect(dialog.textContent).toContain('Follow the phase label and the expanding and contracting circle.');
-    expect(dialog.textContent).toContain('Sage marks inhale, warm clay marks holds, and sand marks exhale.');
+    expect(dialog.textContent).toContain('Follow the expanding and contracting circle');
+    expect(dialog.textContent).toContain('follow the sun in Horizon view');
     const tabs = Array.from(dialog.querySelectorAll<HTMLButtonElement>('.help-tab'));
     const practice = tabs.find((button) => button.textContent?.trim() === 'Practice');
     const data = tabs.find((button) => button.textContent?.trim() === 'Data');
@@ -75,13 +77,17 @@ describe('HelpSystem.vue', () => {
     await wrapper.vm.$nextTick();
     expect(dialog.querySelector('.help-tab-active')).toBe(practice);
     expect(dialog.textContent).not.toContain('Quick Start');
+    expect(dialog.textContent).toContain('Try one breath');
+    expect(dialog.textContent).toContain('hides the countdown');
     for (const [phase, color] of [
       ['Inhale', 'bg-(--color-inhale)'],
       ['Inhale Hold', 'bg-(--color-inhale-hold)'],
       ['Exhale', 'bg-(--color-exhale)'],
       ['Exhale Hold', 'bg-(--color-exhale-hold)'],
     ]) {
-      const label = Array.from(dialog.querySelectorAll('strong')).find((element) => element.textContent === phase);
+      const label = Array.from(dialog.querySelectorAll('strong')).find(
+        (element) => element.textContent === phase
+      );
       expect(label).toBeDefined();
       expect(label!.parentElement?.previousElementSibling?.classList.contains(color)).toBe(true);
     }

@@ -90,7 +90,7 @@ pnpm --filter @breath-in-flow/web exec playwright install chromium
 pnpm test:e2e
 ```
 
-Review screenshot differences before updating baselines. Keep existing coverage thresholds and test real behavior, including retries, cancellation, and storage failures. Native sensor changes also need a physical-device check; use the [device validation guide](docs/PULSE-VARIABILITY-DEVICE-VALIDATION.md).
+Review the screenshots attached to the Playwright report before updating visual baselines. The tests compare exact SHA-256 fingerprints of settled Chromium renders. Run `pnpm --filter @breath-in-flow/web test:e2e:update` to refresh them for intentional changes. Keep the PNGs out of Git. Keep existing coverage thresholds and test real behavior, including retries, cancellation, and storage failures. Native sensor changes also need a physical-device check; use the [device validation guide](docs/PULSE-VARIABILITY-DEVICE-VALIDATION.md).
 
 Use TypeScript, Vue's Composition API, and the existing styles. Format changed files with `pnpm exec prettier --write <files>` and use commit messages such as `fix: preserve a paused session` or `feat: add a breathing preset`.
 

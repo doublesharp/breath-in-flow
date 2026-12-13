@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_BREATHING_CONFIG, type BreathingConfig } from '@breath-in-flow/shared';
-import { formatSessionPattern, getPracticeSummary } from '../../src/utils/practiceSummary';
+import {
+  formatSessionPattern,
+  getPracticeSummary,
+  practiceLengths,
+  remainingPracticeTime,
+} from '../../src/utils/practiceSummary';
 
 function config(overrides: Partial<BreathingConfig> = {}): BreathingConfig {
   return { ...DEFAULT_BREATHING_CONFIG, ...overrides } as BreathingConfig;
@@ -12,9 +17,14 @@ describe('formatSessionPattern', () => {
     [3, 5, 7, 0, '3s · 5s · 7s'],
     [4, 4, 4, 4, '4s · 4s · 4s · 4s'],
     [4, 0, 4, 2, '4s · 0s · 4s · 2s'],
-  ])('formats %ss / %ss / %ss / %ss as %s', (inhaleTime, inhaleHoldTime, exhaleTime, exhaleHoldTime, expected) => {
-    expect(formatSessionPattern(config({ inhaleTime, inhaleHoldTime, exhaleTime, exhaleHoldTime }))).toBe(expected);
-  });
+  ])(
+    'formats %ss / %ss / %ss / %ss as %s',
+    (inhaleTime, inhaleHoldTime, exhaleTime, exhaleHoldTime, expected) => {
+      expect(
+        formatSessionPattern(config({ inhaleTime, inhaleHoldTime, exhaleTime, exhaleHoldTime }))
+      ).toBe(expected);
+    }
+  );
 });
 
 describe('getPracticeSummary', () => {
@@ -238,6 +248,55 @@ describe('getPracticeSummary', () => {
           extendedHoldDuration: 0,
         })
       )
+    ).toBeNull();
+  });
+});
+
+describe('practice duration controls', () => {
+  it('offers attainable lengths in complete breaths and keeps a custom length', () => {
+    const routine = config({
+      inhaleTime: 4,
+      exhaleTime: 6,
+      inhaleHoldTime: 2,
+      targetSets: 1,
+      repetitions: 8,
+    });
+    expect(practiceLengths(routine)).toEqual([
+      { count: 5, label: '1m' },
+      { count: 8, label: '1m 36s' },
+      { count: 15, label: '3m' },
+      { count: 25, label: '5m' },
+    ]);
+    expect(practiceLengths({ ...routine, targetSets: 0 })).toEqual([]);
+    expect(practiceLengths({ ...routine, targetSets: 2 })).toEqual([]);
+    expect(practiceLengths({ ...routine, extendedHoldEnabled: true })).toEqual([]);
+    expect(
+      practiceLengths(config({ inhaleTime: 1, exhaleTime: 1, targetSets: 1 })).every(
+        (item) => item.count <= 100
+      )
+    ).toBe(true);
+    expect(
+      practiceLengths(config({ inhaleTime: 3.7, exhaleTime: 5.5, targetSets: 1 }))
+    ).toContainEqual({ count: 7, label: '1m 4.4s' });
+  });
+
+  it('includes only the unelapsed phases and avoids guesses for open-ended sessions', () => {
+    const routine = config({
+      inhaleTime: 3,
+      inhaleHoldTime: 2,
+      exhaleTime: 4,
+      exhaleHoldTime: 1,
+      repetitions: 6,
+      targetSets: 1,
+    });
+    expect(remainingPracticeTime(routine, 'INHALE', 1, 3)).toBe('1:00');
+    expect(remainingPracticeTime(routine, 'INHALE_HOLD', 5, 1.1)).toBe('17s');
+    expect(remainingPracticeTime(routine, 'EXHALE', 5, 2.5)).toBe('14s');
+    expect(remainingPracticeTime(routine, 'EXHALE_HOLD', 6, 0.2)).toBe('1s');
+    expect(remainingPracticeTime(routine, 'SESSION_COMPLETE', 6, 0)).toBeNull();
+    expect(remainingPracticeTime({ ...routine, targetSets: 0 }, 'INHALE', 1, 3)).toBeNull();
+    expect(
+      remainingPracticeTime({ ...routine, extendedHoldEnabled: true }, 'INHALE', 1, 3)
     ).toBeNull();
   });
 });

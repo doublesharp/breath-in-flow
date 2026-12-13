@@ -57,10 +57,10 @@ Confirm that verification reports a signed bundle and that the signer matches th
 
 ## Physical-device QA
 
-- [ ] On an iPhone and an Android phone, install the actual TestFlight and Play internal builds. Launch offline, choose a goal, run Practice, and find the completed session in History.
+- [ ] On an iPhone and an Android phone, install the actual TestFlight and Play internal builds. Launch offline, choose a goal, run Practice, and find the completed session in Journal.
 - [ ] Start Practice with audio and voice guidance, press Home or lock the phone, and reopen. Confirm that timing and cues paused and that the session resumes only when you tap Resume. Repeat from a session already paused.
-- [ ] Save a named preset. Use **Presets → Edit**, change the timing and name, and save. Confirm the original entry updates. Try **Use these settings** separately and confirm the saved preset stays as it was.
+- [ ] Save a named preset. Use **Routines → Edit**, change the timing and name, and save. Confirm the original entry updates. Try **Use these settings** separately and confirm the saved preset stays as it was.
 - [ ] In Pulse Variability, decline camera and motion access, confirm the explanation and recovery controls, and return to Practice. On supporting hardware, grant access and run a Quick Check. Confirm the camera and torch turn off after completion and cancellation, and revoke access through system settings before testing again.
 - [ ] From **Help & Guide → Data**, open the privacy policy offline and return to the app. Check the hosted policy separately from a clean browser. Use VoiceOver and TalkBack to navigate the policy link and confirm that the erase dialog starts on Cancel.
-- [ ] Create test sessions, a preset, a pulse reading, and preferences. Export a backup, cancel one erase attempt, then confirm it. Check the success message, empty History, Presets, and Lab, and reset preferences after relaunch. Restore the backup and check that the app remains usable.
+- [ ] Create test sessions, a preset, a pulse reading, and preferences. Export a backup, cancel one erase attempt, then confirm it. Check the success message, empty Journal, saved presets, and Pulse Variability history, and reset preferences after relaunch. Restore the backup and check that the app remains usable.
 - [ ] At a narrow device width and with large system text, check the preset controls, Data tab, and erase confirmation for wrapping, touch targets, and scrolling.

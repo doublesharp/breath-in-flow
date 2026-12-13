@@ -1,4 +1,5 @@
-import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { reviewScreenshot } from './visual';
+import { expect, test, type Page } from '@playwright/test';
 
 type GeometryViolation = {
   element: string;
@@ -14,17 +15,6 @@ async function completeOnboarding(page: Page) {
   await onboarding.getByTestId('goal-relax').check();
   await onboarding.getByTestId('save-goal').click();
   await expect(page.getByTestId('recommended-actions')).toBeVisible();
-}
-
-async function reviewScreenshot(page: Page, testInfo: TestInfo, name: string) {
-  await page.screenshot({
-    path: testInfo.outputPath(`${name}.png`),
-    animations: 'disabled',
-  });
-  await expect(page).toHaveScreenshot(`${name}.png`, {
-    animations: 'disabled',
-    caret: 'hide',
-  });
 }
 
 async function assertMobileCompliance(page: Page, surface: string) {
@@ -203,7 +193,9 @@ test('practice starts above the fold and the routine library opens settings dire
   await expect(configuration).not.toBeVisible();
 });
 
-test('preset editing and local data erasure stay usable on a narrow phone', async ({ page }, testInfo) => {
+test('preset editing and local data erasure stay usable on a narrow phone', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'android-phone', 'Phone-only compliance path');
   await page.setViewportSize({ width: 360, height: 740 });
   await completeOnboarding(page);
@@ -218,11 +210,19 @@ test('preset editing and local data erasure stay usable on a narrow phone', asyn
 
   const checkTarget = async (target: ReturnType<Page['locator']>) => {
     await expect(target).toBeVisible();
-    await expect.poll(() => target.evaluate((element) => {
-      const { width, height } = element.getBoundingClientRect();
-      return Math.min(width, height);
-    })).toBeGreaterThanOrEqual(44);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+    await expect
+      .poll(() =>
+        target.evaluate((element) => {
+          const { width, height } = element.getBoundingClientRect();
+          return Math.min(width, height);
+        })
+      )
+      .toBeGreaterThanOrEqual(44);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+      )
+    ).toBe(0);
   };
 
   await page.getByRole('button', { name: 'Manage breathing presets' }).click();
@@ -238,7 +238,9 @@ test('preset editing and local data erasure stay usable on a narrow phone', asyn
   const policy = help.getByRole('link', { name: 'Read the privacy policy' });
   await checkTarget(policy);
   const [policyPage] = await Promise.all([page.waitForEvent('popup'), policy.click()]);
-  await expect(policyPage.getByRole('heading', { name: 'Privacy Policy & Wellness Safety' })).toBeVisible();
+  await expect(
+    policyPage.getByRole('heading', { name: 'Privacy Policy & Wellness Safety' })
+  ).toBeVisible();
   await policyPage.close();
 
   const erase = help.getByTestId('erase-all-data');
@@ -348,6 +350,7 @@ test('primary phone surfaces meet the mobile interaction contract', async ({ pag
   await expect(page.getByRole('heading', { name: 'Saved Presets' })).toBeVisible();
   await assertMobileCompliance(page, 'Presets');
 
+  await page.getByRole('button', { name: 'View session history' }).click();
   await page.getByRole('button', { name: 'View analytics and insights' }).click();
   await expect(page.getByRole('heading', { name: 'Analytics Dashboard' })).toBeVisible();
   await assertMobileCompliance(page, 'Analytics');
@@ -360,7 +363,9 @@ test('primary phone surfaces meet the mobile interaction contract', async ({ pag
   const scrollRight = help.getByRole('button', { name: 'Scroll help topics right' });
   await expect(scrollRight).toBeVisible();
   await scrollRight.click();
-  await expect.poll(() => help.locator('.help-tabs').evaluate((strip) => strip.scrollLeft)).toBeGreaterThan(0);
+  await expect
+    .poll(() => help.locator('.help-tabs').evaluate((strip) => strip.scrollLeft))
+    .toBeGreaterThan(0);
   const tips = help.getByRole('button', { name: 'Tips', exact: true });
   await tips.focus();
   await expect(tips).toBeInViewport({ ratio: 1 });

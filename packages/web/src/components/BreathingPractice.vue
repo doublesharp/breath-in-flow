@@ -77,9 +77,11 @@
                   stroke-linecap="round"
                   stroke-linejoin="round"
                   stroke-width="2"
-                  :d="notificationTone === 'success'
-                    ? 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z'
-                    : 'M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z'"
+                  :d="
+                    notificationTone === 'success'
+                      ? 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z'
+                      : 'M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z'
+                  "
                 />
               </svg>
             </div>
@@ -143,266 +145,93 @@
         aria-modal="true"
         aria-labelledby="session-dialog-title"
         tabindex="-1"
-        class="fixed inset-0 z-50 overflow-y-auto safe-area-top safe-area-bottom"
-        style="background: radial-gradient(ellipse at top, var(--surface-raised), var(--surface-page) 70%)"
+        class="guided-session fixed inset-0 z-50 overflow-y-auto safe-area-top safe-area-bottom"
+        :class="{ 'with-horizon': showHorizon, 'with-focus': focusMode, 'is-summary': !inBreath }"
       >
-        <div class="min-h-screen p-4 sm:p-6 lg:p-8">
-          <!-- Exit Button -->
-          <div class="sticky top-3 z-20 mb-3 flex items-center justify-between gap-2 pointer-events-none">
-            <div
-              v-if="timer.isRunning.value && !completionSaveFailed"
-              role="group"
-              aria-label="Session audio"
-              class="flex flex-wrap gap-1.5 pointer-events-auto"
-            >
-              <button
-                v-for="control in sessionAudioControls"
-                :key="control.label"
-                type="button"
-                class="min-h-11 rounded-xl border px-2 py-1 text-xs font-semibold backdrop-blur-sm transition-colors"
-                :class="control.enabled
-                  ? 'border-sage/35 bg-surface-card/95 text-sage'
-                  : 'border-line-subtle bg-surface-card/95 text-secondary'"
-                :aria-label="control.label"
-                :aria-pressed="control.enabled"
-                @click="control.toggle"
-              >
-                {{ control.label }}
-                <span aria-hidden="true" class="ml-0.5 font-normal">{{ control.enabled ? 'On' : 'Off' }}</span>
-              </button>
-            </div>
+        <div class="session-frame">
+          <header class="session-bar">
             <button
               data-testid="session-header-exit"
               @click="timer.phase.value === 'SESSION_COMPLETE' ? resetExercise() : confirmExit()"
               :aria-label="timer.phase.value === 'SESSION_COMPLETE' ? 'Back to Practice' : 'Exit breathing session'"
               :title="timer.phase.value === 'SESSION_COMPLETE' ? 'Back to Practice' : 'Exit session'"
-              :class="[
-                'ml-auto min-h-11 shrink-0 rounded-xl transition-colors backdrop-blur-sm pointer-events-auto',
-                timer.phase.value === 'SESSION_COMPLETE'
-                  ? 'btn-primary flex items-center gap-2 px-4 py-2.5 font-semibold'
-                  : 'min-w-11 border border-line-subtle bg-surface-card/90 p-2.5 text-secondary hover:bg-surface-raised hover:text-primary',
-              ]"
             >
-              <svg
-                v-if="timer.phase.value === 'SESSION_COMPLETE'"
-                xmlns="http://www.w3.org/2000/svg"
-                class="w-5 h-5"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-              >
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
-              </svg>
-              <span v-if="timer.phase.value === 'SESSION_COMPLETE'">Back to Practice</span>
-              <svg
-                v-else
-                xmlns="http://www.w3.org/2000/svg"
-                class="w-6 h-6"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-              >
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-              </svg>
+              <FlowIcon v-if="timer.phase.value === 'SESSION_COMPLETE'" name="arrow-left" />
+              {{ timer.phase.value === 'SESSION_COMPLETE' ? 'Back to Practice' : 'Stop' }}
             </button>
-          </div>
-
-          <!-- Session Content -->
-          <div class="max-w-4xl mx-auto">
-            <div class="card-solid !p-4 sm:!p-6">
-              <h1 id="session-dialog-title" class="sr-only">Guided breathing session</h1>
-              <BreathingVisualizer
-                :phase="timer.phase.value"
-                :paused-phase="timer.pausedPhase.value"
-                :current-time="timer.currentTime.value"
-                :total-time="timer.totalPhaseTime.value"
-                :scale="timer.breathingScale.value"
-                :is-running="timer.isRunning.value"
-                :config="config"
-              />
-
-              <!-- Progress Stats (when running) -->
-              <div class="mt-4 sm:mt-8">
-                <!-- Breathing Pattern Display -->
-                <div class="mb-4 text-center sm:mb-6">
-                  <div
-                    class="inline-flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 rounded-xl border border-line-subtle bg-surface-raised px-3 py-2 text-sm text-secondary sm:gap-x-2 sm:text-base"
-                  >
-                    <span class="text-sage font-semibold">{{ config.inhaleTime }}s</span>
-                    <span class="text-muted">→</span>
-                    <span v-if="config.inhaleHoldTime" class="text-clay font-semibold"
-                      >{{ config.inhaleHoldTime }}s</span
-                    >
-                    <span v-if="config.inhaleHoldTime" class="text-muted">→</span>
-                    <span class="text-sand font-semibold">{{ config.exhaleTime }}s</span>
-                    <span v-if="config.exhaleHoldTime" class="text-muted">→</span>
-                    <span v-if="config.exhaleHoldTime" class="text-clay font-semibold"
-                      >{{ config.exhaleHoldTime }}s</span
-                    >
-                    <span class="text-muted ml-2">×</span>
-                    <span class="text-primary font-semibold">{{ config.repetitions }} reps</span>
-                  </div>
-                </div>
-
-                <!-- Progress Stats Grid -->
-                <div class="grid grid-cols-3 gap-2 sm:gap-4">
-                  <div class="practice-stat">
-                    <div class="text-2xl font-semibold tabular-nums text-primary sm:text-3xl">
-                      {{ timer.currentRepetition.value }}
-                      <span class="text-xs text-muted sm:text-lg">/ {{ config.repetitions }}</span>
-                    </div>
-                    <div class="mt-1 text-xs text-muted sm:text-sm">Repetitions</div>
-                  </div>
-                  <div class="practice-stat">
-                    <div class="text-2xl font-semibold tabular-nums text-primary sm:text-3xl">
-                      {{ timer.currentSet.value }}
-                      <span class="text-xs text-muted sm:text-lg" :aria-label="config.targetSets ? undefined : 'unlimited'">/ {{ config.targetSets || '∞' }}</span>
-                    </div>
-                    <div class="mt-1 text-xs text-muted sm:text-sm">Set</div>
-                  </div>
-                  <div class="practice-stat">
-                    <div data-testid="completed-set-count" class="text-2xl font-semibold tabular-nums text-sage sm:text-3xl">
-                      {{ currentSession?.completedSets || 0 }}
-                    </div>
-                    <div class="mt-1 text-xs text-muted sm:text-sm">Completed</div>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Extended Hold Controls -->
-              <div
-                v-if="timer.phase.value === 'EXTENDED_INHALE_HOLD' || timer.phase.value === 'EXTENDED_EXHALE_HOLD'"
-                class="mt-8 text-center p-6 glass rounded-2xl animate-scale-in"
+            <h1 id="session-dialog-title" aria-label="Guided breathing session">{{ config.name }}</h1>
+            <div v-if="inBreath" class="view-controls">
+              <button
+                :aria-pressed="horizon"
+                aria-label="Horizon view"
+                title="Horizon view"
+                @click="horizon = !horizon"
               >
-                <p class="text-secondary mb-3">
-                  {{ isToleranceExtendedHold ? 'Hold as long as comfortable' : 'Hold for the timer' }}
-                </p>
-                <p class="text-5xl font-mono font-bold text-clay animate-pulse-glow">
-                  {{
-                    formatTime(
-                      isToleranceExtendedHold ? Math.round(timer.extendedHoldElapsed.value) : timer.currentTime.value
-                    )
-                  }}
-                </p>
-                <button
-                  @click="endExtendedHold"
-                  class="mt-6 btn-warning btn-action"
-                  :aria-label="isToleranceExtendedHold ? 'Release hold (Press Space or Enter)' : 'Release hold'"
-                >
-                  <span class="flex items-center gap-2 justify-center">
-                    <svg
-                      xmlns="http://www.w3.org/2000/svg"
-                      class="w-6 h-6"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                    >
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z"
-                      />
-                    </svg>
-                    Release Hold
-                  </span>
-                  <span v-if="isToleranceExtendedHold" class="mt-2 block text-xs text-surface-page">Press Space or Enter</span>
-                </button>
-              </div>
-
-              <!-- Set Complete Controls -->
-              <div
-                v-if="timer.phase.value === 'SET_REST'"
-                class="mt-8 text-center p-8 glass rounded-2xl animate-scale-in"
+                <FlowIcon name="mountain" />
+              </button>
+              <button
+                :aria-pressed="focusMode"
+                aria-label="Hide countdown"
+                title="Hide countdown"
+                @click="focusMode = !focusMode"
               >
-                <p class="text-xl font-semibold text-primary">Rest between sets</p>
-                <p class="mt-2 text-5xl font-mono font-bold text-sage tabular-nums">
-                  {{ formatTime(timer.currentTime.value) }}
-                </p>
-                <p class="mt-2 text-sm text-muted">The next set starts automatically.</p>
-                <div class="mt-6 flex flex-col sm:flex-row justify-center gap-4">
-                  <button @click="startNextSet" class="btn-success btn-action">Start next set now</button>
-                  <button @click="finishSession" class="btn-secondary btn-action">Finish session</button>
-                </div>
-              </div>
+                <FlowIcon :name="focusMode ? 'shrink' : 'expand'" />
+              </button>
+            </div>
+          </header>
 
-              <!-- Set Complete Controls -->
-              <div
-                v-if="timer.phase.value === 'SET_COMPLETE'"
-                class="mt-8 text-center p-8 glass rounded-2xl animate-scale-in"
-              >
-                <div class="flex flex-col sm:flex-row justify-center gap-4">
-                  <button @click="startNextSet" class="btn-success btn-action">
-                    <span class="flex items-center gap-2 justify-center">
-                      <svg
-                        xmlns="http://www.w3.org/2000/svg"
-                        class="w-6 h-6"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                      >
-                        <path
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          stroke-width="2"
-                          d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"
-                        />
-                        <path
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          stroke-width="2"
-                          d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-                        />
-                      </svg>
-                      Start Next Set
-                    </span>
-                  </button>
-                  <button @click="finishSession" class="btn-secondary btn-action">
-                    <span class="flex items-center gap-2 justify-center">
-                      <svg
-                        xmlns="http://www.w3.org/2000/svg"
-                        class="w-6 h-6"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                      >
-                        <path
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          stroke-width="2"
-                          d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
-                        />
-                      </svg>
-                      Finish Session
-                    </span>
-                  </button>
-                </div>
-              </div>
+          <BreathingVisualizer
+            :phase="timer.phase.value"
+            :paused-phase="timer.pausedPhase.value"
+            :current-time="timer.currentTime.value"
+            :total-time="timer.totalPhaseTime.value"
+            :scale="timer.breathingScale.value"
+            :is-running="timer.isRunning.value"
+            :config="config"
+            :horizon="showHorizon"
+            :focus-mode="focusMode && inBreath"
+          />
 
-              <div
-                v-if="completionSaveFailed"
-                class="mt-8 text-center p-8 glass rounded-2xl"
-              >
-                <p class="text-secondary mb-6">
-                  Your session has ended but could not be saved. Try again, or leave without saving it.
-                </p>
-                <div class="flex flex-col sm:flex-row justify-center gap-4">
-                  <button @click="finishSession" class="btn-primary btn-action">Retry saving session</button>
-                  <button @click="exitWithoutSavingSession" class="btn-secondary btn-action">Leave without saving</button>
-                </div>
+          <div class="session-actions">
+            <p v-if="inBreath && !focusMode && !config.extendedHoldEnabled" class="next-cue">{{ nextCue }}</p>
+            <div class="session-info">
+              <span class="sr-only">{{ formatSessionPattern(config) }} × {{ config.repetitions }} reps</span>
+              <div class="session-counts">
+                <span>Breath {{ timer.currentRepetition.value }} of {{ config.repetitions }}</span>
+                <span v-if="config.targetSets !== 1">
+                  Set {{ timer.currentSet.value }} /
+                  <span :aria-label="config.targetSets ? undefined : 'unlimited'">{{ config.targetSets || '∞' }}</span>
+                </span>
+                <span v-if="remaining && !focusMode">{{ remaining }} left</span>
+                <span :class="{ 'sr-only': config.targetSets === 1 || inBreath }">
+                  <span data-testid="completed-set-count">{{ currentSession?.completedSets || 0 }}</span> sets complete
+                </span>
               </div>
-
-              <!-- Session Complete -->
               <div
-                v-if="timer.phase.value === 'SESSION_COMPLETE' && !completionSaveFailed"
-                class="mt-8 text-center p-8 glass rounded-2xl animate-scale-in"
+                v-if="inBreath"
+                class="breath-meter"
+                aria-hidden="true"
+                :style="{ '--reps': config.repetitions > 24 ? 1 : config.repetitions }"
               >
-                <div
-                  class="w-20 h-20 mx-auto mb-4 rounded-full bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center shadow-lg shadow-amber-500/30"
-                >
+                <div :style="{ width: (100 * timer.currentRepetition.value) / config.repetitions + '%' }"></div>
+              </div>
+            </div>
+
+            <!-- Extended Hold Controls -->
+            <div
+              v-if="timer.phase.value === 'EXTENDED_INHALE_HOLD' || timer.phase.value === 'EXTENDED_EXHALE_HOLD'"
+              class="release-controls"
+            >
+              <p>{{ isToleranceExtendedHold ? 'Hold as long as comfortable' : 'Hold for the timer' }}</p>
+              <button
+                @click="endExtendedHold"
+                class="btn-warning btn-action"
+                :aria-label="isToleranceExtendedHold ? 'Release hold (Press Space or Enter)' : 'Release hold'"
+              >
+                <span class="flex items-center gap-2 justify-center">
                   <svg
                     xmlns="http://www.w3.org/2000/svg"
-                    class="w-10 h-10 text-primary"
+                    class="w-6 h-6"
                     fill="none"
                     viewBox="0 0 24 24"
                     stroke="currentColor"
@@ -411,103 +240,34 @@
                       stroke-linecap="round"
                       stroke-linejoin="round"
                       stroke-width="2"
-                      d="M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z"
+                      d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z"
                     />
                   </svg>
-                </div>
-                <p class="text-3xl text-sage font-bold mb-2">Session Complete!</p>
-                <p class="text-muted mb-6">Great job on completing your breathing practice!</p>
+                  Release Hold
+                </span>
+                <span v-if="isToleranceExtendedHold" class="mt-2 block text-xs text-surface-page"
+                  >Press Space or Enter</span
+                >
+              </button>
+            </div>
 
-                <!-- Session Notes -->
-                <div v-if="currentSession" class="mb-6 text-left">
-                  <label for="session-notes" class="form-label text-left block mb-2">Session Notes</label>
-                  <textarea
-                    id="session-notes"
-                    v-model="sessionNotes"
-                    rows="3"
-                    :maxlength="MAX_SESSION_NOTES_LENGTH"
-                    class="form-input resize-none w-full"
-                    placeholder="Add any notes about this session..."
-                  ></textarea>
-                  <button @click="saveSessionNotes" class="mt-3 btn-secondary">Save Notes</button>
-                </div>
-
-                <button data-testid="back-to-practice" @click="resetExercise" class="btn-primary btn-action">
-                  <span class="flex items-center gap-2 justify-center">
-                    <svg
-                      xmlns="http://www.w3.org/2000/svg"
-                      class="w-6 h-6"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                    >
-                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
-                    </svg>
-                    Back to Practice
-                  </span>
-                </button>
+            <!-- Set Complete Controls -->
+            <div v-if="timer.phase.value === 'SET_REST'" class="text-center glass rounded-2xl animate-scale-in">
+              <p class="text-xl font-semibold text-primary">Rest between sets</p>
+              <p class="mt-2 text-5xl font-mono font-bold text-sage tabular-nums">
+                {{ formatTime(timer.currentTime.value) }}
+              </p>
+              <p class="mt-2 text-sm text-muted">The next set starts automatically.</p>
+              <div class="mt-6 flex flex-col sm:flex-row justify-center gap-4">
+                <button @click="startNextSet" class="btn-success btn-action">Start next set now</button>
+                <button @click="finishSession" class="btn-secondary btn-action">Finish session</button>
               </div>
+            </div>
 
-              <!-- Main Controls -->
-              <div
-                v-if="
-                  !completionSaveFailed &&
-                  timer.phase.value !== 'SESSION_COMPLETE' &&
-                  timer.phase.value !== 'SET_COMPLETE' &&
-                  timer.phase.value !== 'SET_REST'
-                "
-                class="mt-4 flex flex-wrap justify-center gap-3 sm:mt-8"
-              >
-                <template v-if="!timer.isPaused.value">
-                  <button @click="pauseSession" class="btn-primary btn-action min-h-12 flex-[2] sm:flex-none">
-                    <span class="flex items-center gap-2 justify-center">
-                      <svg
-                        xmlns="http://www.w3.org/2000/svg"
-                        class="w-6 h-6"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                      >
-                        <path
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          stroke-width="2"
-                          d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z"
-                        />
-                      </svg>
-                      Pause
-                    </span>
-                  </button>
-                </template>
-                <template v-else>
-                  <button @click="resumeSession" class="btn-primary btn-action min-h-12 flex-[2] sm:flex-none">
-                    <span class="flex items-center gap-2 justify-center">
-                      <svg
-                        xmlns="http://www.w3.org/2000/svg"
-                        class="w-6 h-6"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                      >
-                        <path
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          stroke-width="2"
-                          d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"
-                        />
-                        <path
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          stroke-width="2"
-                          d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-                        />
-                      </svg>
-                      Resume
-                    </span>
-                  </button>
-                </template>
-
-                <button @click="confirmExit" class="practice-stop flex-1 sm:flex-none">
+            <!-- Set Complete Controls -->
+            <div v-if="timer.phase.value === 'SET_COMPLETE'" class="text-center glass rounded-2xl animate-scale-in">
+              <div class="flex flex-col sm:flex-row justify-center gap-4">
+                <button @click="startNextSet" class="btn-success btn-action">
                   <span class="flex items-center gap-2 justify-center">
                     <svg
                       xmlns="http://www.w3.org/2000/svg"
@@ -516,23 +276,108 @@
                       viewBox="0 0 24 24"
                       stroke="currentColor"
                     >
+                      <path
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        stroke-width="2"
+                        d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"
+                      />
                       <path
                         stroke-linecap="round"
                         stroke-linejoin="round"
                         stroke-width="2"
                         d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
                       />
+                    </svg>
+                    Start Next Set
+                  </span>
+                </button>
+                <button @click="finishSession" class="btn-secondary btn-action">
+                  <span class="flex items-center gap-2 justify-center">
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      class="w-6 h-6"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                    >
                       <path
                         stroke-linecap="round"
                         stroke-linejoin="round"
                         stroke-width="2"
-                        d="M9 10a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z"
+                        d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
                       />
                     </svg>
-                    Stop
+                    Finish Session
                   </span>
                 </button>
               </div>
+            </div>
+
+            <div v-if="completionSaveFailed" class="mt-8 text-center p-8 glass rounded-2xl">
+              <p class="text-secondary mb-6">
+                Your session has ended but could not be saved. Try again, or leave without saving it.
+              </p>
+              <div class="flex flex-col sm:flex-row justify-center gap-4">
+                <button @click="finishSession" class="btn-primary btn-action">Retry saving session</button>
+                <button @click="exitWithoutSavingSession" class="btn-secondary btn-action">Leave without saving</button>
+              </div>
+            </div>
+
+            <div v-if="timer.phase.value === 'SESSION_COMPLETE' && !completionSaveFailed" class="completion-notes">
+              <h2 class="sr-only">Session Complete!</h2>
+              <!-- Session Notes -->
+              <div v-if="currentSession" class="mb-6 text-left">
+                <label for="session-notes" class="form-label text-left block mb-2">Session Notes</label>
+                <textarea
+                  id="session-notes"
+                  v-model="sessionNotes"
+                  rows="3"
+                  :maxlength="MAX_SESSION_NOTES_LENGTH"
+                  class="form-input resize-none w-full"
+                  placeholder="Anything else to remember?"
+                ></textarea>
+                <button @click="saveSessionNotes" class="mt-3 btn-secondary">Save Notes</button>
+              </div>
+
+              <button data-testid="back-to-practice" @click="resetExercise" class="btn-primary btn-action">
+                <span class="flex items-center gap-2 justify-center">
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    class="w-6 h-6"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                  >
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
+                  </svg>
+                  Back to Practice
+                </span>
+              </button>
+            </div>
+
+            <div
+              v-if="timer.isRunning.value && !completionSaveFailed"
+              class="transport"
+              role="group"
+              aria-label="Session audio"
+            >
+              <button
+                v-for="control in sessionAudioControls"
+                :key="control.label"
+                type="button"
+                class="sound-key"
+                :aria-label="control.label"
+                :aria-pressed="control.enabled"
+                @click="control.toggle"
+              >
+                <FlowIcon :name="control.icon" />
+                {{ control.short }} <span class="sr-only">{{ control.enabled ? 'On' : 'Off' }}</span>
+              </button>
+              <button v-if="inBreath" class="play-key" @click="timer.isPaused.value ? resumeSession() : pauseSession()">
+                <FlowIcon :name="timer.isPaused.value ? 'play' : 'pause'" />
+                <span class="sr-only">{{ timer.isPaused.value ? 'Resume' : 'Pause' }}</span>
+              </button>
             </div>
           </div>
         </div>
@@ -549,7 +394,7 @@
         @click.self="showConfigModal = false"
       >
         <div
-          class="card-solid grid max-h-[calc(100dvh-1rem)] w-full max-w-4xl grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden !p-0 animate-scale-in sm:max-h-[90dvh]"
+          class="card-solid flow-paper practice-settings grid max-h-[calc(100dvh-1rem)] w-full max-w-4xl grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden !p-0 animate-scale-in sm:max-h-[90dvh]"
         >
           <!-- Modal Header -->
           <div
@@ -603,53 +448,163 @@
           </div>
 
           <!-- Configuration Content -->
-          <div data-testid="configure-practice-body" class="min-h-0 overflow-y-auto overscroll-contain scroll-pb-24 px-4 pb-2 pt-4 sm:px-6 sm:pt-6">
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
-              <!-- Basic Timing -->
-              <div class="space-y-5">
-                <h3 class="font-semibold text-primary flex items-center gap-2">
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    class="w-5 h-5 text-sand"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    stroke="currentColor"
-                  >
-                    <path
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      stroke-width="2"
-                      d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"
-                    />
-                  </svg>
-                  Breathing Timing
-                </h3>
-
-                <div class="grid grid-cols-2 gap-4">
-                  <div>
-                    <label for="practice-inhale" class="form-label">Inhale (sec)</label>
-                    <input id="practice-inhale" v-model.number="config.inhaleTime" type="number" min="1" max="60" class="form-input" />
+          <div
+            data-testid="configure-practice-body"
+            class="min-h-0 overflow-y-auto overscroll-contain scroll-pb-24 px-4 pb-2 pt-4 sm:px-6 sm:pt-6"
+          >
+            <div class="settings-grid">
+              <div class="timing-panel">
+                <h3 class="flow-title">Your rhythm</h3>
+                <RhythmCurve
+                  :config="config"
+                  @balance="
+                    (inhale, exhale) => {
+                      config.inhaleTime = inhale;
+                      config.exhaleTime = exhale;
+                    }
+                  "
+                />
+                <div class="timing-steps">
+                  <div v-for="field in timingFields" :key="field.id">
+                    <label :for="field.id" class="form-label">{{ field.label }}</label>
+                    <div class="step-control">
+                      <button
+                        type="button"
+                        :aria-label="'Decrease ' + field.label"
+                        :disabled="config[field.key] <= field.min"
+                        @click="stepTime(field, -1)"
+                      >
+                        <FlowIcon name="minus" />
+                      </button>
+                      <input
+                        :id="field.id"
+                        v-model.number="config[field.key]"
+                        type="number"
+                        :min="field.min"
+                        :max="field.max"
+                        :step="field.key === 'repetitions' ? 1 : 'any'"
+                        class="form-input"
+                      />
+                      <button
+                        type="button"
+                        :aria-label="'Increase ' + field.label"
+                        :disabled="config[field.key] >= field.max"
+                        @click="stepTime(field, 1)"
+                      >
+                        <FlowIcon name="plus" />
+                      </button>
+                    </div>
                   </div>
-                  <div>
-                    <label for="practice-inhale-hold" class="form-label">Inhale Hold (sec)</label>
-                    <input id="practice-inhale-hold" v-model.number="config.inhaleHoldTime" type="number" min="0" max="60" class="form-input" />
-                  </div>
-                  <div>
-                    <label for="practice-exhale" class="form-label">Exhale (sec)</label>
-                    <input id="practice-exhale" v-model.number="config.exhaleTime" type="number" min="1" max="60" class="form-input" />
-                  </div>
-                  <div>
-                    <label for="practice-exhale-hold" class="form-label">Exhale Hold (sec)</label>
-                    <input id="practice-exhale-hold" v-model.number="config.exhaleHoldTime" type="number" min="0" max="60" class="form-input" />
-                  </div>
-                </div>
-
-                <div>
-                  <label for="practice-repetitions" class="form-label">Repetitions per Set</label>
-                  <input id="practice-repetitions" v-model.number="config.repetitions" type="number" min="1" max="100" class="form-input" />
                 </div>
               </div>
 
+              <div ref="audioPanel" class="audio-panel">
+                <h3>Sound &amp; voice</h3>
+                <div class="space-y-4">
+                  <div class="flex items-center gap-3">
+                    <button
+                      type="button"
+                      aria-label="Metronome"
+                      :aria-pressed="config.soundEnabled"
+                      @click="config.soundEnabled = !config.soundEnabled"
+                      :class="['toggle', config.soundEnabled ? 'toggle-enabled' : 'toggle-disabled']"
+                    >
+                      <span
+                        :class="['toggle-knob', config.soundEnabled ? 'toggle-knob-enabled' : 'toggle-knob-disabled']"
+                      />
+                    </button>
+                    <span class="text-secondary">Metronome</span>
+                  </div>
+
+                  <div class="w-full">
+                    <SoundThemeSelector :sound-enabled="config.soundEnabled" :previewing="previewing" />
+                  </div>
+                </div>
+
+                <div class="mt-4 space-y-3">
+                  <div class="flex items-center gap-3">
+                    <button
+                      type="button"
+                      aria-label="Voice guidance (TTS)"
+                      :aria-pressed="config.ttsEnabled"
+                      @click="toggleVoiceGuidance"
+                      :class="['toggle', config.ttsEnabled ? 'toggle-enabled' : 'toggle-disabled']"
+                    >
+                      <span
+                        :class="['toggle-knob', config.ttsEnabled ? 'toggle-knob-enabled' : 'toggle-knob-disabled']"
+                      />
+                    </button>
+                    <span class="text-secondary">Voice guidance (TTS)</span>
+                    <span v-if="!isTtsAvailable" class="text-xs text-muted">(not available)</span>
+                  </div>
+
+                  <div v-if="config.ttsEnabled" class="grid grid-cols-1 gap-3">
+                    <div>
+                      <label for="guidance-voice" class="form-label">Voice</label>
+                      <div class="relative">
+                        <select
+                          id="guidance-voice"
+                          v-model="config.ttsVoice"
+                          class="form-select"
+                          :disabled="previewing || !isTtsAvailable || loadingVoices"
+                        >
+                          <option v-if="loadingVoices" value="">Loading voices...</option>
+                          <option v-else v-for="voice in sortedVoices" :key="voice.voiceURI" :value="voice.voiceURI">
+                            {{ formatVoiceLabel(voice) }}
+                          </option>
+                        </select>
+                        <div v-if="loadingVoices" class="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">
+                          <svg
+                            class="animate-spin h-4 w-4 text-muted"
+                            xmlns="http://www.w3.org/2000/svg"
+                            fill="none"
+                            viewBox="0 0 24 24"
+                          >
+                            <circle
+                              class="opacity-25"
+                              cx="12"
+                              cy="12"
+                              r="10"
+                              stroke="currentColor"
+                              stroke-width="4"
+                            ></circle>
+                            <path
+                              class="opacity-75"
+                              fill="currentColor"
+                              d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                            ></path>
+                          </svg>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        class="btn-secondary mt-2"
+                        :disabled="previewing || !isTtsAvailable || loadingVoices"
+                        @click="ttsService.speak('Full Breath In')"
+                      >
+                        Preview voice
+                      </button>
+                      <p v-if="!isTtsAvailable && !loadingVoices" class="text-xs text-muted mt-2">
+                        Voice list unavailable on this platform.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="preview-button"
+                  :disabled="!canUseConfig"
+                  @click="previewing = !previewing"
+                >
+                  <template v-if="previewing">
+                    <BreathPreview :config="config" @phase="announcePhase" @finish="previewing = false" />
+                    <span>Stop preview</span>
+                  </template>
+                  <template v-else><FlowIcon name="play" />Try one breath</template>
+                </button>
+              </div>
+            </div>
+            <div class="advanced-settings">
               <!-- Extended Hold & Sets -->
               <div class="space-y-5">
                 <h3 class="font-semibold text-primary flex items-center gap-2">
@@ -790,7 +745,14 @@
                   </h3>
                   <div class="space-y-4">
                     <label for="target-sets" class="form-label">Target Sets (0 = unlimited)</label>
-                    <input id="target-sets" v-model.number="config.targetSets" type="number" min="0" max="20" class="form-input" />
+                    <input
+                      id="target-sets"
+                      v-model.number="config.targetSets"
+                      type="number"
+                      min="0"
+                      max="20"
+                      class="form-input"
+                    />
                     <div>
                       <label class="form-label" for="rest-between-sets">Rest between sets (sec)</label>
                       <input
@@ -809,8 +771,10 @@
               </div>
             </div>
 
-            <div class="mt-8 pt-6 border-t border-line-subtle">
-              <label class="selectable-row flex min-h-12 items-center gap-3 rounded-xl border border-line-subtle bg-surface-inset px-3 py-2 hover:border-sage/45">
+            <div class="mt-6">
+              <label
+                class="selectable-row flex min-h-12 items-center gap-3 rounded-xl border border-line-subtle bg-surface-inset px-3 py-2 hover:border-sage/45"
+              >
                 <input
                   type="checkbox"
                   data-testid="show-session-checkins"
@@ -821,124 +785,21 @@
                 />
                 <span
                   aria-hidden="true"
-                  :class="['toggle pointer-events-none shrink-0', !skipEveryTime ? 'toggle-enabled' : 'toggle-disabled']"
+                  :class="[
+                    'toggle pointer-events-none shrink-0',
+                    !skipEveryTime ? 'toggle-enabled' : 'toggle-disabled',
+                  ]"
                 >
                   <span :class="['toggle-knob', !skipEveryTime ? 'toggle-knob-enabled' : 'toggle-knob-disabled']" />
                 </span>
                 <span class="font-semibold text-primary">Show session check-ins</span>
               </label>
-              <p id="practice-checkin-description" class="mt-2 text-sm text-muted">Ask how you feel before and after each practice.</p>
-              <p v-if="checkInPreferenceError" role="alert" class="mt-2 text-sm text-danger">{{ checkInPreferenceError }}</p>
-            </div>
-
-            <!-- Audio Settings -->
-            <div class="mt-8 pt-6 border-t border-line-subtle w-full">
-              <h3 class="font-semibold text-primary flex items-center gap-2 mb-4">
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  class="w-5 h-5 text-clay"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                >
-                  <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    stroke-width="2"
-                    d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"
-                  />
-                </svg>
-                Audio
-              </h3>
-
-              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div class="flex items-center gap-3">
-                  <button
-                    type="button"
-                    aria-label="Metronome"
-                    :aria-pressed="config.soundEnabled"
-                    @click="config.soundEnabled = !config.soundEnabled"
-                    :class="['toggle', config.soundEnabled ? 'toggle-enabled' : 'toggle-disabled']"
-                  >
-                    <span
-                      :class="['toggle-knob', config.soundEnabled ? 'toggle-knob-enabled' : 'toggle-knob-disabled']"
-                    />
-                  </button>
-                  <span class="text-secondary">Metronome</span>
-                </div>
-
-                <div class="w-full sm:w-auto">
-                  <SoundThemeSelector :sound-enabled="config.soundEnabled" />
-                </div>
-              </div>
-
-              <div class="mt-4 space-y-3">
-                <div class="flex items-center gap-3">
-                  <button
-                    type="button"
-                    aria-label="Voice guidance (TTS)"
-                    :aria-pressed="config.ttsEnabled"
-                    @click="toggleVoiceGuidance"
-                    :class="['toggle', config.ttsEnabled ? 'toggle-enabled' : 'toggle-disabled']"
-                  >
-                    <span :class="['toggle-knob', config.ttsEnabled ? 'toggle-knob-enabled' : 'toggle-knob-disabled']" />
-                  </button>
-                  <span class="text-secondary">Voice guidance (TTS)</span>
-                  <span v-if="!isTtsAvailable" class="text-xs text-muted">(not available)</span>
-                </div>
-
-                <div v-if="config.ttsEnabled" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label for="guidance-voice" class="form-label">Voice</label>
-                    <div class="relative">
-                      <select
-                        id="guidance-voice"
-                        v-model="config.ttsVoice"
-                        class="form-select"
-                        :disabled="!isTtsAvailable || loadingVoices"
-                      >
-                        <option v-if="loadingVoices" value="">Loading voices...</option>
-                        <option v-else v-for="voice in sortedVoices" :key="voice.voiceURI" :value="voice.voiceURI">
-                          {{ formatVoiceLabel(voice) }}
-                        </option>
-                      </select>
-                      <div v-if="loadingVoices" class="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">
-                        <svg
-                          class="animate-spin h-4 w-4 text-muted"
-                          xmlns="http://www.w3.org/2000/svg"
-                          fill="none"
-                          viewBox="0 0 24 24"
-                        >
-                          <circle
-                            class="opacity-25"
-                            cx="12"
-                            cy="12"
-                            r="10"
-                            stroke="currentColor"
-                            stroke-width="4"
-                          ></circle>
-                          <path
-                            class="opacity-75"
-                            fill="currentColor"
-                            d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                          ></path>
-                        </svg>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      class="btn-secondary mt-2"
-                      :disabled="!isTtsAvailable || loadingVoices"
-                      @click="ttsService.speak('Full Breath In')"
-                    >
-                      Preview voice
-                    </button>
-                    <p v-if="!isTtsAvailable && !loadingVoices" class="text-xs text-muted mt-2">
-                      Voice list unavailable on this platform.
-                    </p>
-                  </div>
-                </div>
-              </div>
+              <p id="practice-checkin-description" class="mt-2 text-sm text-muted">
+                Ask how you feel before and after each practice.
+              </p>
+              <p v-if="checkInPreferenceError" role="alert" class="mt-2 text-sm text-danger">
+                {{ checkInPreferenceError }}
+              </p>
             </div>
 
             <div v-if="canUseConfig" class="configuration-summary">
@@ -946,10 +807,17 @@
             </div>
           </div>
 
-          <div class="sticky bottom-0 border-t border-line-subtle bg-surface-card px-4 py-2 shadow-[0_-12px_24px_-12px_rgba(16,15,12,0.85)] sm:px-6 sm:py-3">
+          <div class="sticky bottom-0 border-t border-line-subtle bg-surface-card px-4 py-2 sm:px-6 sm:py-3">
             <div v-if="configSaveError" data-testid="config-save-error" role="alert" class="mb-4 text-sm text-sand">
               {{ configSaveError }}
-              <button data-testid="retry-config-save" class="btn-secondary mt-2" @click="persistCurrentConfig" :disabled="!canUseConfig">Retry saving settings</button>
+              <button
+                data-testid="retry-config-save"
+                class="btn-secondary mt-2"
+                @click="persistCurrentConfig"
+                :disabled="!canUseConfig"
+              >
+                Retry saving settings
+              </button>
             </div>
             <div
               v-if="configValidationError"
@@ -963,9 +831,7 @@
             <!-- Save Preset Section -->
             <div class="flex flex-wrap items-end gap-2">
               <div class="w-full sm:min-w-40 sm:flex-1">
-                <label for="preset-name-input" class="mb-1 block text-xs font-medium text-[#b5b0a4]">
-                  Preset name
-                </label>
+                <label for="preset-name-input" class="mb-1 block text-xs font-medium text-muted"> Preset name </label>
                 <input
                   id="preset-name-input"
                   v-model="configName"
@@ -975,7 +841,11 @@
                   class="form-input"
                 />
               </div>
-              <button @click="saveConfig" class="btn-secondary flex-1 px-2 sm:flex-none sm:px-4" :disabled="!canUseConfig">
+              <button
+                @click="saveConfig"
+                class="btn-secondary flex-1 px-2 sm:flex-none sm:px-4"
+                :disabled="!canUseConfig"
+              >
                 <span class="flex items-center gap-2 justify-center">
                   <svg
                     xmlns="http://www.w3.org/2000/svg"
@@ -994,7 +864,11 @@
                   Save Preset
                 </span>
               </button>
-              <button @click="applyConfigAndClose" class="btn-primary flex-[1.3] px-2 sm:flex-none sm:px-4" :disabled="!canUseConfig">
+              <button
+                @click="applyConfigAndClose"
+                class="btn-primary flex-[1.3] px-2 sm:flex-none sm:px-4"
+                :disabled="!canUseConfig"
+              >
                 <span class="flex items-center gap-2 justify-center">
                   <svg
                     xmlns="http://www.w3.org/2000/svg"
@@ -1019,122 +893,78 @@
       </div>
     </Teleport>
 
-    <!-- Regular Configuration View (when not running) -->
-    <div class="space-y-4 sm:space-y-6 [@media(max-height:520px)]:space-y-2">
-      <!-- Lab CTA (at bottom, after Start button) is rendered below -->
-
-      <!-- Goal-based recommendation and repeat shortcuts -->
-      <RecommendedActions
-        v-if="goal && !isRunning"
-        :goal="goal"
-        :last-session="lastSession"
-        @start="startRecommendedSession"
-        @adjust="handleRecommendedAdjust"
-        @repeat="requestSessionStart"
-        @open-lab="handleOpenLab"
-      />
-
-      <section v-if="!isRunning" data-testid="practice-panel" class="practice-panel" aria-labelledby="practice-title">
-        <div class="practice-heading">
-          <div>
-            <p class="eyebrow">Practice</p>
-            <h2 id="practice-title" class="page-title">{{ config.name }}</h2>
-          </div>
-          <span class="practice-status"><span></span>Ready</span>
-        </div>
-
-        <div class="practice-body">
-          <div class="practice-art" aria-hidden="true">
-            <svg viewBox="0 0 240 240" fill="none">
-              <circle cx="120" cy="120" r="112" stroke="currentColor" stroke-opacity=".08" />
-              <circle cx="120" cy="120" r="91" stroke="currentColor" stroke-opacity=".15" />
-              <circle cx="120" cy="120" r="69" stroke="currentColor" stroke-opacity=".28" />
-              <circle
-                cx="120"
-                cy="120"
-                r="46"
-                fill="currentColor"
-                fill-opacity=".07"
-                stroke="currentColor"
-                stroke-opacity=".45"
-              />
-              <path
-                d="M98 120c8-18 14-18 22 0s14 18 22 0"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-              />
-            </svg>
-          </div>
-          <div class="practice-details">
-            <PatternSummary v-if="canUseConfig" :config="config" />
-            <p
-              v-if="configValidationError"
-              data-testid="quick-config-validation-error"
-              class="rounded-xl border border-clay/30 bg-clay/10 px-4 py-3 text-sm text-sand"
-            >
-              {{ configValidationError }}
-            </p>
-            <div class="practice-controls">
-              <button @click="startExercise" class="btn-success practice-start" :disabled="!canUseConfig">
-                <svg
-                  aria-hidden="true"
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.5"
-                >
-                  <path d="m9 5 11 7-11 7V5Z" />
-                </svg>
-                Start Practice
-              </button>
-              <button
-                @click="showConfigModal = true"
-                class="btn-secondary"
-                title="Configure practice"
-                aria-label="Configure practice"
-              >
-                Configure
-              </button>
-            </div>
-          </div>
-        </div>
-      </section>
-      <p v-else class="muted-copy text-center py-6">Session in progress...</p>
-
-      <!-- Lab CTA — compact, bottom placement -->
-      <div
-        v-if="showLabCta && !labCtaDismissed"
-        class="flex items-center justify-between rounded-xl border border-line-strong bg-surface-raised px-3"
-      >
-        <button
-          @click="$emit('switch-tab', 'lab')"
-          class="min-h-11 text-left text-xs text-[#e5e0d5] transition-colors hover:text-sage"
-        >
-          Explore <span class="font-medium">Pulse Variability</span> →
-        </button>
-        <button
-          @click="dismissLabCta"
-          class="ml-2 grid min-h-[44px] min-w-[44px] shrink-0 place-items-center rounded-lg text-[#c9c4b8] transition-colors hover:bg-surface-card hover:text-[#f1eee5]"
-          aria-label="Dismiss"
-        >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            aria-hidden="true"
-            class="size-4"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-          >
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-          </svg>
+    <section v-if="!isRunning" data-testid="practice-panel" class="practice-landing" aria-labelledby="practice-title">
+      <div class="lake-cover">
+        <button class="audio-shortcut" aria-label="Sound and voice settings" @click="openAudio">
+          <FlowIcon name="audio-lines" />
         </button>
       </div>
-
-
-    </div>
+      <div class="practice-choice" data-testid="recommended-actions">
+        <p class="flow-kicker">{{ usingRecommendation ? 'Recommended for you' : 'Your practice' }}</p>
+        <h2 id="practice-title">
+          <button aria-label="Choose a routine" @click="emit('switch-tab', 'configs')">
+            {{ config.name }} <FlowIcon name="chevron-down" />
+          </button>
+        </h2>
+        <PatternSummary v-if="canUseConfig" :config="config" />
+        <p v-else data-testid="quick-config-validation-error" class="text-danger" role="alert">
+          {{ configValidationError }}
+        </p>
+        <div v-if="lengths.length > 1" class="duration-strip" role="group" aria-label="Practice duration">
+          <button
+            v-for="length in lengths"
+            :key="length.count"
+            :aria-pressed="config.repetitions === length.count"
+            @click="config.repetitions = length.count"
+          >
+            {{ length.label }}
+          </button>
+        </div>
+        <button
+          :data-testid="usingRecommendation ? 'start-recommended' : 'start-practice'"
+          @click="startExercise"
+          class="btn-success practice-start"
+          :disabled="!canUseConfig"
+        >
+          <FlowIcon name="play" /> Start Practice
+        </button>
+        <div class="practice-extras">
+          <button
+            @click="showConfigModal = true"
+            class="btn-ghost"
+            title="Configure practice"
+            aria-label="Configure practice"
+          >
+            <FlowIcon name="sliders-horizontal" />Adjust rhythm
+          </button>
+          <button
+            v-if="lastSession"
+            data-testid="repeat-last"
+            class="btn-ghost"
+            aria-label="Repeat last session"
+            @click="requestSessionStart(lastSession.configSnapshot)"
+          >
+            <FlowIcon name="repeat-2" />Repeat last
+          </button>
+        </div>
+        <RecommendedActions
+          v-if="goal"
+          :goal="goal"
+          :last-session="lastSession"
+          :inline="usingRecommendation"
+          in-practice
+          @start="startRecommendedSession"
+          @adjust="handleRecommendedAdjust"
+          @repeat="requestSessionStart"
+          @open-lab="handleOpenLab"
+        />
+        <div v-if="showLabCta && !labCtaDismissed && goal !== 'EXPLORE_PULSE_VARIABILITY'" class="pulse-invite">
+          <button @click="handleOpenLab">Explore Pulse Variability <FlowIcon name="arrow-up-right" /></button>
+          <button aria-label="Dismiss" @click="dismissLabCta">×</button>
+        </div>
+      </div>
+    </section>
+    <p v-else class="muted-copy text-center py-6">Session in progress...</p>
 
     <Teleport to="body">
       <!-- Optional pre-session comfort check-in -->
@@ -1165,8 +995,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, watch, inject, onMounted, onUnmounted, computed } from 'vue';
+import { ref, reactive, watch, nextTick, inject, onMounted, onUnmounted, computed } from 'vue';
 import BreathingVisualizer from './BreathingVisualizer.vue';
+import RhythmCurve from './RhythmCurve.vue';
+import BreathPreview from './BreathPreview.vue';
+import FlowIcon from './FlowIcon.vue';
+import { formatSessionPattern, practiceLengths, remainingPracticeTime } from '@/utils/practiceSummary';
+import { resolveRecommendation } from '@/services/recommendationService';
+import { guidedPresets, presetConfig } from '@/data/guidedPresets';
 import PatternSummary from './PatternSummary.vue';
 import SoundThemeSelector from './SoundThemeSelector.vue';
 import RecommendedActions from './RecommendedActions.vue';
@@ -1248,17 +1084,23 @@ const overwriteConfirmationRef = ref<HTMLElement | null>(null);
 const notificationRef = ref<HTMLElement | null>(null);
 
 useModalIsolation(configDialogRef, showConfigModal, {
-  onEscape: () => { showConfigModal.value = false; },
+  onEscape: () => {
+    showConfigModal.value = false;
+  },
 });
 useModalIsolation(stopConfirmationRef, showStopConfirmation, {
   initialFocus: () => cancelStopButtonRef.value,
   onEscape: dismissStopConfirmation,
 });
 useModalIsolation(overwriteConfirmationRef, showOverwriteConfirmation, {
-  onEscape: () => { showOverwriteConfirmation.value = false; },
+  onEscape: () => {
+    showOverwriteConfirmation.value = false;
+  },
 });
 useModalIsolation(notificationRef, showNotification, {
-  onEscape: () => { showNotification.value = false; },
+  onEscape: () => {
+    showNotification.value = false;
+  },
 });
 
 // Lab CTA state
@@ -1311,9 +1153,7 @@ const savedConfig = readPreference(LAST_CONFIG_STORAGE_KEY);
 if (savedConfig) {
   try {
     const parsed = JSON.parse(savedConfig, (key, value) =>
-      (key === 'createdAt' || key === 'updatedAt') && typeof value === 'string'
-        ? new Date(value)
-        : value
+      (key === 'createdAt' || key === 'updatedAt') && typeof value === 'string' ? new Date(value) : value
     );
     // Validate config with Zod schema before applying
     const validatedConfig = BreathingConfigSchema.parse({ ...DEFAULT_BREATHING_CONFIG, ...parsed });
@@ -1384,6 +1224,68 @@ function getValidatedConfig(): BreathingConfig | null {
   return result.success ? result.data : null;
 }
 
+const lengths = computed(() => (canUseConfig.value ? practiceLengths(config) : []));
+const suggested = computed(() => {
+  const choice = props.goal && resolveRecommendation(props.goal);
+  return choice?.kind === 'practice' ? guidedPresets.find((p) => p.id === choice.presetId) : undefined;
+});
+const usingRecommendation = computed(() => {
+  const preset = suggested.value?.config;
+  return (
+    !config.id &&
+    preset?.name === config.name &&
+    preset.inhaleTime === config.inhaleTime &&
+    preset.exhaleTime === config.exhaleTime &&
+    preset.inhaleHoldTime === config.inhaleHoldTime &&
+    preset.exhaleHoldTime === config.exhaleHoldTime &&
+    preset.extendedHoldEnabled === config.extendedHoldEnabled &&
+    preset.targetSets === config.targetSets
+  );
+});
+// Onboarding may finish after mount. An explicit choice or saved setup always wins.
+if (!savedConfig && !selectedConfig?.value && !props.openSettings) {
+  watch(
+    suggested,
+    (preset) => {
+      if (!preset || config.name !== 'Quick Practice') return;
+      replaceConfig({
+        ...presetConfig(preset),
+        soundEnabled: config.soundEnabled,
+        ttsEnabled: config.ttsEnabled,
+        ttsVoice: config.ttsVoice,
+      });
+      configName.value = config.name;
+    },
+    { immediate: true }
+  );
+}
+
+const timingFields = [
+  { id: 'practice-inhale', key: 'inhaleTime', label: 'Inhale (sec)', min: 1, max: 60 },
+  { id: 'practice-inhale-hold', key: 'inhaleHoldTime', label: 'Inhale Hold (sec)', min: 0, max: 60 },
+  { id: 'practice-exhale', key: 'exhaleTime', label: 'Exhale (sec)', min: 1, max: 60 },
+  { id: 'practice-exhale-hold', key: 'exhaleHoldTime', label: 'Exhale Hold (sec)', min: 0, max: 60 },
+  { id: 'practice-repetitions', key: 'repetitions', label: 'Repetitions per Set', min: 1, max: 100 },
+] as const;
+function stepTime(field: (typeof timingFields)[number], delta: number) {
+  const value = config[field.key];
+  config[field.key] = Number.isFinite(value)
+    ? Math.min(field.max, Math.max(field.min, Number((value + delta).toFixed(6))))
+    : field.min;
+}
+
+const previewing = ref(false);
+watch([config, storage.soundTheme, showConfigModal], () => {
+  previewing.value = false;
+});
+
+const audioPanel = ref<HTMLElement | null>(null);
+async function openAudio() {
+  showConfigModal.value = true;
+  await nextTick();
+  audioPanel.value?.scrollIntoView?.({ block: 'start' });
+  audioPanel.value?.querySelector('button')?.focus({ preventScroll: true });
+}
 const ttsVoices = ref<SpeechSynthesisVoice[]>([]);
 const isTtsAvailable = computed(() => ttsVoices.value.length > 0 || ttsService.hasNativeSupport());
 const userLang = typeof navigator !== 'undefined' ? navigator.language.toLowerCase() : 'en';
@@ -1417,10 +1319,22 @@ const sortedVoices = computed(() => {
 const currentSession = ref<Session | null>(null);
 const sessionMetronomeEnabled = ref(config.soundEnabled);
 const sessionVoiceEnabled = ref(config.ttsEnabled);
-const voiceGuidanceEnabled = computed(() => currentSession.value ? sessionVoiceEnabled.value : config.ttsEnabled);
+const voiceGuidanceEnabled = computed(() => (currentSession.value ? sessionVoiceEnabled.value : config.ttsEnabled));
 const sessionAudioControls = computed(() => [
-  { label: 'Metronome', enabled: sessionMetronomeEnabled.value, toggle: toggleSessionMetronome },
-  { label: 'Voice guidance', enabled: sessionVoiceEnabled.value, toggle: toggleSessionVoice },
+  {
+    label: 'Metronome',
+    icon: 'audio-lines',
+    short: 'Beat',
+    enabled: sessionMetronomeEnabled.value,
+    toggle: toggleSessionMetronome,
+  },
+  {
+    label: 'Voice guidance',
+    icon: 'speech',
+    short: 'Voice',
+    enabled: sessionVoiceEnabled.value,
+    toggle: toggleSessionVoice,
+  },
 ]);
 const currentSetData = ref<SessionSet | null>(null);
 const pendingCompletedSets = new Map<number, SessionSet>();
@@ -1558,7 +1472,10 @@ const timer = useBreathingTimer(config, {
       try {
         persistCompletedSets(currentSession.value.id!);
       } catch (error) {
-        notify(error instanceof Error ? error.message : 'This set could not be saved. Finish the session to retry.', 'error');
+        notify(
+          error instanceof Error ? error.message : 'This set could not be saved. Finish the session to retry.',
+          'error'
+        );
       }
     }
   },
@@ -1587,6 +1504,29 @@ const timer = useBreathingTimer(config, {
     }
   },
 });
+
+const horizon = ref(false);
+const focusMode = ref(false);
+const inBreath = computed(
+  () => !completionSaveFailed.value && !['SET_REST', 'SET_COMPLETE', 'SESSION_COMPLETE'].includes(timer.phase.value)
+);
+const showHorizon = computed(() => horizon.value && inBreath.value);
+const nextCue = computed(() => {
+  if (!inBreath.value || timer.isPaused.value || config.extendedHoldEnabled) return '';
+  const phase = timer.phase.value;
+  if (phase === 'INHALE' && config.inhaleHoldTime) return 'Next · Hold for ' + config.inhaleHoldTime + 's';
+  if (phase === 'INHALE' || phase === 'INHALE_HOLD') return 'Next · Exhale for ' + config.exhaleTime + 's';
+  if (phase === 'EXHALE' && config.exhaleHoldTime) return 'Next · Hold for ' + config.exhaleHoldTime + 's';
+  return timer.currentRepetition.value < config.repetitions ? 'Next · Inhale for ' + config.inhaleTime + 's' : '';
+});
+const remaining = computed(() =>
+  remainingPracticeTime(
+    config,
+    timer.pausedPhase.value ?? timer.phase.value,
+    timer.currentRepetition.value,
+    timer.currentTime.value
+  )
+);
 
 const isToleranceExtendedHold = computed(() => {
   const phase = timer.phase.value;
@@ -1695,7 +1635,12 @@ function handleSessionEscape() {
 function handleKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     if (showBeforeCheckIn.value || showAfterCheckIn.value) return;
-    if (showOverwriteConfirmation.value || showNotification.value || showConfigModal.value || showStopConfirmation.value) {
+    if (
+      showOverwriteConfirmation.value ||
+      showNotification.value ||
+      showConfigModal.value ||
+      showStopConfirmation.value
+    ) {
       handleSystemBack();
     } else if (isSessionVisible.value) {
       handleSessionEscape();
@@ -1706,9 +1651,14 @@ function handleKeydown(event: KeyboardEvent) {
   if (event.defaultPrevented || event.repeat || (event.key !== ' ' && event.key !== 'Enter')) return;
   if (!isRunning.value || !isToleranceExtendedHold.value || timer.isPaused.value) return;
   if (
-    showStopConfirmation.value || showOverwriteConfirmation.value || showConfigModal.value ||
-    showNotification.value || showBeforeCheckIn.value || showAfterCheckIn.value
-  ) return;
+    showStopConfirmation.value ||
+    showOverwriteConfirmation.value ||
+    showConfigModal.value ||
+    showNotification.value ||
+    showBeforeCheckIn.value ||
+    showAfterCheckIn.value
+  )
+    return;
 
   const target = event.target instanceof Element ? event.target : document.activeElement;
   if (target?.closest('input, textarea, select, button, a[href], [role="button"], [contenteditable="true"]')) return;
@@ -1843,7 +1793,7 @@ function persistSetProgress(id: string, set: SessionSet) {
   try {
     if (session?.sets.some((saved) => saved.setNumber === set.setNumber)) {
       // A failed cancellation may already have saved this set's partial progress.
-      const sets = session.sets.map((saved) => saved.setNumber === set.setNumber ? snapshot : saved);
+      const sets = session.sets.map((saved) => (saved.setNumber === set.setNumber ? snapshot : saved));
       storage.updateSession(id, {
         sets,
         completedSets: sets.filter((saved) => saved.completedAt).length,
@@ -1873,7 +1823,10 @@ function finalizeCompletedSession(id: string): boolean {
     storage.completeSession(id);
   } catch (error) {
     completionSaveFailed.value = true;
-    notify(error instanceof Error ? error.message : 'The completed session could not be saved. Please try again.', 'error');
+    notify(
+      error instanceof Error ? error.message : 'The completed session could not be saved. Please try again.',
+      'error'
+    );
     return false;
   } finally {
     refreshCurrentSession(id);
@@ -1972,8 +1925,7 @@ function confirmExit() {
     finishSession();
     return;
   }
-  resumeAfterStopConfirmation =
-    timer.isRunning.value && !timer.isPaused.value && timer.phase.value !== 'SET_COMPLETE';
+  resumeAfterStopConfirmation = timer.isRunning.value && !timer.isPaused.value && timer.phase.value !== 'SET_COMPLETE';
   if (resumeAfterStopConfirmation) pauseSession();
   showStopConfirmation.value = true;
 }

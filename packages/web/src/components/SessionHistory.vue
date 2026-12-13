@@ -83,8 +83,8 @@
               <h3 id="clear-sessions-title" class="text-lg font-semibold text-primary mt-3">Clear All Sessions</h3>
               <p class="text-muted text-sm mt-1">
                 Are you sure you want to clear
-                {{ sessions.length === 1 ? 'your only session' : `all ${sessions.length} sessions` }}? This action cannot
-                be undone.
+                {{ sessions.length === 1 ? 'your only session' : `all ${sessions.length} sessions` }}? This action
+                cannot be undone.
               </p>
               <p v-if="deleteError" role="alert" class="mt-3 text-sm text-danger">{{ deleteError }}</p>
             </div>
@@ -97,32 +97,24 @@
       </Transition>
     </Teleport>
 
-    <div class="card-solid animate-fade-in">
-      <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-        <div class="flex items-center gap-3">
-          <div
-            class="w-10 h-10 shrink-0 rounded-xl bg-surface-raised text-sage flex items-center justify-center"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              class="w-5 h-5"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2"
-                d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-              />
-            </svg>
-          </div>
-          <div>
-            <h2 class="text-xl font-bold text-primary">Session History</h2>
-            <p class="text-sm text-muted">Track your progress over time</p>
-          </div>
-        </div>
+    <div class="journal animate-fade-in">
+      <p class="flow-kicker">Last seven days</p>
+      <div class="journal-title">
+        <h2 aria-label="Session History">Journal</h2>
+        <button class="btn-secondary" aria-label="View analytics and insights" @click="emit('analytics')">
+          <FlowIcon name="chart-spline" /> Analytics
+        </button>
+      </div>
+      <p class="text-secondary">{{ weekCount }} {{ weekCount === 1 ? 'session' : 'sessions' }} completed</p>
+      <ol class="journal-week" aria-label="Days practiced">
+        <li v-for="day in week" :key="day.date" :class="{ practiced: day.count }">
+          <span>{{ day.label }}</span
+          ><b>{{ day.number }}</b>
+          <span class="sr-only">{{ day.count }} completed</span>
+        </li>
+      </ol>
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <p class="flow-kicker">Session History</p>
         <button
           v-if="sessions.length > 0"
           @click="deleteAllSessions"
@@ -132,42 +124,38 @@
         </button>
       </div>
 
-      <!-- Stats Summary -->
-      <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
-        <div class="stat-card">
-          <div class="text-2xl font-semibold tabular-nums text-primary sm:text-3xl">{{ stats.totalSessions }}</div>
-          <div class="text-sm text-muted mt-1">Completed Sessions</div>
-        </div>
-        <div class="stat-card">
-          <div class="text-2xl font-semibold tabular-nums text-primary sm:text-3xl">{{ stats.totalSets }}</div>
-          <div class="text-sm text-muted mt-1">Total Sets</div>
-        </div>
-        <div class="stat-card">
-          <div class="text-2xl font-semibold tabular-nums text-primary sm:text-3xl">
-            {{ formatDuration(stats.avgHoldTime) }}
+      <details class="journal-totals">
+        <summary>All-time totals</summary>
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
+          <div class="stat-card">
+            <div class="text-2xl font-semibold tabular-nums text-primary sm:text-3xl">{{ stats.totalSessions }}</div>
+            <div class="text-sm text-muted mt-1">Completed Sessions</div>
           </div>
-          <div class="text-sm text-muted mt-1">Avg Hold Time</div>
-        </div>
-        <div class="stat-card">
-          <div class="text-2xl font-semibold tabular-nums text-sage sm:text-3xl">
-            {{ formatDuration(stats.maxHoldTime) }}
+          <div class="stat-card">
+            <div class="text-2xl font-semibold tabular-nums text-primary sm:text-3xl">{{ stats.totalSets }}</div>
+            <div class="text-sm text-muted mt-1">Total Sets</div>
           </div>
-          <div class="text-sm text-muted mt-1">Best Hold Time</div>
+          <div class="stat-card">
+            <div class="text-2xl font-semibold tabular-nums text-primary sm:text-3xl">
+              {{ formatDuration(stats.avgHoldTime) }}
+            </div>
+            <div class="text-sm text-muted mt-1">Avg Hold Time</div>
+          </div>
+          <div class="stat-card">
+            <div class="text-2xl font-semibold tabular-nums text-sage sm:text-3xl">
+              {{ formatDuration(stats.maxHoldTime) }}
+            </div>
+            <div class="text-sm text-muted mt-1">Best Hold Time</div>
+          </div>
         </div>
-      </div>
-
+      </details>
       <!-- Session List -->
-      <div v-if="sessions.length === 0" class="text-center py-12 px-4 bg-surface-inset border border-line-subtle rounded-xl">
-        <div
-          class="w-16 h-16 mx-auto mb-4 rounded-full bg-surface-raised text-sage flex items-center justify-center"
-        >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            class="w-8 h-8"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-          >
+      <div
+        v-if="sessions.length === 0"
+        class="text-center py-12 px-4 bg-surface-inset border border-line-subtle rounded-xl"
+      >
+        <div class="w-16 h-16 mx-auto mb-4 rounded-full bg-surface-raised text-sage flex items-center justify-center">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path
               stroke-linecap="round"
               stroke-linejoin="round"
@@ -186,9 +174,14 @@
           :key="session.id"
           data-testid="session-card"
           tabindex="-1"
-          class="rounded-xl bg-surface-raised border border-line-subtle p-3 sm:p-5"
+          class="journal-entry"
         >
-          <div class="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+          <div class="journal-row">
+            <div
+              class="journal-art"
+              :class="{ dusk: new Date(session.startedAt).getHours() >= 17 }"
+              aria-hidden="true"
+            ></div>
             <div>
               <div class="font-semibold text-primary wrap-anywhere">
                 {{ session.configSnapshot.name }}
@@ -196,12 +189,20 @@
               <div class="text-sm text-muted mt-1">
                 {{ formatSessionDate(session.startedAt) }}
               </div>
+              <SessionStatusBadge :status="session.status" />
             </div>
             <div class="flex items-center gap-3">
-              <SessionStatusBadge :status="session.status" />
+              <button
+                class="journal-repeat"
+                :aria-label="'Repeat ' + session.configSnapshot.name"
+                title="Repeat rhythm"
+                @click="emit('repeat', session.configSnapshot)"
+              >
+                <FlowIcon name="repeat-2" />
+              </button>
               <button
                 @click="deleteSession(session.id!)"
-                class="w-11 h-11 shrink-0 rounded-lg bg-terracotta/10 text-danger hover:bg-terracotta/16 hover:text-primary transition-all flex items-center justify-center"
+                class="w-11 h-11 shrink-0 rounded-full text-muted hover:bg-terracotta/16 hover:text-danger transition-colors flex items-center justify-center"
                 title="Delete session"
                 aria-label="Delete session"
               >
@@ -216,27 +217,15 @@
             </div>
           </div>
 
-          <!-- Session Details -->
-          <div class="mt-4 grid grid-cols-2 sm:grid-cols-[1fr_2fr_1fr] gap-2">
-            <div class="bg-surface-inset rounded-lg p-3">
-              <div class="text-xs text-muted uppercase tracking-wider">Sets</div>
-              <div class="text-base font-semibold tabular-nums text-primary mt-1">{{ session.completedSets }}</div>
-            </div>
-            <div class="col-span-2 sm:col-span-1 bg-surface-inset rounded-lg p-3 overflow-x-auto">
-              <div class="text-xs text-muted uppercase tracking-wider">Pattern</div>
-              <div class="text-base font-semibold tabular-nums text-primary mt-1 whitespace-nowrap">
-                {{ formatSessionPattern(session.configSnapshot) }}
-              </div>
-            </div>
-            <div class="col-start-2 row-start-1 sm:col-start-3 bg-surface-inset rounded-lg p-3">
-              <div class="text-xs text-muted uppercase tracking-wider">Reps</div>
-              <div class="text-base font-semibold tabular-nums text-primary mt-1">
-                {{ session.configSnapshot.repetitions }}
-              </div>
-            </div>
+          <div class="journal-pattern">
+            <span>{{ formatSessionPattern(session.configSnapshot) }}</span>
+            <span
+              >{{ session.configSnapshot.repetitions }}
+              {{ session.configSnapshot.repetitions === 1 ? 'rep' : 'reps' }}</span
+            >
+            <span>{{ session.completedSets }} {{ session.completedSets === 1 ? 'set' : 'sets' }}</span>
           </div>
 
-          <!-- Extended Holds -->
           <div v-if="getSessionHolds(session).length > 0" class="mt-4">
             <div class="text-xs text-muted uppercase tracking-wider mb-2">Extended Holds</div>
             <div class="flex flex-wrap gap-2">
@@ -268,7 +257,7 @@
                 After: {{ feelingLabel(session.checkIn.after) }}
               </span>
             </div>
-            <p v-if="session.checkIn.comment" class="text-secondary text-sm italic mt-2">
+            <p v-if="session.checkIn.comment" class="text-secondary text-sm italic wrap-anywhere mt-2">
               "{{ session.checkIn.comment }}"
             </p>
           </div>
@@ -276,7 +265,7 @@
           <!-- Notes -->
           <div v-if="session.notes" class="mt-4 p-3 bg-surface-inset rounded-lg">
             <div class="text-xs text-muted uppercase tracking-wider mb-1">Notes</div>
-            <p class="text-secondary text-sm italic">"{{ session.notes }}"</p>
+            <p class="text-secondary text-sm italic wrap-anywhere">"{{ session.notes }}"</p>
           </div>
         </div>
       </div>
@@ -295,9 +284,16 @@
 import { computed, nextTick, ref } from 'vue';
 import { useModalIsolation } from '../composables/useModalIsolation';
 import { formatSessionDate, formatSessionPattern } from '../utils/practiceSummary';
+import FlowIcon from './FlowIcon.vue';
 import SessionStatusBadge from './SessionStatusBadge.vue';
 import { useStorage } from '../composables';
-import { formatDuration, type FeelingScore, type Session, type ExtendedHoldRecord } from '@breath-in-flow/shared';
+import {
+  formatDuration,
+  type FeelingScore,
+  type Session,
+  type BreathingConfig,
+  type ExtendedHoldRecord,
+} from '@breath-in-flow/shared';
 
 const FEELING_LABELS: Record<FeelingScore, string> = {
   1: 'Very uncomfortable',
@@ -311,9 +307,30 @@ function feelingLabel(score: FeelingScore): string {
   return FEELING_LABELS[score];
 }
 
+const emit = defineEmits<{ repeat: [config: BreathingConfig]; analytics: [] }>();
 const storage = useStorage();
 
 const sessions = computed(() => storage.getAllSessions());
+const week = computed(() => {
+  const today = new Date();
+  const days = Array.from({ length: 7 }, (_, index) => {
+    const day = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6 + index);
+    return {
+      date: day.toDateString(),
+      label: day.toLocaleDateString(undefined, { weekday: 'short' }),
+      number: day.getDate(),
+      count: 0,
+    };
+  });
+  const byDay = new Map(days.map((day) => [day.date, day]));
+  for (const session of sessions.value) {
+    if (session.status !== 'COMPLETED') continue;
+    const day = byDay.get(new Date(session.startedAt).toDateString());
+    if (day) day.count++;
+  }
+  return days;
+});
+const weekCount = computed(() => week.value.reduce((n, day) => n + day.count, 0));
 const stats = computed(() => storage.stats.value);
 
 // Every card adds dozens of elements, so a long history is slow to open in full.

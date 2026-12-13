@@ -1,6 +1,8 @@
 import {
   BreathingConfigSchema,
   calculateSetTime,
+  formatTime,
+  type BreathingPhase,
   type BreathingConfig,
 } from '@breath-in-flow/shared';
 
@@ -9,7 +11,7 @@ export interface PracticeSummary {
   detail: string;
 }
 
-function formatSeconds(totalSeconds: number): string {
+export function formatSeconds(totalSeconds: number): string {
   const roundedTotal = Number(totalSeconds.toFixed(2));
   const minutes = Math.floor(roundedTotal / 60);
   const seconds = Number((roundedTotal - minutes * 60).toFixed(2));
@@ -73,4 +75,46 @@ export function formatSessionDate(date: Date): string {
     hour: 'numeric',
     minute: '2-digit',
   });
+}
+
+// Only offer lengths achievable with whole repetitions. Don't silently change a
+// prescribed multi-set routine, an extended hold, or an open-ended session.
+export function practiceLengths(config: BreathingConfig) {
+  if (config.extendedHoldEnabled || config.targetSets !== 1) return [];
+  const cycle =
+    config.inhaleTime + config.inhaleHoldTime + config.exhaleTime + config.exhaleHoldTime;
+  const choices = new Set([config.repetitions]);
+  for (const minutes of [1, 3, 5, 10]) {
+    const count = Math.round((60 * minutes) / cycle);
+    if (count >= 1 && count <= 100) choices.add(count);
+    if (choices.size === 4) break;
+  }
+  return [...choices]
+    .sort((a, b) => a - b)
+    .map((count) => ({
+      count,
+      label: formatSeconds(count * cycle),
+    }));
+}
+
+// The timeline is determinate only when there are no user-paced holds or breaks.
+export function remainingPracticeTime(
+  config: BreathingConfig,
+  phase: BreathingPhase,
+  repetition: number,
+  currentTime: number
+): string | null {
+  if (config.targetSets !== 1 || config.extendedHoldEnabled) return null;
+  const { inhaleTime, inhaleHoldTime, exhaleTime, exhaleHoldTime } = config;
+  const after: Partial<Record<BreathingPhase, number>> = {
+    INHALE: inhaleHoldTime + exhaleTime + exhaleHoldTime,
+    INHALE_HOLD: exhaleTime + exhaleHoldTime,
+    EXHALE: exhaleHoldTime,
+    EXHALE_HOLD: 0,
+  };
+  const remainder = after[phase];
+  if (remainder === undefined) return null;
+  const cycle = inhaleTime + inhaleHoldTime + exhaleTime + exhaleHoldTime;
+  const seconds = Math.ceil((config.repetitions - repetition) * cycle + remainder + currentTime);
+  return seconds < 60 ? seconds + 's' : formatTime(seconds);
 }

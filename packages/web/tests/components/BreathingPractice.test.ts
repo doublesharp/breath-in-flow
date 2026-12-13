@@ -11,13 +11,14 @@ import { LAST_CONFIG_STORAGE_KEY, SKIP_CHECK_INS_STORAGE_KEY } from '@/constants
 import { soundService } from '@/services/soundService';
 import BreathingPractice from '@/components/BreathingPractice.vue';
 
-const { keepAwakeMock, allowSleepMock, addAppListener, removeAppListener, isNativePlatform } = vi.hoisted(() => ({
-  keepAwakeMock: vi.fn(),
-  allowSleepMock: vi.fn(),
-  addAppListener: vi.fn(),
-  removeAppListener: vi.fn(),
-  isNativePlatform: vi.fn(),
-}));
+const { keepAwakeMock, allowSleepMock, addAppListener, removeAppListener, isNativePlatform } =
+  vi.hoisted(() => ({
+    keepAwakeMock: vi.fn(),
+    allowSleepMock: vi.fn(),
+    addAppListener: vi.fn(),
+    removeAppListener: vi.fn(),
+    isNativePlatform: vi.fn(),
+  }));
 
 vi.mock('@capacitor/core', () => ({
   Capacitor: { isNativePlatform },
@@ -62,7 +63,9 @@ const getSessionMock = vi.fn(() => ({
   sets: [] as Array<{ setNumber: number }>,
 }));
 const soundTheme = ref<SoundTheme>('wood');
-const setSoundThemeMock = vi.fn((theme: SoundTheme) => { soundTheme.value = theme; });
+const setSoundThemeMock = vi.fn((theme: SoundTheme) => {
+  soundTheme.value = theme;
+});
 
 let speakMock: ReturnType<typeof vi.fn>;
 let stopTtsMock: ReturnType<typeof vi.fn>;
@@ -76,6 +79,7 @@ let changeAppState: (state: { isActive: boolean }) => void;
 
 vi.mock('@/composables/useStorage', () => ({
   useStorage: () => ({
+    sessions: ref([]),
     createSession: createSessionMock,
     addSetToSession: addSetMock,
     addExtendedHoldToSet: addExtendedHoldMock,
@@ -204,7 +208,9 @@ describe('BreathingPractice.vue', () => {
     timerTotalPhaseTime.value = 0;
     timerCurrentSet.value = 1;
     soundTheme.value = 'wood';
-    setSoundThemeMock.mockImplementation((theme) => { soundTheme.value = theme; });
+    setSoundThemeMock.mockImplementation((theme) => {
+      soundTheme.value = theme;
+    });
     getAllConfigsMock.mockReturnValue([]);
     getSessionMock.mockReturnValue({ id: 'test-session', sets: [] });
     keepAwakeMock.mockResolvedValue(undefined);
@@ -484,7 +490,9 @@ describe('BreathingPractice.vue', () => {
 
     // The pause button is in the fullscreen modal teleported to body
     // Use a more specific selector to find the Pause button by its text content
-    const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-testid="session-dialog"] button'));
+    const buttons = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[data-testid="session-dialog"] button')
+    );
     const pauseBtn = buttons.find((btn) => btn.textContent?.trim() === 'Pause')!;
 
     expect(pauseBtn).toBeTruthy();
@@ -987,7 +995,10 @@ describe('BreathingPractice.vue', () => {
   it('keeps practice active when the stop confirmation is cancelled', async () => {
     isRunning.value = true;
     timerPhase.value = 'INHALE';
-    mount(BreathingPractice, { attachTo: document.body, global: { stubs: ['BreathingVisualizer'] } });
+    mount(BreathingPractice, {
+      attachTo: document.body,
+      global: { stubs: ['BreathingVisualizer'] },
+    });
     await nextTick();
 
     const session = page.get('[data-testid="session-dialog"]');
@@ -1072,35 +1083,77 @@ describe('BreathingPractice.vue', () => {
     expect(createConfigMock).not.toHaveBeenCalled();
   });
 
-  it.each(['create', 'overwrite'])('reports a %s failure with error tone and keeps settings open for retry', async (operation) => {
-    const save = operation === 'create' ? createConfigMock : updateConfigMock;
-    save.mockImplementationOnce(() => { throw new Error('Storage full'); });
-    if (operation === 'overwrite') getAllConfigsMock.mockReturnValue([{ id: 'existing', name: 'Evening Reset' }]);
-    mount(BreathingPractice, { props: { openSettings: true }, attachTo: document.body });
-    await flushPromises();
+  it.each(['create', 'overwrite'])(
+    'reports a %s failure with error tone and keeps settings open for retry',
+    async (operation) => {
+      const save = operation === 'create' ? createConfigMock : updateConfigMock;
+      save.mockImplementationOnce(() => {
+        throw new Error('Storage full');
+      });
+      if (operation === 'overwrite')
+        getAllConfigsMock.mockReturnValue([{ id: 'existing', name: 'Evening Reset' }]);
+      mount(BreathingPractice, { props: { openSettings: true }, attachTo: document.body });
+      await flushPromises();
 
-    const settings = page.get(settingsSelector);
-    await settings.get('input[aria-label="Preset name"]').setValue('Evening Reset');
-    await buttonWithText(settings, 'Save Preset').trigger('click');
-    if (operation === 'overwrite') {
-      await buttonWithText(page.get('[aria-labelledby="overwrite-preset-title"]'), 'Overwrite').trigger('click');
+      const settings = page.get(settingsSelector);
+      await settings.get('input[aria-label="Preset name"]').setValue('Evening Reset');
+      await buttonWithText(settings, 'Save Preset').trigger('click');
+      if (operation === 'overwrite') {
+        await buttonWithText(
+          page.get('[aria-labelledby="overwrite-preset-title"]'),
+          'Overwrite'
+        ).trigger('click');
+      }
+
+      expect(save).toHaveBeenCalledOnce();
+      const alert = page.get('[role="alert"]');
+      expect(alert.text()).toContain('Your preset could not be saved.');
+      expect(alert.get('svg').classes()).toContain('text-danger');
+      expect(page.find('[role="status"]').exists()).toBe(false);
+
+      await buttonWithText(alert, 'OK').trigger('click');
+      await nextTick();
+      expect(
+        page.get(settingsSelector).get('input[aria-label="Preset name"]').element
+      ).toHaveProperty('value', 'Evening Reset');
     }
+  );
 
-    expect(save).toHaveBeenCalledOnce();
-    const alert = page.get('[role="alert"]');
-    expect(alert.text()).toContain('Your preset could not be saved.');
-    expect(alert.get('svg').classes()).toContain('text-danger');
-    expect(page.find('[role="status"]').exists()).toBe(false);
-
-    await buttonWithText(alert, 'OK').trigger('click');
-    await nextTick();
-    expect(page.get(settingsSelector).get('input[aria-label="Preset name"]').element).toHaveProperty('value', 'Evening Reset');
+  it('bounds keyboard edits of fractional rhythms and keeps both holds and total time intact', async () => {
+    const wrapper = mount(BreathingPractice, { attachTo: document.body });
+    await wrapper.get('button[title="Configure practice"]').trigger('click');
+    const settings = page.get(settingsSelector);
+    const inhale = settings.get<HTMLInputElement>('#practice-inhale');
+    const exhale = settings.get<HTMLInputElement>('#practice-exhale');
+    await inhale.setValue('59.5');
+    await exhale.setValue('6');
+    await settings.get('#practice-inhale-hold').setValue('2');
+    await settings.get('#practice-exhale-hold').setValue('3');
+    const peak = settings.get('[role="slider"]');
+    await peak.trigger('keydown', { key: 'End' });
+    expect([inhale.element.value, exhale.element.value]).toEqual(['60', '5.5']);
+    await peak.trigger('keydown', { key: 'Home' });
+    expect([inhale.element.value, exhale.element.value]).toEqual(['5.5', '60']);
+    await peak.trigger('keydown', { key: 'ArrowRight' });
+    expect([inhale.element.value, exhale.element.value]).toEqual(['6', '59.5']);
+    await peak.trigger('keydown', { key: 'ArrowLeft' });
+    expect(peak.attributes('aria-valuenow')).toBe('5.5');
+    expect(settings.text()).toContain('70.5s per breath');
+    await inhale.setValue('');
+    expect(settings.find('[role="slider"]').exists()).toBe(false);
+    expect(settings.get('.preview-button').attributes('disabled')).toBeDefined();
+    await settings.get('[aria-label="Increase Inhale (sec)"]').trigger('click');
+    expect(inhale.element.value).toBe('1');
   });
 
   it('names every practice setting and explains invalid values in plain words', async () => {
     localStorage.setItem(
       LAST_CONFIG_STORAGE_KEY,
-      JSON.stringify({ extendedHoldEnabled: true, extendedHoldMode: 'TIMED', extendedHoldDuration: 10 })
+      JSON.stringify({
+        extendedHoldEnabled: true,
+        extendedHoldMode: 'TIMED',
+        extendedHoldDuration: 10,
+      })
     );
     mount(BreathingPractice, { props: { openSettings: true }, attachTo: document.body });
     await flushPromises();
@@ -1134,7 +1187,11 @@ describe('BreathingPractice.vue', () => {
   ])('offers the keyboard release only when it works, during a %s hold', async (mode, offered) => {
     localStorage.setItem(
       LAST_CONFIG_STORAGE_KEY,
-      JSON.stringify({ extendedHoldEnabled: true, extendedHoldMode: mode, extendedHoldDuration: 10 })
+      JSON.stringify({
+        extendedHoldEnabled: true,
+        extendedHoldMode: mode,
+        extendedHoldDuration: 10,
+      })
     );
     isRunning.value = true;
     timerPhase.value = 'EXTENDED_INHALE_HOLD';
@@ -1156,8 +1213,12 @@ describe('BreathingPractice.vue', () => {
     vm.showConfigModal = true;
     await nextTick();
 
-    expect(page.get('#session-notes').attributes('maxlength')).toBe(String(MAX_SESSION_NOTES_LENGTH));
-    expect(page.get('#preset-name-input').attributes('maxlength')).toBe(String(MAX_PRESET_NAME_LENGTH));
+    expect(page.get('#session-notes').attributes('maxlength')).toBe(
+      String(MAX_SESSION_NOTES_LENGTH)
+    );
+    expect(page.get('#preset-name-input').attributes('maxlength')).toBe(
+      String(MAX_PRESET_NAME_LENGTH)
+    );
   });
 
   it('traps focus in the top confirmation and restores it when Escape closes each layer', async () => {
@@ -1168,7 +1229,9 @@ describe('BreathingPractice.vue', () => {
     await trigger.trigger('click');
     await nextTick();
     const settings = page.get(settingsSelector);
-    expect(document.activeElement).toBe(settings.get('[data-testid="close-practice-settings"]').element);
+    expect(document.activeElement).toBe(
+      settings.get('[data-testid="close-practice-settings"]').element
+    );
     expect(trigger.element.closest('[inert]')).not.toBeNull();
 
     await settings.get('input[aria-label="Preset name"]').setValue('Evening Reset');
@@ -1249,9 +1312,13 @@ describe('BreathingPractice.vue', () => {
   it('reports a discard failure and lets the active session be discarded on retry', async () => {
     localStorage.setItem(SKIP_CHECK_INS_STORAGE_KEY, 'true');
     createSessionMock.mockReturnValue({ id: 'active', sets: [] });
-    deleteSessionMock.mockImplementationOnce(() => { throw new Error('Storage full'); });
+    deleteSessionMock.mockImplementationOnce(() => {
+      throw new Error('Storage full');
+    });
     const wrapper = mount(BreathingPractice, { attachTo: document.body });
-    await buttonWithText(wrapper.get('[data-testid="practice-panel"]'), 'Start Practice').trigger('click');
+    await buttonWithText(wrapper.get('[data-testid="practice-panel"]'), 'Start Practice').trigger(
+      'click'
+    );
     isRunning.value = true;
     timerPhase.value = 'INHALE';
     await nextTick();
@@ -1393,24 +1460,30 @@ describe('BreathingPractice.vue', () => {
       expect(settings.find('#second-hold-duration').exists()).toBe(false);
       await mode.setValue('TIMED');
       const duration = settings.get('#second-hold-duration');
-      expect(settings.get('label[for="second-hold-duration"]').text()).toBe('Second Hold Duration (sec)');
+      expect(settings.get('label[for="second-hold-duration"]').text()).toBe(
+        'Second Hold Duration (sec)'
+      );
       expect(duration.attributes()).toMatchObject({ type: 'number', min: '1', max: '300' });
       await duration.setValue('37');
       await settings.get('input[aria-label="Preset name"]').setValue('Two holds');
       await buttonWithText(settings, 'Save Preset').trigger('click');
 
-      expect(createConfigMock).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-        name: 'Two holds',
-        secondExtendedHoldEnabled: true,
-        secondExtendedHoldMode: 'TIMED',
-        secondExtendedHoldDuration: 37,
-      }));
+      expect(createConfigMock).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          name: 'Two holds',
+          secondExtendedHoldEnabled: true,
+          secondExtendedHoldMode: 'TIMED',
+          secondExtendedHoldDuration: 37,
+        })
+      );
     });
 
     it('saves a trimmed custom preset name and the selected theme in both saved configurations', async () => {
       // Hold the settings debounce, so leaving is what saves them with the final theme.
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      onTestFinished(() => { vi.useRealTimers(); });
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
       const setTheme = vi.spyOn(soundService, 'setTheme');
       const preset = { ...DEFAULT_BREATHING_CONFIG, name: 'Preset A', soundTheme: 'wind' as const };
       const wrapper = mount(BreathingPractice, {
@@ -1429,25 +1502,33 @@ describe('BreathingPractice.vue', () => {
       await settings.get('input[aria-label="Preset name"]').setValue('  Evening Reset  ');
       await buttonWithText(settings, 'Save Preset').trigger('click');
 
-      expect(createConfigMock).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-        name: 'Evening Reset',
-        soundTheme: 'water',
-      }));
+      expect(createConfigMock).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          name: 'Evening Reset',
+          soundTheme: 'water',
+        })
+      );
       const status = page.get('[role="status"]');
       expect(status.text()).toContain('Configuration saved!');
       expect(status.get('svg').classes()).toContain('text-sage');
 
       wrapper.unmount();
-      expect(JSON.parse(localStorage.getItem(LAST_CONFIG_STORAGE_KEY)!)).toMatchObject({ soundTheme: 'water' });
+      expect(JSON.parse(localStorage.getItem(LAST_CONFIG_STORAGE_KEY)!)).toMatchObject({
+        soundTheme: 'water',
+      });
       setTheme.mockRestore();
     });
 
     it('saves session notes from the completion dialog and supports retry after a write failure', async () => {
       localStorage.setItem(SKIP_CHECK_INS_STORAGE_KEY, 'true');
       createSessionMock.mockReturnValue({ id: 'with-notes', sets: [] });
-      updateSessionMock.mockImplementationOnce(() => { throw new Error('Storage full'); });
+      updateSessionMock.mockImplementationOnce(() => {
+        throw new Error('Storage full');
+      });
       const wrapper = mount(BreathingPractice, { attachTo: document.body });
-      await buttonWithText(wrapper.get('[data-testid="practice-panel"]'), 'Start Practice').trigger('click');
+      await buttonWithText(wrapper.get('[data-testid="practice-panel"]'), 'Start Practice').trigger(
+        'click'
+      );
       timerPhase.value = 'SESSION_COMPLETE';
       await nextTick();
 

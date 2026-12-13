@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
+
+- Practice opens with your saved rhythm or a routine for your goal. Choose a duration in whole breaths, drag the curve to balance inhale and exhale, or try one breath without recording a session.
+- Switch between a luminous breathing circle and the sunrise in Horizon view. Hide the countdown, pause, or adjust the beat and voice separately without leaving the session.
+- The Journal shows your last seven days, optional feeling check-ins, and notes. Repeat a recorded rhythm or open Analytics for longer-term trends. Find saved and built-in presets under Routines.
 
 - Practice keeps the screen awake in web browsers and the desktop app, moves the breathing circle smoothly between timer updates, and resumes audio after iOS interruptions such as phone calls, alarms, or Siri.
 - Active sessions isolate the rest of the page, and Android Back closes open dialogs or sessions before switching tabs or exiting. Finished sessions offer **Leave without saving** if storage fails, and typed notes are saved automatically when leaving the completion screen.

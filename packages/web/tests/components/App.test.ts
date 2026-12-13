@@ -110,7 +110,9 @@ describe('App.vue', () => {
   it('keeps the page behind first-run onboarding out of reach until a goal is saved', async () => {
     const wrapper = mount(App, { attachTo: document.body, global: { stubs: childStubs } });
     await flushPromises();
-    const page = ['header', 'main', '[data-testid="mobile-navigation"]'].map((selector) => wrapper.get(selector));
+    const page = ['header', 'main', '[data-testid="mobile-navigation"]'].map((selector) =>
+      wrapper.get(selector)
+    );
     expect(page.every((element) => element.attributes('inert') !== undefined)).toBe(true);
 
     await wrapper.get('[data-testid="goal-relax"]').setValue();
@@ -129,7 +131,9 @@ describe('App.vue', () => {
     });
     await flushPromises();
     scrollTo.mockClear();
-    await wrapper.get('[data-testid="mobile-navigation"] [aria-label="View session history"]').trigger('click');
+    await wrapper
+      .get('[data-testid="mobile-navigation"] [aria-label="View session history"]')
+      .trigger('click');
     await vi.waitFor(() => expect(wrapper.find('session-history-stub').exists()).toBe(true));
     expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0);
     scrollTo.mockRestore();
@@ -148,9 +152,15 @@ describe('App.vue', () => {
     const { AnalyticsDashboard: _unstubbed, ...stubs } = childStubs;
     const wrapper = mount(FreshApp, { global: { stubs } });
     try {
-      await wrapper.get('[data-testid="mobile-navigation"] [aria-label="View analytics and insights"]').trigger('click');
-      await vi.waitFor(() => expect(wrapper.get('main [role="alert"]').text()).toContain('could not be loaded'));
-      expect(wrapper.get('main button').text()).toBe('Reload');
+      await wrapper
+        .get('[data-testid="mobile-navigation"] [aria-label="View session history"]')
+        .trigger('click');
+      await vi.waitFor(() => expect(wrapper.find('session-history-stub').exists()).toBe(true));
+      wrapper.getComponent({ name: 'SessionHistory' }).vm.$emit('analytics');
+      await vi.waitFor(() =>
+        expect(wrapper.get('main [role="alert"]').text()).toContain('could not be loaded')
+      );
+      expect(wrapper.get('main [role="alert"] button').text()).toBe('Reload');
     } finally {
       wrapper.unmount();
       consoleError.mockRestore();
@@ -233,9 +243,9 @@ describe('App.vue', () => {
     expect(
       wrapper.findAll('button').some((b) => b.text().includes('Pulse Variability'))
     ).toBeTruthy();
-    expect(wrapper.findAll('button').some((b) => b.text().includes('History'))).toBeTruthy();
-    expect(wrapper.findAll('button').some((b) => b.text().includes('Presets'))).toBeTruthy();
-    expect(wrapper.findAll('button').some((b) => b.text().includes('Analytics'))).toBeTruthy();
+    expect(wrapper.findAll('button').some((b) => b.text().includes('Journal'))).toBeTruthy();
+    expect(wrapper.findAll('button').some((b) => b.text().includes('Routines'))).toBeTruthy();
+    expect(wrapper.get('[data-testid="mobile-navigation"]').findAll('button')).toHaveLength(4);
   });
 
   it('uses the approved responsive header spacing', () => {
@@ -251,9 +261,7 @@ describe('App.vue', () => {
     expect(wrapper.get('[data-testid="mobile-navigation"]').classes()).toEqual(
       expect.arrayContaining(['lg:hidden'])
     );
-    expect(wrapper.get('header h1').classes()).toEqual(
-      expect.arrayContaining(['min-w-0'])
-    );
+    expect(wrapper.get('header h1').classes()).toEqual(expect.arrayContaining(['min-w-0']));
   });
 
   it('names both desktop and mobile pulse navigation consistently', () => {
@@ -356,36 +364,46 @@ describe('App.vue', () => {
     Object.defineProperty(window, 'scrollY', { value: 0, configurable: true });
   });
 
-  it.each(['desktop', 'mobile'])('switches between all tabs from the %s navigation', async (layout) => {
-    usePreferences().setGoal('RELAX');
-    const tabViews = [
-      ['Pulse Variability', 'Lab view'],
-      ['View session history', 'History view'],
-      ['Manage breathing presets', 'Presets view'],
-      ['View analytics and insights', 'Analytics view'],
-      ['Practice breathing exercises', 'Practice view'],
-    ];
-    const wrapper = mount(App, {
-      global: {
-        stubs: {
-          BreathingPractice: { template: '<div>Practice view</div>' },
-          LabTab: { template: '<div>Lab view</div>' },
-          SessionHistory: { template: '<div>History view</div>' },
-          PracticePresets: { template: '<div>Presets view</div>' },
-          AnalyticsDashboard: { template: '<div>Analytics view</div>' },
-          HelpSystem: true,
+  it.each(['desktop', 'mobile'])(
+    'switches between all tabs from the %s navigation',
+    async (layout) => {
+      usePreferences().setGoal('RELAX');
+      const tabViews = [
+        ['Pulse Variability', 'Lab view'],
+        ['View session history', 'History view'],
+        ['Manage breathing presets', 'Presets view'],
+        ['Practice breathing exercises', 'Practice view'],
+      ];
+      const wrapper = mount(App, {
+        global: {
+          stubs: {
+            BreathingPractice: { template: '<div>Practice view</div>' },
+            LabTab: { template: '<div>Lab view</div>' },
+            SessionHistory: {
+              template:
+                '<button data-testid="analytics" @click="$emit(\'analytics\')">History view</button>',
+            },
+            PracticePresets: { template: '<div>Presets view</div>' },
+            AnalyticsDashboard: { template: '<div>Analytics view</div>' },
+            HelpSystem: true,
+          },
         },
-      },
-    });
+      });
 
-    const nav = wrapper.get(`[data-testid="${layout}-navigation"]`);
-    for (const [label, view] of tabViews) {
-      const button = nav.get(`button[aria-label="${label}"]`);
-      await button.trigger('click');
-      expect(button.attributes('aria-current')).toBe('page');
-      expect(wrapper.get('main').text()).toBe(view);
+      const nav = wrapper.get(`[data-testid="${layout}-navigation"]`);
+      for (const [label, view] of tabViews) {
+        const button = nav.get(`button[aria-label="${label}"]`);
+        await button.trigger('click');
+        expect(button.attributes('aria-current')).toBe('page');
+        expect(wrapper.get('main').text()).toBe(view);
+        if (view === 'History view') {
+          await wrapper.get('[data-testid="analytics"]').trigger('click');
+          expect(wrapper.get('main').text()).toContain('Analytics view');
+          expect(button.attributes('aria-current')).toBe('page');
+        }
+      }
     }
-  });
+  );
 
   it('provides selectedConfig and clearSelectedConfig to children', async () => {
     usePreferences().setGoal('RELAX');
@@ -417,7 +435,9 @@ describe('App.vue', () => {
     });
 
     expect(wrapper.get('[data-testid="selection"]').text()).toBe('No preset selected');
-    await wrapper.get('[data-testid="desktop-navigation"] [aria-label="Manage breathing presets"]').trigger('click');
+    await wrapper
+      .get('[data-testid="desktop-navigation"] [aria-label="Manage breathing presets"]')
+      .trigger('click');
     await wrapper.get('[data-testid="load-test-preset"]').trigger('click');
     expect(wrapper.get('[data-testid="selection"]').text()).toBe('Evening Reset');
     await wrapper.get('main button').trigger('click');
@@ -427,7 +447,11 @@ describe('App.vue', () => {
   it('opens Configure Practice with the selected preset and saves changes under its original id', async () => {
     usePreferences().setGoal('RELAX');
     const storage = useStorage();
-    const preset = storage.createConfig({ ...DEFAULT_BREATHING_CONFIG, name: 'Evening Reset', inhaleTime: 7 });
+    const preset = storage.createConfig({
+      ...DEFAULT_BREATHING_CONFIG,
+      name: 'Evening Reset',
+      inhaleTime: 7,
+    });
     const loadVoices = vi.spyOn(ttsService, 'loadVoices').mockResolvedValue([]);
     const wrapper = mount(App, {
       attachTo: document.body,
@@ -438,7 +462,8 @@ describe('App.vue', () => {
           PracticePresets: {
             emits: ['edit-config'],
             setup: () => ({ preset }),
-            template: '<button data-testid="edit-test-preset" @click="$emit(\'edit-config\', preset)">Edit preset</button>',
+            template:
+              '<button data-testid="edit-test-preset" @click="$emit(\'edit-config\', preset)">Edit preset</button>',
           },
           BreathingVisualizer: true,
           transition: true,
@@ -447,7 +472,9 @@ describe('App.vue', () => {
     });
 
     try {
-      await wrapper.get('[data-testid="desktop-navigation"] [aria-label="Manage breathing presets"]').trigger('click');
+      await wrapper
+        .get('[data-testid="desktop-navigation"] [aria-label="Manage breathing presets"]')
+        .trigger('click');
       await wrapper.get('[data-testid="edit-test-preset"]').trigger('click');
       await flushPromises();
 
@@ -460,7 +487,10 @@ describe('App.vue', () => {
       expect(inhale.element).toHaveProperty('value', '7');
       await name.setValue('Night Reset');
       await inhale.setValue('8');
-      await settings.findAll('button').find((button) => button.text() === 'Save Preset')!.trigger('click');
+      await settings
+        .findAll('button')
+        .find((button) => button.text() === 'Save Preset')!
+        .trigger('click');
       expect(storage.getAllConfigs()).toEqual([
         expect.objectContaining({ id: preset.id, name: 'Night Reset', inhaleTime: 8 }),
       ]);
@@ -474,7 +504,10 @@ describe('App.vue', () => {
 
   it('clears the mounted Practice settings without writing back a pending edit', async () => {
     usePreferences().setGoal('RELAX');
-    localStorage.setItem(LAST_CONFIG_STORAGE_KEY, JSON.stringify({ name: 'Custom practice', inhaleTime: 7 }));
+    localStorage.setItem(
+      LAST_CONFIG_STORAGE_KEY,
+      JSON.stringify({ name: 'Custom practice', inhaleTime: 7 })
+    );
     const loadVoices = vi.spyOn(ttsService, 'loadVoices').mockResolvedValue([]);
     const wrapper = mount(App, {
       attachTo: document.body,
@@ -491,8 +524,10 @@ describe('App.vue', () => {
       useStorage().clearPracticeData();
       await flushPromises();
 
-      expect(wrapper.get('#practice-title').text()).toBe('Quick Practice');
-      expect(document.body.querySelector('[aria-labelledby="configure-practice-title"]')).toBeNull();
+      expect(wrapper.get('#practice-title').text()).toBe('Stress Relief (Quick)');
+      expect(
+        document.body.querySelector('[aria-labelledby="configure-practice-title"]')
+      ).toBeNull();
       expect(localStorage.getItem(LAST_CONFIG_STORAGE_KEY)).toBeNull();
     } finally {
       wrapper.unmount();

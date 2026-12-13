@@ -1,6 +1,7 @@
 <template>
   <div
-    class="min-h-screen relative pb-[calc(84px+env(safe-area-inset-bottom,0px))] lg:pb-0"
+    class="app-shell min-h-screen relative pb-[calc(72px+env(safe-area-inset-bottom,0px))] lg:pb-0"
+    :class="{ 'flow-paper': activeTab !== 'lab' && activeTab !== 'analytics', 'at-home': activeTab === 'practice' }"
   >
     <!-- Animated background -->
     <div class="animated-bg"></div>
@@ -20,130 +21,34 @@
         class="app-header-content mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-[16px] gap-y-[8px] px-4 py-[10px] sm:px-6 sm:py-[12px]"
       >
         <h1 class="app-brand min-w-0 flex items-center gap-3">
-          <img :src="brandMark" class="size-[2.15em] max-h-[44px] max-w-[44px] shrink-0" alt="" aria-hidden="true" width="36" height="36" />
+          <img
+            :src="brandMark"
+            class="size-[2.15em] max-h-[44px] max-w-[44px] shrink-0"
+            alt=""
+            aria-hidden="true"
+            width="36"
+            height="36"
+          />
           <span>{{ AppConfig.appName }}</span>
         </h1>
 
         <div class="ml-auto flex min-w-0 max-w-full items-center gap-[8px]">
-          <!-- Desktop Navigation -->
-          <nav data-testid="desktop-navigation" class="desktop-nav hidden min-w-0 flex-wrap gap-[4px] rounded-xl p-[4px] lg:flex">
+          <nav
+            data-testid="desktop-navigation"
+            aria-label="Main"
+            class="desktop-nav hidden min-w-0 flex-wrap gap-[4px] rounded-xl p-[4px] lg:flex"
+          >
             <button
-              @click="activeTab = 'practice'"
-              class="nav-link min-h-11 px-3 py-2 rounded-lg font-medium text-muted hover:text-primary hover:bg-surface-raised"
-              :aria-current="activeTab === 'practice' ? 'page' : undefined"
-              aria-label="Practice breathing exercises"
+              v-for="tab in tabs"
+              :key="tab.id"
+              class="nav-link flex items-center gap-2 rounded-lg"
+              :aria-current="isCurrent(tab.id) ? 'page' : undefined"
+              :aria-label="tab.label"
+              @click="activeTab = tab.id"
             >
-              <span class="flex items-center gap-2">
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  class="w-[1.1em] h-[1.1em] shrink-0"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                >
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12c3-8 6-8 9 0s6 8 9 0" />
-                </svg>
-                <span>Practice</span>
-              </span>
-            </button>
-            <button
-              @click="activeTab = 'lab'"
-              class="nav-link min-h-11 px-3 py-2 rounded-lg font-medium text-muted hover:text-primary hover:bg-surface-raised"
-              :aria-current="activeTab === 'lab' ? 'page' : undefined"
-              aria-label="Pulse Variability"
-            >
-              <span class="flex items-center gap-2">
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  class="w-[1.1em] h-[1.1em] shrink-0"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                >
-                  <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    stroke-width="2"
-                    d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"
-                  />
-                </svg>
-                <span>Pulse Variability</span>
-              </span>
-            </button>
-            <button
-              @click="activeTab = 'history'"
-              class="nav-link min-h-11 px-3 py-2 rounded-lg font-medium text-muted hover:text-primary hover:bg-surface-raised"
-              :aria-current="activeTab === 'history' ? 'page' : undefined"
-              aria-label="View session history"
-            >
-              <span class="flex items-center gap-2">
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  class="w-[1.1em] h-[1.1em] shrink-0"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                >
-                  <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    stroke-width="2"
-                    d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"
-                  />
-                </svg>
-                <span>History</span>
-              </span>
-            </button>
-            <button
-              @click="activeTab = 'configs'"
-              class="nav-link min-h-11 px-3 py-2 rounded-lg font-medium text-muted hover:text-primary hover:bg-surface-raised"
-              :aria-current="activeTab === 'configs' ? 'page' : undefined"
-              aria-label="Manage breathing presets"
-            >
-              <span class="flex items-center gap-2">
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  class="w-[1.1em] h-[1.1em] shrink-0"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                >
-                  <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    stroke-width="2"
-                    d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4"
-                  />
-                </svg>
-                <span>Presets</span>
-              </span>
-            </button>
-            <button
-              @click="activeTab = 'analytics'"
-              class="nav-link min-h-11 px-3 py-2 rounded-lg font-medium text-muted hover:text-primary hover:bg-surface-raised"
-              :aria-current="activeTab === 'analytics' ? 'page' : undefined"
-              aria-label="View analytics and insights"
-            >
-              <span class="flex items-center gap-2">
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  class="w-[1.1em] h-[1.1em] shrink-0"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                >
-                  <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    stroke-width="2"
-                    d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-                  />
-                </svg>
-                <span>Analytics</span>
-              </span>
+              <FlowIcon :name="tab.icon" />{{ tab.name }}
             </button>
           </nav>
-
           <!-- Help Button -->
           <HelpSystem v-model:open="helpOpen" />
         </div>
@@ -151,6 +56,13 @@
     </header>
 
     <main class="max-w-5xl mx-auto app-main px-4 sm:px-6 py-4 sm:py-6">
+      <button
+        v-if="activeTab === 'analytics'"
+        class="btn-ghost mb-3 inline-flex items-center gap-2"
+        @click="activeTab = 'history'"
+      >
+        <FlowIcon name="arrow-left" /> Journal
+      </button>
       <transition :key="practiceResetVersion" name="fade" mode="out-in" @after-leave="showTabFromTop">
         <BreathingPractice
           v-if="activeTab === 'practice'"
@@ -162,7 +74,12 @@
           @switch-tab="(tab: string) => (activeTab = tab as 'practice' | 'lab' | 'history' | 'configs' | 'analytics')"
         />
         <LabTab v-else-if="activeTab === 'lab'" key="lab" />
-        <SessionHistory v-else-if="activeTab === 'history'" key="history" />
+        <SessionHistory
+          v-else-if="activeTab === 'history'"
+          key="history"
+          @repeat="loadConfig"
+          @analytics="activeTab = 'analytics'"
+        />
         <PracticePresets
           v-else-if="activeTab === 'configs'"
           key="configs"
@@ -174,95 +91,28 @@
       </transition>
     </main>
 
-    <!-- Mobile Bottom Navigation -->
     <nav
       data-testid="mobile-navigation"
+      aria-label="Main"
       class="mobile-nav lg:hidden fixed bottom-0 left-0 right-0 z-50 border-t border-line-subtle"
-      style="background: var(--surface-page); backdrop-filter: blur(24px)"
     >
       <div class="flex items-stretch gap-1 px-2 pt-1 safe-area-bottom">
         <button
-          @click="activeTab = 'practice'"
-          class="flex h-[60px] min-w-0 flex-1 flex-col items-center justify-center rounded-xl text-muted hover:text-primary transition-colors"
-          :aria-current="activeTab === 'practice' ? 'page' : undefined"
-          aria-label="Practice breathing exercises"
+          v-for="tab in tabs"
+          :key="tab.id"
+          class="flex min-h-[60px] min-w-0 flex-1 flex-col items-center justify-center gap-1 text-muted"
+          :aria-current="isCurrent(tab.id) ? 'page' : undefined"
+          :aria-label="tab.label"
+          @click="activeTab = tab.id"
         >
-          <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12c3-8 6-8 9 0s6 8 9 0" />
-          </svg>
-          <span class="text-xs leading-tight mt-1 font-medium whitespace-nowrap">Practice</span>
-        </button>
-        <button
-          @click="activeTab = 'lab'"
-          class="flex h-[60px] min-w-0 flex-1 flex-col items-center justify-center rounded-xl text-muted hover:text-primary transition-colors"
-          :aria-current="activeTab === 'lab' ? 'page' : undefined"
-          aria-label="Pulse Variability"
-        >
-          <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="2"
-              d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"
-            />
-          </svg>
-          <span aria-hidden="true" class="text-xs leading-tight mt-1 font-medium whitespace-nowrap">Pulse<span class="hidden sm:inline"> Variability</span></span>
-        </button>
-        <button
-          @click="activeTab = 'history'"
-          class="flex h-[60px] min-w-0 flex-1 flex-col items-center justify-center rounded-xl text-muted hover:text-primary transition-colors"
-          :aria-current="activeTab === 'history' ? 'page' : undefined"
-          aria-label="View session history"
-        >
-          <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="2"
-              d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"
-            />
-          </svg>
-          <span class="text-xs leading-tight mt-1 font-medium whitespace-nowrap">History</span>
-        </button>
-        <button
-          @click="activeTab = 'configs'"
-          class="flex h-[60px] min-w-0 flex-1 flex-col items-center justify-center rounded-xl text-muted hover:text-primary transition-colors"
-          :aria-current="activeTab === 'configs' ? 'page' : undefined"
-          aria-label="Manage breathing presets"
-        >
-          <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="2"
-              d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4"
-            />
-          </svg>
-          <span class="text-xs leading-tight mt-1 font-medium whitespace-nowrap">Presets</span>
-        </button>
-        <button
-          @click="activeTab = 'analytics'"
-          class="flex h-[60px] min-w-0 flex-1 flex-col items-center justify-center rounded-xl text-muted hover:text-primary transition-colors"
-          :aria-current="activeTab === 'analytics' ? 'page' : undefined"
-          aria-label="View analytics and insights"
-        >
-          <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="2"
-              d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-            />
-          </svg>
-          <span class="text-xs leading-tight mt-1 font-medium whitespace-nowrap">Analytics</span>
+          <FlowIcon :name="tab.icon" />
+          <span class="text-xs font-medium" v-if="tab.id === 'lab'"
+            >Pulse<span class="hidden sm:inline"> Variability</span></span
+          >
+          <span class="text-xs font-medium" v-else>{{ tab.name }}</span>
         </button>
       </div>
     </nav>
-
-    <footer class="hidden lg:block text-center py-8 text-muted text-sm">
-      <p class="text-secondary">Breathing exercises for everyone</p>
-      <p class="text-muted mt-1.5 text-xs tracking-wide">Designed with guidance from physical therapy expertise</p>
-    </footer>
   </div>
 </template>
 
@@ -271,6 +121,7 @@ import { defineAsyncComponent, ref, provide, onMounted, onUnmounted, type AsyncC
 import { App as NativeApp } from '@capacitor/app';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import BreathingPractice from './components/BreathingPractice.vue';
+import FlowIcon from './components/FlowIcon.vue';
 import GoalOnboarding from './components/GoalOnboarding.vue';
 import HelpSystem from './components/HelpSystem.vue';
 import TabLoadError from './components/TabLoadError.vue';
@@ -293,6 +144,15 @@ const LabTab = loadTab(() => import('./components/LabTab.vue'));
 const PracticePresets = loadTab(() => import('./components/PracticePresets.vue'));
 const SessionHistory = loadTab(() => import('./components/SessionHistory.vue'));
 
+const tabs = [
+  { id: 'practice', name: 'Practice', label: 'Practice breathing exercises', icon: 'sunrise' },
+  { id: 'configs', name: 'Routines', label: 'Manage breathing presets', icon: 'library' },
+  { id: 'history', name: 'Journal', label: 'View session history', icon: 'book-open' },
+  { id: 'lab', name: 'Pulse Variability', label: 'Pulse Variability', icon: 'activity' },
+] as const;
+function isCurrent(id: string) {
+  return id === activeTab.value || (id === 'history' && activeTab.value === 'analytics');
+}
 const activeTab = ref<'practice' | 'lab' | 'history' | 'configs' | 'analytics'>('practice');
 const selectedConfig = ref<BreathingConfig | null>(null);
 const openPracticeSettings = ref(false);
@@ -332,7 +192,7 @@ onMounted(async () => {
       // An open dialog or running session owns Back before navigation does.
       if (goBackInModal()) return;
       if (activeTab.value !== 'practice') {
-        activeTab.value = 'practice';
+        activeTab.value = activeTab.value === 'analytics' ? 'history' : 'practice';
         return;
       }
       void NativeApp.exitApp();

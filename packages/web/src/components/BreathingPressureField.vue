@@ -28,24 +28,11 @@
         <stop offset="58%" stop-color="#272b22" stop-opacity="0.54" />
         <stop offset="100%" stop-color="#272b22" stop-opacity="0" />
       </radialGradient>
-      <filter :id="warpId" x="-25%" y="-25%" width="150%" height="150%">
-        <feTurbulence type="fractalNoise" baseFrequency="0.018 0.026" numOctaves="2" seed="11" result="texture" />
-        <feDisplacementMap in="SourceGraphic" in2="texture" scale="5" xChannelSelector="R" yChannelSelector="G" />
-        <feGaussianBlur stdDeviation="1.2" />
-      </filter>
       <clipPath :id="discId"><circle cx="50" cy="50" r="49" /></clipPath>
     </defs>
     <g :clip-path="`url(#${discId})`">
       <circle data-pressure-layer cx="50" cy="50" r="49" :fill="`url(#${backdropId})`" />
-      <circle
-        data-pressure-layer
-        cx="42"
-        cy="42"
-        r="53"
-        :fill="`url(#${tealId})`"
-        :opacity="layerOpacity"
-        :style="{ filter: `url(#${warpId})` }"
-      />
+      <circle data-pressure-layer cx="42" cy="42" r="53" :fill="`url(#${tealId})`" :opacity="layerOpacity" />
       <circle
         data-pressure-layer
         data-testid="pressure-energy"
@@ -54,7 +41,6 @@
         :r="energyRadius"
         :fill="`url(#${warmId})`"
         :opacity="energyOpacity"
-        :style="{ filter: `url(#${warpId})` }"
       />
       <circle data-testid="pressure-center-veil" cx="50" cy="50" r="29" :fill="`url(#${centerVeilId})`" />
     </g>
@@ -71,7 +57,6 @@ const backdropId = `pressure-backdrop-${instanceId}`;
 const tealId = `pressure-teal-${instanceId}`;
 const warmId = `pressure-warm-${instanceId}`;
 const centerVeilId = `pressure-center-${instanceId}`;
-const warpId = `pressure-warp-${instanceId}`;
 const discId = `pressure-disc-${instanceId}`;
 const motionQuery = typeof window === 'undefined' ? null : window.matchMedia?.('(prefers-reduced-motion: reduce)');
 const reduceMotion = ref(motionQuery?.matches ?? false);

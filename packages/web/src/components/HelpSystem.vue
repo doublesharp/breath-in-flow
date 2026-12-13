@@ -154,8 +154,8 @@
                     <li>Get comfortable and breathe gently at your own pace.</li>
                     <li>
                       <span
-                        >Follow the phase label and the expanding and contracting circle. Sage marks inhale, warm clay
-                        marks holds, and sand marks exhale.</span
+                        >Follow the expanding and contracting circle, or tap the mountain to follow the sun in Horizon
+                        view.</span
                       >
                     </li>
                   </ol>
@@ -169,9 +169,9 @@
                       <strong>Pulse Variability:</strong> Measure optional pulse timing and estimate a comfortable
                       breathing rate.
                     </li>
-                    <li><strong>History:</strong> Review completed sessions, holds, check-ins, and notes.</li>
-                    <li><strong>Presets:</strong> Load, edit, or save breathing routines.</li>
-                    <li><strong>Analytics:</strong> Track weekly sessions and breath-hold trends.</li>
+                    <li>Open <strong>Journal</strong> for past sessions, holds, check-ins, and notes.</li>
+                    <li>Use <strong>Routines</strong> to load, edit, or save presets.</li>
+                    <li>Choose <strong>Analytics</strong> in Journal for weekly sessions and breath-hold trends.</li>
                   </ul>
                 </div>
               </div>
@@ -223,11 +223,24 @@
                 <div class="help-card">
                   <h4 class="help-card-title">Controls</h4>
                   <ul class="help-list">
-                    <li><strong>Start Practice:</strong> Begin the active breathing routine.</li>
-                    <li><strong>Pause / Resume:</strong> Hold the timer and audio cues, then pick up where you left off.</li>
                     <li>
-                      Use <strong>Metronome</strong> and <strong>Voice guidance</strong> at the top of the session to
-                      turn each cue on or off for that session.
+                      Use <strong>Adjust rhythm</strong> to change the timing. Drag the peak to keep the same breath
+                      length, or edit each phase separately.
+                    </li>
+                    <li>
+                      Choose <strong>Try one breath</strong> under Sound &amp; voice to preview the cues without saving
+                      a session.
+                    </li>
+                    <li>
+                      Tap <strong>Start Practice</strong> to begin. The mountain switches to Horizon view and the expand
+                      button hides the countdown.
+                    </li>
+                    <li>
+                      <strong>Pause / Resume:</strong> Hold the timer and audio cues, then pick up where you left off.
+                    </li>
+                    <li>
+                      Use <strong>Beat</strong> and <strong>Voice</strong> beside the pause button to turn each cue on
+                      or off for that session.
                     </li>
                     <li>
                       <strong>Stop</strong> pauses the session while you decide whether to continue, save your progress,
@@ -297,7 +310,9 @@
                     <li><strong>Hold Type:</strong> Choose an inhale hold or an exhale hold.</li>
                     <li><strong>Tolerance Mode:</strong> The timer counts up until you tap Release Hold.</li>
                     <li><strong>Timed Mode:</strong> Hold for a fixed target duration in seconds.</li>
-                    <li><strong>Second Hold:</strong> Add an optional second extended hold with its own mode and duration.</li>
+                    <li>
+                      <strong>Second Hold:</strong> Add an optional second extended hold with its own mode and duration.
+                    </li>
                   </ul>
                 </div>
 
@@ -499,10 +514,10 @@
                 <div class="help-card">
                   <h4 class="help-card-title">Saving Presets</h4>
                   <ol class="help-list">
-                    <li>Open <strong>Configure</strong> in the Practice tab and adjust your pattern.</li>
+                    <li>Open <strong>Adjust rhythm</strong> in the Practice tab and adjust your pattern.</li>
                     <li>Enter a name in the "Preset name" field.</li>
                     <li>Tap <strong>Save Preset</strong>.</li>
-                    <li>Open the <strong>Presets</strong> tab to load or edit it later.</li>
+                    <li>Open the <strong>Routines</strong> tab to load or edit it later.</li>
                   </ol>
                 </div>
 
@@ -522,7 +537,7 @@
                 <div class="help-card">
                   <h4 class="help-card-title">Session History</h4>
                   <p class="text-secondary text-sm mb-2">
-                    Sessions save automatically to this device. Open <strong>History</strong> to:
+                    Sessions save automatically to this device. Open <strong>Journal</strong> to review your practice.
                   </p>
                   <ul class="help-list">
                     <li>Review each session's breathing pattern, sets, and repetitions.</li>
@@ -534,12 +549,14 @@
                 <div class="help-card">
                   <h4 class="help-card-title">Analytics Dashboard</h4>
                   <p class="text-secondary text-sm">
-                    Open <strong>Analytics</strong> to see trends across completed sessions:
+                    Choose <strong>Journal → Analytics</strong> to see trends across completed sessions.
                   </p>
                   <ul class="help-list">
                     <li><strong>Sessions per Week:</strong> Track weekly practice consistency.</li>
                     <li><strong>Breath Hold Progress:</strong> Follow inhale and exhale hold times over time.</li>
-                    <li><strong>Summary Stats:</strong> Review total sessions, total sets, average hold, and best hold.</li>
+                    <li>
+                      <strong>Summary Stats:</strong> Review total sessions, total sets, average hold, and best hold.
+                    </li>
                   </ul>
                 </div>
 
@@ -596,7 +613,7 @@
                     <li>Begin with short three-to-five-minute sessions.</li>
                     <li>Practice consistently, aiming for a few minutes most days.</li>
                     <li>Increase hold durations gradually as comfort grows.</li>
-                    <li>Review weekly consistency in the Analytics tab.</li>
+                    <li>Review weekly consistency in Journal → Analytics.</li>
                     <li>Save favorite adjustments as custom presets.</li>
                   </ul>
                 </div>

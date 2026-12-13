@@ -17,9 +17,16 @@
       <button
         @click="testTheme"
         class="btn-secondary flex shrink-0 items-center justify-center gap-2 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
-        :disabled="!soundEnabled"
+        :disabled="!soundEnabled || previewing"
       >
-        <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 shrink-0" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          class="w-4 h-4 shrink-0"
+          aria-hidden="true"
+          fill="none"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+        >
           <path
             stroke-linecap="round"
             stroke-linejoin="round"
@@ -42,6 +49,7 @@ import { useStorage } from '../composables/useStorage';
 
 const props = defineProps<{
   soundEnabled: boolean;
+  previewing?: boolean;
 }>();
 
 const storage = useStorage();

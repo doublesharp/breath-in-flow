@@ -2,14 +2,22 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ref, nextTick } from 'vue';
 import BreathingPractice from '@/components/BreathingPractice.vue';
-import { LAST_CONFIG_STORAGE_KEY, SESSIONS_STORAGE_KEY, SKIP_CHECK_INS_STORAGE_KEY } from '@/constants/storageKeys';
+import {
+  LAST_CONFIG_STORAGE_KEY,
+  SESSIONS_STORAGE_KEY,
+  SKIP_CHECK_INS_STORAGE_KEY,
+} from '@/constants/storageKeys';
 import { resetStorageForTesting, useStorage } from '@/composables/useStorage';
 import type { useBreathingTimer } from '@/composables/useBreathingTimer';
 import { goBackInModal } from '@/composables/useModalIsolation';
 import { soundService } from '@/services/soundService';
 import RecommendedActions from '@/components/RecommendedActions.vue';
 import { presetConfig, guidedPresets } from '@/data/guidedPresets';
-import { DEFAULT_BREATHING_CONFIG, type BreathingConfig, type Session } from '@breath-in-flow/shared';
+import {
+  DEFAULT_BREATHING_CONFIG,
+  type BreathingConfig,
+  type Session,
+} from '@breath-in-flow/shared';
 
 enableAutoUnmount(afterEach);
 
@@ -35,23 +43,26 @@ vi.mock('@/composables/useStorage', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/composables/useStorage')>();
   return {
     ...actual,
-    useStorage: () => useRealPracticeServices ? actual.useStorage() : ({
-      createSession: createSessionMock,
-      addSetToSession: addSetMock,
-      addExtendedHoldToSet: addExtendedHoldMock,
-      completeSession: completeSessionMock,
-      cancelSession: cancelSessionMock,
-      updateSession: updateSessionMock,
-      setSessionCheckIn: setSessionCheckInMock,
-      createConfig: createConfigMock,
-      getSoundTheme: vi.fn(() => 'wood'),
-      setSoundTheme: vi.fn(),
-      soundTheme: ref('wood'),
-      practiceResetVersion: ref(0),
-      getAllConfigs: vi.fn(() => []),
-      getSession: vi.fn(() => ({ id: 'test-session', sets: [] })),
-      sessions: sessionsRef,
-    }),
+    useStorage: () =>
+      useRealPracticeServices
+        ? actual.useStorage()
+        : {
+            createSession: createSessionMock,
+            addSetToSession: addSetMock,
+            addExtendedHoldToSet: addExtendedHoldMock,
+            completeSession: completeSessionMock,
+            cancelSession: cancelSessionMock,
+            updateSession: updateSessionMock,
+            setSessionCheckIn: setSessionCheckInMock,
+            createConfig: createConfigMock,
+            getSoundTheme: vi.fn(() => 'wood'),
+            setSoundTheme: vi.fn(),
+            soundTheme: ref('wood'),
+            practiceResetVersion: ref(0),
+            getAllConfigs: vi.fn(() => []),
+            getSession: vi.fn(() => ({ id: 'test-session', sets: [] })),
+            sessions: sessionsRef,
+          },
   };
 });
 
@@ -443,7 +454,9 @@ describe('BreathingPractice flows', () => {
     await nextTick();
 
     // Check that error modal appears in document.body
-    expect(document.body.querySelector('[role="alert"]')?.textContent).toContain('Please enter a preset name.');
+    expect(document.body.querySelector('[role="alert"]')?.textContent).toContain(
+      'Please enter a preset name.'
+    );
 
     // Close the error modal
     const okBtn = document.body.querySelector('[role="alert"] button') as HTMLElement;
@@ -452,9 +465,7 @@ describe('BreathingPractice flows', () => {
     await nextTick();
 
     // Fill in a name and click again - find input in document.body
-    const nameInput = document.body.querySelector(
-      '#preset-name-input'
-    ) as HTMLInputElement;
+    const nameInput = document.body.querySelector('#preset-name-input') as HTMLInputElement;
     expect(nameInput).toBeTruthy();
     nameInput.value = 'Morning';
     nameInput.dispatchEvent(new Event('input'));
@@ -1102,19 +1113,22 @@ describe('BreathingPractice with real timer and storage', () => {
   });
 
   async function startRealPractice(overrides: Partial<BreathingConfig> = {}) {
-    localStorage.setItem(LAST_CONFIG_STORAGE_KEY, JSON.stringify({
-      inhaleTime: 1,
-      inhaleHoldTime: 0,
-      exhaleTime: 1,
-      exhaleHoldTime: 0,
-      repetitions: 1,
-      extendedHoldEnabled: false,
-      targetSets: 0,
-      restBetweenSetsSeconds: 1,
-      soundEnabled: true,
-      ttsEnabled: true,
-      ...overrides,
-    }));
+    localStorage.setItem(
+      LAST_CONFIG_STORAGE_KEY,
+      JSON.stringify({
+        inhaleTime: 1,
+        inhaleHoldTime: 0,
+        exhaleTime: 1,
+        exhaleHoldTime: 0,
+        repetitions: 1,
+        extendedHoldEnabled: false,
+        targetSets: 0,
+        restBetweenSetsSeconds: 1,
+        soundEnabled: true,
+        ttsEnabled: true,
+        ...overrides,
+      })
+    );
     wrapper = mount(BreathingPractice, { global: { stubs: ['BreathingVisualizer'] } });
     await flushPromises();
     await findByText(wrapper, 'start practice')!.trigger('click');
@@ -1153,6 +1167,45 @@ describe('BreathingPractice with real timer and storage', () => {
       ?.textContent?.trim();
   }
 
+  it('previews exactly one ordinary breath and cancels on an edit or close without touching history', async () => {
+    localStorage.setItem(
+      LAST_CONFIG_STORAGE_KEY,
+      JSON.stringify({
+        inhaleTime: 2,
+        inhaleHoldTime: 1,
+        exhaleTime: 3,
+        exhaleHoldTime: 1,
+        repetitions: 10,
+        extendedHoldEnabled: true,
+        extendedHoldMode: 'TOLERANCE',
+        targetSets: 3,
+        soundEnabled: true,
+        ttsEnabled: true,
+      })
+    );
+    wrapper = mount(BreathingPractice);
+    await flushPromises();
+    await wrapper.get('[aria-label="Sound and voice settings"]').trigger('click');
+    const preview = () => document.querySelector<HTMLButtonElement>('.preview-button')!;
+    await clickBodyButton('Try one breath');
+    expect(preview().textContent).toContain('Inhale');
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(preview().textContent).toContain('Exhale');
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(preview().textContent).toContain('Try one breath');
+    await clickBodyButton('Try one breath');
+    document.querySelector<HTMLButtonElement>('[aria-label="Increase Inhale (sec)"]')!.click();
+    await nextTick();
+    expect(preview().textContent).toContain('Try one breath');
+    expect(document.querySelector<HTMLInputElement>('#practice-inhale')?.value).toBe('3');
+    await clickBodyButton('Try one breath');
+    await clickBodyButton('Use these settings');
+    speakMock.mockClear();
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(speakMock).not.toHaveBeenCalled();
+    expect(useStorage().sessions.value).toHaveLength(0);
+  });
+
   it('leaves newer saved settings alone when only the shared sound theme changes', async () => {
     wrapper = mount(BreathingPractice, { global: { stubs: ['BreathingVisualizer'] } });
     await flushPromises();
@@ -1188,22 +1241,24 @@ describe('BreathingPractice with real timer and storage', () => {
   it('mutes each cue separately for the current session and keeps the choices across pause', async () => {
     const vm = await startRealPractice({ inhaleTime: 4, exhaleTime: 4 });
     const setMetronomeEnabled = vi.spyOn(soundService, 'setEnabled');
-    const metronome = () => document.body.querySelector<HTMLButtonElement>(
-      '[data-testid="session-dialog"] [aria-label="Metronome"]'
-    )!;
-    const voice = () => document.body.querySelector<HTMLButtonElement>(
-      '[data-testid="session-dialog"] [aria-label="Voice guidance"]'
-    )!;
+    const metronome = () =>
+      document.body.querySelector<HTMLButtonElement>(
+        '[data-testid="session-dialog"] [aria-label="Metronome"]'
+      )!;
+    const voice = () =>
+      document.body.querySelector<HTMLButtonElement>(
+        '[data-testid="session-dialog"] [aria-label="Voice guidance"]'
+      )!;
     expect(metronome()?.getAttribute('aria-pressed')).toBe('true');
     expect(voice()?.getAttribute('aria-pressed')).toBe('true');
-    await clickBodyButton('Metronome On');
+    await clickBodyButton('Beat On');
     expect(setMetronomeEnabled).toHaveBeenLastCalledWith(false);
     expect(voice().getAttribute('aria-pressed')).toBe('true');
 
     await vi.advanceTimersByTimeAsync(4000);
     expect(speakMock).toHaveBeenLastCalledWith('Full Breath Out', expect.any(Object));
     speakMock.mockClear();
-    await clickBodyButton('Voice guidance On');
+    await clickBodyButton('Voice On');
     expect(setTtsEnabledMock).toHaveBeenLastCalledWith(false);
     await clickBodyButton('Pause');
     await clickBodyButton('Resume');
@@ -1211,22 +1266,29 @@ describe('BreathingPractice with real timer and storage', () => {
     await vi.advanceTimersByTimeAsync(4000);
     expect(speakMock).not.toHaveBeenCalled();
 
-    await clickBodyButton('Metronome Off');
+    await clickBodyButton('Beat Off');
     expect(setMetronomeEnabled).toHaveBeenLastCalledWith(true);
     expect(voice().getAttribute('aria-pressed')).toBe('false');
     expect(vm.timer.isRunning.value).toBe(true);
-    expect(persistedSession().configSnapshot).toMatchObject({ soundEnabled: true, ttsEnabled: true });
+    expect(persistedSession().configSnapshot).toMatchObject({
+      soundEnabled: true,
+      ttsEnabled: true,
+    });
     expect(JSON.parse(localStorage.getItem(LAST_CONFIG_STORAGE_KEY)!)).toMatchObject({
-      soundEnabled: true, ttsEnabled: true,
+      soundEnabled: true,
+      ttsEnabled: true,
     });
   });
 
   it('keeps the current audio settings when starting a recommended routine', async () => {
-    localStorage.setItem(LAST_CONFIG_STORAGE_KEY, JSON.stringify({
-      ...fullConfig('Muted practice'),
-      soundEnabled: false,
-      ttsEnabled: false,
-    }));
+    localStorage.setItem(
+      LAST_CONFIG_STORAGE_KEY,
+      JSON.stringify({
+        ...fullConfig('Muted practice'),
+        soundEnabled: false,
+        ttsEnabled: false,
+      })
+    );
     wrapper = mount(BreathingPractice, {
       props: { goal: 'BUILD_CONSISTENCY' },
       global: { stubs: ['BreathingVisualizer'] },
@@ -1293,7 +1355,9 @@ describe('BreathingPractice with real timer and storage', () => {
 
     const write = rejectSessionWrites(() => true);
     await clickCheckInControl('back-to-practice');
-    expect(document.body.querySelector('[role="alert"]')?.textContent).toContain('notes could not be saved');
+    expect(document.body.querySelector('[role="alert"]')?.textContent).toContain(
+      'notes could not be saved'
+    );
     expect(notes()?.value).toBe('Calmer after the second breath');
 
     write.mockRestore();
@@ -1306,50 +1370,59 @@ describe('BreathingPractice with real timer and storage', () => {
     });
   });
 
-  it.each([0, 1])('freezes a manual finish with %ss rest when completion cannot be saved, then retries', async (rest) => {
-    const vm = await startRealPractice({ restBetweenSetsSeconds: rest });
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(vm.timer.phase.value).toBe(rest ? 'SET_REST' : 'SET_COMPLETE');
-    expect(persistedSession().sets).toHaveLength(1);
-    const write = rejectSessionWrites((session) => session.status === 'COMPLETED');
+  it.each([0, 1])(
+    'freezes a manual finish with %ss rest when completion cannot be saved, then retries',
+    async (rest) => {
+      const vm = await startRealPractice({ restBetweenSetsSeconds: rest });
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(vm.timer.phase.value).toBe(rest ? 'SET_REST' : 'SET_COMPLETE');
+      expect(persistedSession().sets).toHaveLength(1);
+      const write = rejectSessionWrites((session) => session.status === 'COMPLETED');
 
-    await clickBodyButton('Finish session');
-    expect(document.body.textContent).toContain('could not be saved');
-    expect(vm.currentSession).not.toBeNull();
-    expect(persistedSession().status).toBe('IN_PROGRESS');
-    const clicks = vi.mocked(soundService.playClick).mock.calls.length;
-    const cues = speakMock.mock.calls.length;
+      await clickBodyButton('Finish session');
+      expect(document.body.textContent).toContain('could not be saved');
+      expect(vm.currentSession).not.toBeNull();
+      expect(persistedSession().status).toBe('IN_PROGRESS');
+      const clicks = vi.mocked(soundService.playClick).mock.calls.length;
+      const cues = speakMock.mock.calls.length;
 
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(vm.timer.currentSet.value).toBe(1);
-    expect(vm.timer.phase.value).not.toBe('INHALE');
-    await vi.advanceTimersByTimeAsync(10000);
-    expect(soundService.playClick).toHaveBeenCalledTimes(clicks);
-    expect(speakMock).toHaveBeenCalledTimes(cues);
-    expect(persistedSession().sets).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(vm.timer.currentSet.value).toBe(1);
+      expect(vm.timer.phase.value).not.toBe('INHALE');
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(soundService.playClick).toHaveBeenCalledTimes(clicks);
+      expect(speakMock).toHaveBeenCalledTimes(cues);
+      expect(persistedSession().sets).toHaveLength(1);
 
-    await clickBodyButton('OK');
-    expect(document.body.querySelector('[data-testid="session-dialog"]')).not.toBeNull();
-    expect(document.body.querySelector('[data-testid="session-dialog"]')?.textContent).not.toContain('Resume');
-    expect(document.body.querySelector('[data-testid="session-dialog"]')?.textContent?.toLowerCase())
-      .not.toContain('start next set');
-    await clickCheckInControl('session-header-exit');
-    expect(document.body.querySelector('[data-testid="stop-confirmation"]')).toBeNull();
-    expect(vm.currentSession).not.toBeNull();
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(vm.timer.currentSet.value).toBe(1);
-    expect(soundService.playClick).toHaveBeenCalledTimes(clicks);
-    expect(speakMock).toHaveBeenCalledTimes(cues);
-    await clickBodyButton('OK');
-    write.mockRestore();
-    await clickBodyButton('Retry saving session');
-    expect(vm.currentSession).toBeNull();
-    expect(document.body.querySelector('[data-testid="session-dialog"]')).toBeNull();
-    expect(useStorage().getAllSessions()[0]).toMatchObject({ status: 'COMPLETED', completedSets: 1 });
-    expect(persistedSession()).toMatchObject({ status: 'COMPLETED', completedSets: 1 });
-    expect(persistedSession().sets).toHaveLength(1);
-    expect(typeof persistedSession().sets[0].completedAt).toBe('string');
-  });
+      await clickBodyButton('OK');
+      expect(document.body.querySelector('[data-testid="session-dialog"]')).not.toBeNull();
+      expect(
+        document.body.querySelector('[data-testid="session-dialog"]')?.textContent
+      ).not.toContain('Resume');
+      expect(
+        document.body.querySelector('[data-testid="session-dialog"]')?.textContent?.toLowerCase()
+      ).not.toContain('start next set');
+      await clickCheckInControl('session-header-exit');
+      expect(document.body.querySelector('[data-testid="stop-confirmation"]')).toBeNull();
+      expect(vm.currentSession).not.toBeNull();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(vm.timer.currentSet.value).toBe(1);
+      expect(soundService.playClick).toHaveBeenCalledTimes(clicks);
+      expect(speakMock).toHaveBeenCalledTimes(cues);
+      await clickBodyButton('OK');
+      write.mockRestore();
+      await clickBodyButton('Retry saving session');
+      expect(vm.currentSession).toBeNull();
+      expect(document.body.querySelector('[data-testid="session-dialog"]')).toBeNull();
+      expect(useStorage().getAllSessions()[0]).toMatchObject({
+        status: 'COMPLETED',
+        completedSets: 1,
+      });
+      expect(persistedSession()).toMatchObject({ status: 'COMPLETED', completedSets: 1 });
+      expect(persistedSession().sets).toHaveLength(1);
+      expect(typeof persistedSession().sets[0].completedAt).toBe('string');
+    }
+  );
 
   it('offers a way out when a finished session cannot be saved', async () => {
     const vm = await startRealPractice({ targetSets: 1 });
@@ -1375,7 +1448,8 @@ describe('BreathingPractice with real timer and storage', () => {
     await clickBodyButton('Save Session');
     expect(document.body.textContent).toContain('could not be saved');
     expect(persistedSession()).toMatchObject({
-      status: 'IN_PROGRESS', completedSets: 0,
+      status: 'IN_PROGRESS',
+      completedSets: 0,
       sets: [{ setNumber: 1, completedRepetitions: 1 }],
     });
     expect(persistedSession().sets[0].completedAt).toBeUndefined();
@@ -1389,7 +1463,8 @@ describe('BreathingPractice with real timer and storage', () => {
     const saved = persistedSession();
     expect(saved.sets).toHaveLength(1);
     expect(saved).toMatchObject({
-      status: 'COMPLETED', completedSets: 1,
+      status: 'COMPLETED',
+      completedSets: 1,
       sets: [{ setNumber: 1, completedRepetitions: 2, completedAt: expect.any(String) }],
     });
     expect(useStorage().getAllSessions()[0].sets).toHaveLength(1);
@@ -1416,7 +1491,8 @@ describe('BreathingPractice with real timer and storage', () => {
     expect(vm.timer.isRunning.value).toBe(false);
     expect(persistedSession().sets).toHaveLength(1);
     expect(persistedSession()).toMatchObject({
-      status: 'CANCELLED', completedSets: 0,
+      status: 'CANCELLED',
+      completedSets: 0,
       sets: [{ setNumber: 1, completedRepetitions: 2 }],
     });
     expect(useStorage().getAllSessions()[0].sets[0].completedRepetitions).toBe(2);
@@ -1431,14 +1507,17 @@ describe('BreathingPractice with real timer and storage', () => {
     await clickBodyButton('Save Session');
     await clickBodyButton('OK');
     cancelWrite.mockRestore();
-    const completedWrite = rejectSessionWrites((session) => session.sets.some((set) => !!set.completedAt));
+    const completedWrite = rejectSessionWrites((session) =>
+      session.sets.some((set) => !!set.completedAt)
+    );
     await clickBodyButton('Resume');
 
     await vi.advanceTimersByTimeAsync(2000);
     expect(vm.timer.phase.value).toBe('SESSION_COMPLETE');
     expect(vm.currentSession).not.toBeNull();
     expect(persistedSession()).toMatchObject({
-      status: 'IN_PROGRESS', completedSets: 0,
+      status: 'IN_PROGRESS',
+      completedSets: 0,
       sets: [{ setNumber: 1, completedRepetitions: 1 }],
     });
     expect(persistedSession().sets[0].completedAt).toBeUndefined();
@@ -1455,7 +1534,8 @@ describe('BreathingPractice with real timer and storage', () => {
     expect(vm.currentSession).toBeNull();
     expect(persistedSession().sets).toHaveLength(1);
     expect(persistedSession()).toMatchObject({
-      status: 'COMPLETED', completedSets: 1,
+      status: 'COMPLETED',
+      completedSets: 1,
       sets: [{ setNumber: 1, completedRepetitions: 2, completedAt: expect.any(String) }],
     });
     expect(useStorage().getAllSessions()[0].sets[0].completedAt).toBeInstanceOf(Date);
@@ -1475,7 +1555,9 @@ describe('BreathingPractice with real timer and storage', () => {
     await clickBodyButton('OK');
     await clickBodyButton('Retry saving session');
     expect(persistedSession()).toMatchObject({
-      status: 'IN_PROGRESS', completedSets: 1, sets: [{ setNumber: 1 }],
+      status: 'IN_PROGRESS',
+      completedSets: 1,
+      sets: [{ setNumber: 1 }],
     });
     expect(vm.currentSession).not.toBeNull();
     expect(vm.currentSession).toEqual(useStorage().getAllSessions()[0]);
@@ -1487,7 +1569,11 @@ describe('BreathingPractice with real timer and storage', () => {
     expect(vm.currentSession).toBeNull();
     expect(persistedSession()).toMatchObject({ status: 'COMPLETED', completedSets: 2 });
     expect(persistedSession().sets.map((set) => set.setNumber)).toEqual([1, 2]);
-    expect(useStorage().getAllSessions()[0].sets.map((set) => set.setNumber)).toEqual([1, 2]);
+    expect(
+      useStorage()
+        .getAllSessions()[0]
+        .sets.map((set) => set.setNumber)
+    ).toEqual([1, 2]);
   });
 
   it('shows the completed holds after replacing partial progress from a failed cancellation', async () => {
