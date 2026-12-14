@@ -20,7 +20,7 @@ describe('PracticePresets.vue', () => {
     expect(wrapper.get('[data-testid="search-results"]').text()).toBe('1 routine');
     expect(wrapper.findAll('[data-testid="saved-routine"]')).toHaveLength(1);
     expect(wrapper.find('[data-testid="load-coherent-breathing"]').exists()).toBe(false);
-    await wrapper.get('[data-testid="saved-routine"] button').trigger('click');
+    await wrapper.get('[data-testid="saved-routine"] .routine-actions button').trigger('click');
     expect(wrapper.emitted('loadConfig')).toEqual([[config]]);
     await search.setValue('five-second');
     expect(wrapper.findAll('[data-testid="saved-routine"]')).toHaveLength(0);
@@ -153,7 +153,9 @@ describe('PracticePresets.vue', () => {
     const page = new DOMWrapper(document.body);
 
     await page.get('[role="alertdialog"] .btn-danger').trigger('click');
-    expect(page.get('[role="alertdialog"] [role="alert"]').text()).toContain('could not be deleted');
+    expect(page.get('[role="alertdialog"] [role="alert"]').text()).toContain(
+      'could not be deleted'
+    );
 
     await page.get('[role="alertdialog"] .btn-danger').trigger('click');
     expect(deleteConfig).toHaveBeenCalledTimes(2);
@@ -184,7 +186,8 @@ describe('PracticePresets.vue', () => {
     await nextTick();
 
     const page = new DOMWrapper(document.body);
-    const modalSelector = '[role="alertdialog"][aria-modal="true"][aria-labelledby="delete-preset-title"]';
+    const modalSelector =
+      '[role="alertdialog"][aria-modal="true"][aria-labelledby="delete-preset-title"]';
     const modal = page.get(modalSelector);
     expect(modal.text()).toContain('Are you sure you want to delete');
     const cancel = modal.get('button.btn-secondary');
@@ -205,7 +208,9 @@ describe('PracticePresets.vue', () => {
     expect(wrapper.text()).toContain('Quick Presets');
     const coherentBreathing = wrapper.get('[data-testid="load-coherent-breathing"]');
     expect(coherentBreathing.element.tagName).toBe('BUTTON');
-    expect(coherentBreathing.element.closest('article')?.querySelector('h4')?.textContent).toBe('Coherent Breathing');
+    expect(coherentBreathing.element.closest('article')?.querySelector('h4')?.textContent).toBe(
+      'Coherent Breathing'
+    );
     expect(wrapper.findAll('[data-testid="saved-routine"]')).toHaveLength(0);
   });
 
@@ -264,13 +269,17 @@ describe('PracticePresets.vue', () => {
     await guidanceButton.trigger('click');
 
     expect(guidanceButton.attributes('aria-expanded')).toBe('true');
-    const card = wrapper.findAll('article').find((article) =>
-      article.get('h4').text() === 'Diaphragm Resistance Training — Starter'
-    );
+    const card = wrapper
+      .findAll('article')
+      .find((article) => article.get('h4').text() === 'Diaphragm Resistance Training — Starter');
     expect(card).toBeDefined();
     expect(card!.findAll('h4')).toHaveLength(1);
     expect(card!.findAll('h5').map((heading) => heading.text())).toEqual([
-      'Set up', 'Technique', 'Endurance', 'Strengthening', 'Precautions',
+      'Set up',
+      'Technique',
+      'Endurance',
+      'Strengthening',
+      'Precautions',
     ]);
     expect(wrapper.text()).toContain('Stop for dizziness');
     expect(wrapper.text()).toContain('purpose-designed inspiratory resistance trainer');

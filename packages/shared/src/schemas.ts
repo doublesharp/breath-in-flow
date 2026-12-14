@@ -193,7 +193,17 @@ export const UserGoalSchema = z.enum([
 export type UserGoal = z.infer<typeof UserGoalSchema>;
 
 export const UserPreferencesSchema = z
-  .object({ version: z.literal(1), goal: UserGoalSchema })
+  .object({
+    version: z.literal(1),
+    goal: UserGoalSchema,
+    horizon: z.boolean().optional(),
+    hideCountdown: z.boolean().optional(),
+    landscape: z.enum(['dawn', 'moon', 'coast', 'forest']).optional(),
+    soundscape: z.enum(['off', 'rain', 'ocean', 'tones']).optional(),
+    ambienceVolume: z.number().int().min(0).max(100).optional(),
+    prepare: z.boolean().optional(),
+    pinnedRoutineIds: z.array(z.string().min(1).max(128)).optional(),
+  })
   .strict();
 export type UserPreferences = z.infer<typeof UserPreferencesSchema>;
 

@@ -76,7 +76,19 @@ export function reloadPreferencesForTesting(): void {
 
 export function usePreferences() {
   function setGoal(goal: UserGoal): boolean {
-    return savePreferences({ version: 1, goal });
+    return savePreferences({ ...preferences.value, version: 1, goal });
+  }
+
+  function updatePractice(patch: Partial<Omit<UserPreferences, 'goal' | 'version'>>): boolean {
+    if (!preferences.value) return false;
+    return savePreferences({ ...preferences.value, ...patch });
+  }
+
+  const pinnedIds = computed(() => new Set(preferences.value?.pinnedRoutineIds));
+  function togglePin(id: string): boolean {
+    const next = new Set(pinnedIds.value);
+    if (!next.delete(id)) next.add(id);
+    return updatePractice({ pinnedRoutineIds: [...next] });
   }
 
   function clearGoal(): boolean {
@@ -101,6 +113,9 @@ export function usePreferences() {
     needsOnboarding,
     saveError,
     setGoal,
+    pinnedIds,
+    togglePin,
+    updatePractice,
     clearGoal,
     exportPreferences,
     replacePreferences,

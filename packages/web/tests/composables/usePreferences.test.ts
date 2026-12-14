@@ -173,3 +173,27 @@ describe('usePreferences', () => {
     expect(localStorage.getItem(PREFERENCES_STORAGE_KEY)).toBeNull();
   });
 });
+
+describe('Practice preferences', () => {
+  it('keeps pins and guide choices when changing goals and restoring a backup', () => {
+    const prefs = usePreferences();
+    prefs.setGoal('RELAX');
+    prefs.togglePin('box-breathing');
+    prefs.updatePractice({ horizon: true, hideCountdown: true });
+    prefs.setGoal('TRAIN_DIAPHRAGM');
+    const backup = prefs.exportPreferences();
+    prefs.clearGoal();
+    expect(prefs.pinnedIds.value.size).toBe(0);
+    prefs.replacePreferences(backup);
+    reloadPreferencesForTesting();
+    expect(prefs.preferences.value).toMatchObject({
+      goal: 'TRAIN_DIAPHRAGM',
+      horizon: true,
+      hideCountdown: true,
+      pinnedRoutineIds: ['box-breathing'],
+    });
+    prefs.togglePin('box-breathing');
+    expect(prefs.pinnedIds.value.size).toBe(0);
+    prefs.clearGoal();
+  });
+});
