@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 800 1000" preserveAspectRatio="none">
+  <defs>
+    <path id="pine" d="M0 0l-11 29 5-2-15 31 9-4-21 34 14-4-23 32 37-6v28H5v-28l36 6-23-35 14 5-21-34 10 5L6 27l5 1Z"/>
+    <g id="stand">
+      <use xlink:href="#pine" transform="translate(3 22) scale(.68)"/>
+      <use xlink:href="#pine" transform="translate(41 1) scale(.82)"/>
+      <use xlink:href="#pine" transform="translate(80 36) scale(.61)"/>
+      <use xlink:href="#pine" transform="translate(123 0) scale(.91)"/>
+      <use xlink:href="#pine" transform="translate(161 19) scale(.76)"/>
+      <path d="M-8 90h183v300H-8Z"/>
+    </g>
+    <g id="slope">
+      <use xlink:href="#stand" transform="translate(-5 0)"/>
+      <use xlink:href="#stand" transform="translate(146 44) scale(.82)"/>
+      <use xlink:href="#stand" transform="translate(268 90) scale(.66)"/>
+      <use xlink:href="#stand" transform="translate(358 122) scale(.48)"/>
+      <use xlink:href="#stand" transform="translate(435 156) scale(.33)"/>
+      <path d="M0 140 488 218v500H0Z"/>
+    </g>
+    <linearGradient id="mist" x2="0" y2="1">
+      <stop stop-color="#eef1d4" stop-opacity="0"/><stop offset=".6" stop-color="#eef1d4" stop-opacity=".78"/><stop offset="1" stop-color="#eef1d4" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <path fill="#719384" opacity=".52" d="M0 401Q93 408 244 496T550 483T800 424V1000H0Z"/>
+  <use xlink:href="#slope" fill="#628877" transform="translate(800 347) scale(-1.29 .98)"/>
+  <path fill="url(#mist)" d="M0 414h800v253H0Z"/>
+  <use xlink:href="#slope" fill="#416f61" transform="translate(0 382) scale(1.4 1.26)"/>
+  <path fill="url(#mist)" d="M0 464h800v199H0Z"/>
+  <use xlink:href="#slope" fill="#214f45" transform="translate(800 463) scale(-1.4 1.1)"/>
+  <use xlink:href="#slope" fill="#153f36" transform="translate(-8 518) scale(1.23 1.36)"/>
+  <use xlink:href="#pine" fill="#103734" transform="translate(740 385) scale(2.3 3.1)"/>
+  <use xlink:href="#pine" fill="#103734" transform="translate(91 460) scale(2.6)"/>
+</svg>

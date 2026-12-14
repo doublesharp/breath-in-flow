@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="three" android:shortcutShortLabel="@string/practice_three" android:icon="@mipmap/ic_launcher">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.breathinflow.app"
+            android:targetClass="com.breathinflow.app.ShortcutActivity" android:data="breathinflow://practice/three" />
+    </shortcut>
+    <shortcut android:shortcutId="favorite" android:shortcutShortLabel="@string/practice_favorite" android:icon="@mipmap/ic_launcher">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.breathinflow.app"
+            android:targetClass="com.breathinflow.app.ShortcutActivity" android:data="breathinflow://practice/favorite" />
+    </shortcut>
+</shortcuts>

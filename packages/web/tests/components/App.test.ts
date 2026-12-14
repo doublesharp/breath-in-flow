@@ -15,6 +15,7 @@ import { LAST_CONFIG_STORAGE_KEY } from '@/constants/storageKeys';
 
 const nativeAppMocks = vi.hoisted(() => ({
   addListener: vi.fn(),
+  getLaunchUrl: vi.fn().mockResolvedValue(undefined),
   exitApp: vi.fn(),
   remove: vi.fn(),
   backHandler: undefined as undefined | (() => void),
@@ -23,6 +24,7 @@ const nativeAppMocks = vi.hoisted(() => ({
 vi.mock('@capacitor/app', () => ({
   App: {
     addListener: nativeAppMocks.addListener,
+    getLaunchUrl: nativeAppMocks.getLaunchUrl,
     exitApp: nativeAppMocks.exitApp,
   },
 }));
@@ -73,7 +75,63 @@ describe('App.vue', () => {
 
     wrapper.unmount();
     await nextTick();
-    expect(nativeAppMocks.remove).toHaveBeenCalledOnce();
+    expect(nativeAppMocks.remove).toHaveBeenCalledTimes(2);
+  });
+
+  it('accepts a cold shortcut and leaves the same paused session open on a warm shortcut', async () => {
+    usePreferences().setGoal('RELAX');
+    usePreferences().updatePractice({ pinnedRoutineIds: ['box-breathing'] });
+    nativeAppMocks.getLaunchUrl.mockResolvedValueOnce({ url: 'breathinflow://practice/three' });
+    const loadVoices = vi.spyOn(ttsService, 'loadVoices').mockResolvedValue([]);
+    const wrapper = mount(App, {
+      attachTo: document.body,
+      global: { stubs: { ...childStubs, BreathingPractice: false, BreathingVisualizer: true } },
+    });
+    try {
+      const body = new DOMWrapper(document.body);
+      await flushPromises();
+      await body.get('[data-testid="checkin-skip"]').trigger('click');
+      const current = useStorage().getAllSessions()[0];
+      expect(current.configSnapshot.repetitions).toBe(18);
+      const listener = (name: string) =>
+        nativeAppMocks.addListener.mock.calls.find(([event]) => event === name)![1];
+      listener('appStateChange')({ isActive: false });
+      await nextTick();
+      listener('appUrlOpen')({ url: 'breathinflow://practice/favorite' });
+      listener('appStateChange')({ isActive: true });
+      await flushPromises();
+
+      expect(body.get('[data-testid="session-dialog"]').text()).toContain('Resume');
+      expect(body.find('[data-testid="checkin-skip"]').exists()).toBe(false);
+      expect(useStorage().getAllSessions()).toEqual([
+        expect.objectContaining({ id: current.id, status: 'IN_PROGRESS' }),
+      ]);
+    } finally {
+      wrapper.unmount();
+      loadVoices.mockRestore();
+      localStorage.clear();
+      resetStorageForTesting();
+    }
+  });
+
+  it('ignores the previous launch URL after a reload but still accepts new shortcuts', async () => {
+    usePreferences().setGoal('RELAX');
+    const navigation = vi
+      .spyOn(performance, 'getEntriesByType')
+      .mockReturnValue([{ type: 'reload' } as PerformanceNavigationTiming]);
+    const wrapper = mount(App, { global: { stubs: childStubs } });
+    try {
+      await flushPromises();
+      expect(nativeAppMocks.getLaunchUrl).not.toHaveBeenCalled();
+      const open = nativeAppMocks.addListener.mock.calls.find(([event]) => event === 'appUrlOpen');
+      open![1]({ url: 'breathinflow://practice/favorite' });
+      await nextTick();
+      const practice = wrapper.getComponent({ name: 'BreathingPractice' });
+      expect(practice.props('shortcut')).toBe('favorite');
+    } finally {
+      wrapper.unmount();
+      navigation.mockRestore();
+    }
   });
 
   it('lets an open dialog handle Android Back before navigating or exiting', async () => {

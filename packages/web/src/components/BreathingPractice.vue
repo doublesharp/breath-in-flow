@@ -84,7 +84,12 @@
         aria-labelledby="session-dialog-title"
         tabindex="-1"
         class="guided-session fixed inset-0 z-50 overflow-y-auto safe-area-top safe-area-bottom"
-        :class="{ 'with-horizon': showHorizon, 'with-focus': focusMode, 'is-summary': !inBreath }"
+        :class="{
+          'with-horizon': showHorizon,
+          [`scene-${landscape}`]: showHorizon,
+          'with-focus': focusMode,
+          'is-summary': !inBreath,
+        }"
       >
         <div class="session-frame">
           <header class="session-bar">
@@ -99,6 +104,15 @@
             </button>
             <h1 id="session-dialog-title" aria-label="Guided breathing session">{{ config.name }}</h1>
             <div v-if="inBreath" class="view-controls">
+              <button
+                v-if="ambience !== 'off'"
+                :aria-pressed="!muted"
+                aria-label="Soundscape"
+                title="Soundscape"
+                @click="muted = !muted"
+              >
+                <FlowIcon :name="muted ? 'volume-x' : 'waves'" />
+              </button>
               <button
                 :aria-pressed="horizon"
                 aria-label="Horizon view"
@@ -528,6 +542,26 @@
                     </div>
                   </div>
                 </div>
+                <div class="mt-4 space-y-2">
+                  <label for="soundscape" class="form-label">Soundscape</label>
+                  <select id="soundscape" class="form-select" v-model="ambience">
+                    <option value="off">Off</option>
+                    <option value="rain">Soft rain</option>
+                    <option value="ocean">Ocean swell</option>
+                    <option value="tones">Warm tones</option>
+                  </select>
+                  <label v-if="ambience !== 'off'" class="flex flex-wrap items-center justify-between gap-2 text-sm">
+                    Volume · {{ volume }}%
+                    <input
+                      type="range"
+                      aria-label="Soundscape volume"
+                      v-model.number="volume"
+                      min="0"
+                      max="100"
+                      class="min-w-0 flex-1 accent-sage"
+                    />
+                  </label>
+                </div>
                 <button
                   type="button"
                   class="preview-button"
@@ -541,6 +575,20 @@
                   <template v-else><FlowIcon name="play" />Try one breath</template>
                 </button>
               </div>
+            </div>
+            <div class="guide-settings">
+              <label
+                >Breathing guide
+                <select v-model="guide" class="form-select mt-1" aria-label="Breathing guide">
+                  <option value="silk">Silk</option>
+                  <option value="dawn">Horizon · Sunrise</option>
+                  <option value="moon">Moonlit lake</option>
+                  <option value="coast">Coastal sunrise</option>
+                  <option value="forest">Forest mist</option>
+                </select>
+              </label>
+              <label><input type="checkbox" v-model="focusMode" /> Hide countdown</label>
+              <label><input type="checkbox" v-model="prepare" /> Start with a 3-second countdown</label>
             </div>
             <div class="advanced-settings">
               <!-- Extended Hold & Sets -->
@@ -885,6 +933,24 @@
             <FlowIcon name="repeat-2" />Repeat last
           </button>
         </div>
+        <aside v-if="backupDue" class="release-notice">
+          <button class="btn-secondary" @click="emit('openBackup')">Back up journal</button>
+          <button class="btn-ghost" @click="setReminder(true)">Next week</button>
+        </aside>
+        <aside v-if="showNotice" class="release-notice">
+          <a :href="downloadsUrl" target="_blank" rel="noopener noreferrer">Version {{ latest }} is available</a>
+          <button type="button" class="btn-ghost" aria-label="Dismiss update" @click="dismiss">Dismiss</button>
+        </aside>
+        <section v-if="pinnedRoutines.length" class="pinned-routines" aria-label="Pinned routines">
+          <button
+            v-for="{ id, routine } in pinnedRoutines"
+            :key="id"
+            :aria-label="'Start ' + routine.name"
+            @click="requestSessionStart(routine)"
+          >
+            <FlowIcon name="star" />{{ routine.name }}
+          </button>
+        </section>
         <RecommendedActions
           v-if="goal"
           :goal="goal"
@@ -906,6 +972,7 @@
 
     <Teleport to="body">
       <!-- Optional pre-session comfort check-in -->
+      <StartCountdown v-if="preparing" @finish="finishCountdown" />
       <FeelingCheckIn
         :open="showBeforeCheckIn"
         stage="before"
@@ -936,6 +1003,7 @@
 import { ref, reactive, watch, nextTick, inject, onMounted, onUnmounted, computed } from 'vue';
 import BreathingVisualizer from './BreathingVisualizer.vue';
 import RhythmCurve from './RhythmCurve.vue';
+import StartCountdown from './StartCountdown.vue';
 import BreathPreview from './BreathPreview.vue';
 import FlowIcon from './FlowIcon.vue';
 import { formatSessionPattern, practiceLengths, remainingPracticeTime } from '@/utils/practiceSummary';
@@ -951,7 +1019,10 @@ import {
   SKIP_CHECK_INS_STORAGE_KEY,
 } from '@/constants/storageKeys';
 import { useBreathingTimer, useStorage } from '../composables';
+import { useReleaseUpdates, downloadsUrl } from '../composables/useReleaseUpdates';
+import { usePreferences } from '../composables/usePreferences';
 import { useModalIsolation } from '../composables/useModalIsolation';
+import { useBackupReminder } from '@/composables/useBackupReminder';
 import { useAppLifecycle } from '../composables/useAppLifecycle';
 import { useHrvStorage } from '../composables/useHrvStorage';
 import {
@@ -969,6 +1040,7 @@ import {
   type BreathingPhase,
   type TimerState,
   type UserGoal,
+  type UserPreferences,
 } from '@breath-in-flow/shared';
 import { setScreenAwake } from '../services/screenWake';
 import { soundService } from '../services/soundService';
@@ -984,6 +1056,23 @@ function readPreference(key: string): string | null {
 }
 
 const storage = useStorage();
+const { backupDue, setReminder } = useBackupReminder();
+const { showNotice, latest, check, dismiss } = useReleaseUpdates();
+onMounted(() => {
+  void check(true);
+});
+const { preferences, pinnedIds, updatePractice } = usePreferences();
+const pinnedRoutines = computed(() => {
+  if (!pinnedIds.value.size) return [];
+  const saved = new Map(storage.getAllConfigs().map((item) => [item.id, item]));
+  return [...pinnedIds.value].flatMap((id) => {
+    const own = saved.get(id);
+    if (own) return [{ id, routine: own }];
+    // Built-in routines follow the current Beat and Voice choices; saved presets keep their own.
+    const builtIn = guidedPresets.find((item) => item.id === id);
+    return builtIn ? [{ id, routine: withCurrentAudio(builtIn.config) }] : [];
+  });
+});
 const initialPracticeResetVersion = storage.practiceResetVersion.value;
 // Provide safe defaults for injected values to avoid test warnings when not provided
 const selectedConfig = inject<{ value: BreathingConfig | null } | null>('selectedConfig', null);
@@ -999,9 +1088,9 @@ const notificationMessage = ref('');
 type NotificationTone = 'success' | 'error' | 'warning';
 const notificationTone = ref<NotificationTone>('success');
 const notificationStyles = {
-  success: { background: 'bg-sage/10', icon: 'text-sage' },
-  error: { background: 'bg-terracotta/10', icon: 'text-danger' },
-  warning: { background: 'bg-clay/10', icon: 'text-clay' },
+  success: { icon: 'text-sage' },
+  error: { icon: 'text-danger' },
+  warning: { icon: 'text-clay' },
 };
 const notificationStyle = computed(() => notificationStyles[notificationTone.value]);
 let notificationTimeout: ReturnType<typeof setTimeout> | undefined;
@@ -1045,7 +1134,12 @@ useModalIsolation(notificationRef, showNotification, {
 const showLabCta = ref(false);
 const labCtaDismissed = ref(readPreference(LAB_CTA_DISMISSED_STORAGE_KEY) === 'true');
 
-const props = defineProps<{ goal?: UserGoal; openSettings?: boolean; editingPresetId?: string }>();
+const props = defineProps<{
+  shortcut?: 'three' | 'favorite';
+  goal?: UserGoal;
+  openSettings?: boolean;
+  editingPresetId?: string;
+}>();
 const editingPresetId = ref(props.editingPresetId);
 watch(showConfigModal, (open) => {
   if (!open) editingPresetId.value = undefined;
@@ -1054,6 +1148,8 @@ watch(showConfigModal, (open) => {
 const emit = defineEmits<{
   'switch-tab': [tab: string];
   settingsOpened: [];
+  shortcutHandled: [];
+  openBackup: [];
 }>();
 
 onMounted(() => {
@@ -1443,8 +1539,54 @@ const timer = useBreathingTimer(config, {
   },
 });
 
-const horizon = ref(false);
-const focusMode = ref(false);
+// Keep the guide usable for this session even if persistence is unavailable.
+const horizon = ref(preferences.value?.horizon ?? false);
+const focusMode = ref(preferences.value?.hideCountdown ?? false);
+const landscape = ref<NonNullable<UserPreferences['landscape']>>(preferences.value?.landscape ?? 'dawn');
+const guide = computed({
+  get: () => (horizon.value ? landscape.value : 'silk'),
+  set: (value: 'silk' | typeof landscape.value) => {
+    if (value !== 'silk') landscape.value = value;
+    horizon.value = value !== 'silk';
+  },
+});
+const prepare = ref(preferences.value?.prepare ?? false);
+const ambience = ref<NonNullable<UserPreferences['soundscape']>>(preferences.value?.soundscape ?? 'off');
+const volume = ref(preferences.value?.ambienceVolume ?? 35);
+watch(
+  [horizon, focusMode, landscape, prepare, ambience, volume],
+  ([horizon, hideCountdown, landscape, prepare, soundscape, ambienceVolume]) => {
+    updatePractice({ horizon, hideCountdown, landscape, prepare, soundscape, ambienceVolume });
+  }
+);
+const muted = ref(false);
+watch(
+  () => timer.isRunning.value,
+  (running) => {
+    if (!running) muted.value = false;
+  }
+);
+let music: ReturnType<typeof soundService.startAmbience>;
+watch(
+  () =>
+    previewing.value ||
+    (timer.isRunning.value &&
+      !muted.value &&
+      !timer.isPaused.value &&
+      !showStopConfirmation.value &&
+      timer.phase.value !== 'SESSION_COMPLETE')
+      ? ambience.value
+      : 'off',
+  (kind, _, onCleanup) => {
+    if (kind === 'off') return;
+    music = soundService.startAmbience(kind, volume.value);
+    onCleanup(() => {
+      music?.stop();
+      music = undefined;
+    });
+  }
+);
+watch(volume, (value) => music?.setVolume(value));
 const inBreath = computed(
   () => !completionSaveFailed.value && !['SET_REST', 'SET_COMPLETE', 'SESSION_COMPLETE'].includes(timer.phase.value)
 );
@@ -1486,6 +1628,7 @@ watch(
 useAppLifecycle({
   nativeOnly: true,
   onInactive: () => {
+    previewing.value = false;
     resumeAfterStopConfirmation = false;
     if (timer.isRunning.value && !timer.isPaused.value) {
       pauseSession();
@@ -1606,6 +1749,10 @@ function handleKeydown(event: KeyboardEvent) {
 }
 
 function handleSystemBack(): boolean {
+  if (preparing.value) {
+    finishCountdown(false);
+    return true;
+  }
   if (showStopConfirmation.value) {
     dismissStopConfirmation();
     return true;
@@ -1698,7 +1845,29 @@ function requestSessionStart(candidate: BreathingConfig) {
   showBeforeCheckIn.value = true;
 }
 
+const preparing = ref(false);
+let countdownScore: FeelingScore | undefined;
 function continueSessionStart(before?: FeelingScore) {
+  // Audio must be unlocked in the tap itself; a countdown outlasts the browser's permission.
+  if (pendingStartConfig.value?.soundEnabled || ambience.value !== 'off') soundService.unlock();
+  if (prepare.value && pendingStartConfig.value) {
+    countdownScore = before;
+    showBeforeCheckIn.value = false;
+    preparing.value = true;
+    return;
+  }
+  beginPractice(before);
+}
+
+function finishCountdown(start: boolean) {
+  if (!preparing.value) return;
+  preparing.value = false;
+  if (start) beginPractice(countdownScore);
+  else cancelSessionStart();
+  countdownScore = undefined;
+}
+
+function beginPractice(before?: FeelingScore) {
   const candidate = pendingStartConfig.value;
   if (!candidate) return;
   if (!startValidatedExercise(candidate, before)) {
@@ -1807,12 +1976,25 @@ function startExercise() {
   requestSessionStart(validatedConfig);
 }
 
+function consumeShortcut() {
+  const action = props.shortcut;
+  if (!action) return;
+  emit('shortcutHandled');
+  if (showConfigModal.value || isSessionVisible.value || pendingStartConfig.value || preparing.value) return;
+  const pinned = action === 'favorite' && pinnedRoutines.value[0]?.routine;
+  if (pinned) return requestSessionStart(pinned);
+  const even = guidedPresets.find((item) => item.id === 'coherent-breathing');
+  if (even) startRecommendedSession({ ...presetConfig(even), repetitions: 18 });
+}
+onMounted(consumeShortcut);
+watch(() => props.shortcut, consumeShortcut, { flush: 'post' });
+
+function withCurrentAudio(routine: BreathingConfig): BreathingConfig {
+  return { ...routine, soundEnabled: config.soundEnabled, ttsEnabled: config.ttsEnabled };
+}
+
 function startRecommendedSession(sessionConfig: BreathingConfig) {
-  requestSessionStart({
-    ...sessionConfig,
-    soundEnabled: config.soundEnabled,
-    ttsEnabled: config.ttsEnabled,
-  });
+  requestSessionStart(withCurrentAudio(sessionConfig));
 }
 
 function handleRecommendedAdjust(sessionConfig: BreathingConfig) {
@@ -1846,6 +2028,7 @@ function pauseSession() {
 
 function resumeSession() {
   soundService.setEnabled(sessionMetronomeEnabled.value);
+  if (!sessionMetronomeEnabled.value && ambience.value !== 'off' && !muted.value) soundService.unlock();
   timer.resume();
 }
 

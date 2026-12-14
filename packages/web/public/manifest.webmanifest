@@ -3,9 +3,17 @@
   "short_name": "Breath in Flow",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#201e1a",
-  "theme_color": "#201e1a",
+  "background_color": "#103d35",
+  "theme_color": "#103d35",
   "orientation": "portrait",
+  "shortcuts": [
+    { "name": "Three-minute practice", "short_name": "3 minutes", "url": "./?practice=three" },
+    {
+      "name": "First pinned routine",
+      "short_name": "Pinned routine",
+      "url": "./?practice=favorite"
+    }
+  ],
   "icons": [
     {
       "src": "icons/icon-48.png",

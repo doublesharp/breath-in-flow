@@ -11,6 +11,22 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         return true
     }
 
+    // Returning true at launch lets UIKit deliver both cold and warm quick actions here.
+    func application(_ application: UIApplication, performActionFor shortcutItem: UIApplicationShortcutItem,
+                     completionHandler: @escaping (Bool) -> Void) {
+        let action: String
+        switch shortcutItem.type {
+        case "com.breathinflow.app.three": action = "three"
+        case "com.breathinflow.app.favorite": action = "favorite"
+        default: completionHandler(false); return
+        }
+        guard let url = URL(string: "breathinflow://practice/" + action) else {
+            completionHandler(false)
+            return
+        }
+        completionHandler(ApplicationDelegateProxy.shared.application(application, open: url, options: [:]))
+    }
+
     func applicationWillResignActive(_ application: UIApplication) {
         // Sent when the application is about to move from active to inactive state. This can occur for certain types of temporary interruptions (such as an incoming phone call or SMS message) or when the user quits the application and it begins the transition to the background state.
         // Use this method to pause ongoing tasks, disable timers, and invalidate graphics rendering callbacks. Games should use this method to pause the game.

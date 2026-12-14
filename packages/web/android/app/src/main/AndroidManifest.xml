@@ -19,7 +19,18 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- Android clears the task a static shortcut opens. An empty affinity keeps that
+             away from the main task, so a paused session survives. -->
+        <activity
+            android:name=".ShortcutActivity"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

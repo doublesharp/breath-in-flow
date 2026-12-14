@@ -1326,3 +1326,111 @@
     width: 3rem;
   }
 }
+
+.release-notice {
+  flex-wrap: wrap;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.85rem;
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+.release-notice a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--fir);
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}
+
+.journal-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 0.6rem;
+  margin-bottom: 1rem;
+}
+.journal-tools > * {
+  min-width: 0;
+}
+@media (max-width: 480px) {
+  .journal-tools {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.guide-settings {
+  margin-top: 1.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem 1.5rem;
+  align-items: center;
+  font-size: 0.9rem;
+  font-weight: 550;
+}
+.guide-settings label {
+  min-width: 0;
+}
+.guide-settings label:first-child {
+  flex: 1 1 13rem;
+}
+.guide-settings label:has(input) {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+}
+.guide-settings input {
+  width: 1.15rem;
+  height: 1.15rem;
+  accent-color: var(--fir);
+}
+.guided-session.scene-moon {
+  background:
+    url('./assets/sky.webp') center / cover,
+    linear-gradient(#10243e, #435d7b 37%, #d7aaa0 64%, #0c242a);
+}
+.scene-moon .sun {
+  background: linear-gradient(#fffcec, #c5e8ed);
+  box-shadow: 0 0 55px 18px #ceeaff66;
+}
+.scene-moon .landscape:after {
+  filter: brightness(0.65) hue-rotate(65deg) saturate(0.72);
+}
+.scene-moon .session-bar,
+.scene-moon .breath-cue {
+  color: var(--paper);
+}
+.scene-moon .session-bar [aria-pressed='true'],
+.scene-moon .session-bar button:hover {
+  background: #14243875;
+}
+.guided-session.scene-forest {
+  background:
+    radial-gradient(circle at 48% 38%, #fff7c9, transparent 44%),
+    linear-gradient(#b8d4ce, #d5e2d4 48%, #0f3e37);
+  --scene: url('./assets/forest.svg');
+}
+.scene-forest .sun {
+  background: #fff4bb;
+  box-shadow: 0 0 70px 36px #ffefc097;
+}
+.guided-session.scene-coast {
+  background: linear-gradient(#a3d6de, #ffe7be 37%, #ffac8d 52%, #265665 62%, #103738);
+  --scene: url('./assets/coast.svg');
+}
+.scene-coast .landscape:after,
+.scene-forest .landscape:after {
+  background-image: linear-gradient(transparent 48%, #061e20b8 75%, #061e20dc), var(--scene);
+  background-size:
+    100% 100%,
+    100% 100%;
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .scene-coast .landscape:after,
+  .scene-forest .landscape:after {
+    background-image: linear-gradient(transparent 10%, #061e20b8 30%, #061e20dc), var(--scene);
+  }
+}

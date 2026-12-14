@@ -1,13 +1,17 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ref, nextTick } from 'vue';
 import BreathingPractice from '@/components/BreathingPractice.vue';
 import {
   LAST_CONFIG_STORAGE_KEY,
+  PREFERENCES_STORAGE_KEY,
   SESSIONS_STORAGE_KEY,
   SKIP_CHECK_INS_STORAGE_KEY,
 } from '@/constants/storageKeys';
 import { resetStorageForTesting, useStorage } from '@/composables/useStorage';
+import { reloadPreferencesForTesting } from '@/composables/usePreferences';
 import type { useBreathingTimer } from '@/composables/useBreathingTimer';
 import { goBackInModal } from '@/composables/useModalIsolation';
 import { soundService } from '@/services/soundService';
@@ -17,6 +21,7 @@ import {
   DEFAULT_BREATHING_CONFIG,
   type BreathingConfig,
   type Session,
+  type UserPreferences,
 } from '@breath-in-flow/shared';
 
 enableAutoUnmount(afterEach);
@@ -1109,8 +1114,17 @@ describe('BreathingPractice with real timer and storage', () => {
     vi.useRealTimers();
     resetStorageForTesting();
     localStorage.clear();
+    reloadPreferencesForTesting();
     useRealPracticeServices = false;
   });
+
+  function savePreferences(preferences: Partial<UserPreferences>) {
+    localStorage.setItem(
+      PREFERENCES_STORAGE_KEY,
+      JSON.stringify({ version: 1, goal: 'RELAX', ...preferences })
+    );
+    reloadPreferencesForTesting();
+  }
 
   async function startRealPractice(overrides: Partial<BreathingConfig> = {}) {
     localStorage.setItem(
@@ -1301,6 +1315,111 @@ describe('BreathingPractice with real timer and storage', () => {
       ttsEnabled: false,
     });
     expect(speakMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['chip', 'shortcut'] as const)(
+    'uses the current audio settings for a built-in routine pinned to the %s',
+    async (source) => {
+      savePreferences({ pinnedRoutineIds: ['box-breathing'] });
+      localStorage.setItem(
+        LAST_CONFIG_STORAGE_KEY,
+        JSON.stringify({ ...fullConfig('Quiet'), soundEnabled: false, ttsEnabled: false })
+      );
+      wrapper = mount(BreathingPractice, {
+        props: source === 'shortcut' ? { shortcut: 'favorite' } : {},
+        global: { stubs: ['BreathingVisualizer'] },
+      });
+      await flushPromises();
+      if (source === 'chip') {
+        await wrapper.get('[aria-label="Start Box Breathing"]').trigger('click');
+      }
+      expect(persistedSession().configSnapshot).toMatchObject({
+        name: 'Box Breathing',
+        soundEnabled: false,
+        ttsEnabled: false,
+      });
+    }
+  );
+
+  it.each(['chip', 'shortcut'] as const)(
+    'keeps the audio settings saved in a preset pinned to the %s',
+    async (source) => {
+      const { id } = useStorage().createConfig({
+        ...presetConfig(guidedPresets[0]),
+        name: 'My evening',
+        soundEnabled: true,
+        ttsEnabled: false,
+      });
+      savePreferences({ pinnedRoutineIds: [id!] });
+      localStorage.setItem(
+        LAST_CONFIG_STORAGE_KEY,
+        JSON.stringify({ ...fullConfig('Opposite'), soundEnabled: false, ttsEnabled: true })
+      );
+      wrapper = mount(BreathingPractice, {
+        props: source === 'shortcut' ? { shortcut: 'favorite' } : {},
+        global: { stubs: ['BreathingVisualizer'] },
+      });
+      await flushPromises();
+      if (source === 'chip') {
+        await wrapper.get('[aria-label="Start My evening"]').trigger('click');
+      }
+      expect(persistedSession().configSnapshot).toMatchObject({
+        name: 'My evening',
+        soundEnabled: true,
+        ttsEnabled: false,
+      });
+    }
+  );
+
+  it.each([
+    ['the beat', true, 'off', 1],
+    ['a soundscape', false, 'rain', 1],
+    ['no sound', false, 'off', 0],
+  ] as const)(
+    'unlocks audio during the starting tap for %s',
+    async (_label, soundEnabled, soundscape, calls) => {
+      savePreferences({ prepare: true, soundscape });
+      const unlock = vi.spyOn(soundService, 'unlock').mockReturnValue(null);
+      const vm = await startRealPractice({ soundEnabled });
+      expect(document.body.textContent).toContain('Get ready');
+      expect(vm.timer.isRunning.value).toBe(false);
+      expect(unlock).toHaveBeenCalledTimes(calls);
+    }
+  );
+
+  it.each(['checkin-skip', 'checkin-submit'])(
+    'unlocks audio on %s before the countdown',
+    async (control) => {
+      localStorage.removeItem(SKIP_CHECK_INS_STORAGE_KEY);
+      savePreferences({ prepare: true, soundscape: 'rain' });
+      const unlock = vi.spyOn(soundService, 'unlock').mockReturnValue(null);
+      await startRealPractice({ soundEnabled: false });
+      expect(unlock).not.toHaveBeenCalled();
+      if (control === 'checkin-submit') await clickCheckInControl('feeling-score-3');
+      await clickCheckInControl(control);
+      expect(unlock).toHaveBeenCalledOnce();
+      expect(document.body.textContent).toContain('Get ready');
+    }
+  );
+
+  it('silences the soundscape under the stop dialog between sets and restores it on Cancel', async () => {
+    savePreferences({ soundscape: 'rain' });
+    const stop = vi.fn();
+    const start = vi
+      .spyOn(soundService, 'startAmbience')
+      .mockReturnValue({ setVolume: vi.fn(), stop });
+    const vm = await startRealPractice({ restBetweenSetsSeconds: 0 });
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(vm.timer.phase.value).toBe('SET_COMPLETE');
+    expect(start).toHaveBeenCalledOnce();
+    expect(stop).not.toHaveBeenCalled();
+
+    await clickCheckInControl('session-header-exit');
+    expect(stop).toHaveBeenCalledOnce();
+    await clickCheckInControl('cancel-stop');
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(stop).toHaveBeenCalledOnce();
+    expect(vm.timer.phase.value).toBe('SET_COMPLETE');
   });
 
   it('links sessions only to the preset whose settings are in use', async () => {
@@ -1757,5 +1876,18 @@ describe('BreathingPractice goal recommendations', () => {
 
     expect(wrapper.emitted('switch-tab')).toEqual([['lab']]);
     wrapper.unmount();
+  });
+});
+
+describe('Android icon shortcuts', () => {
+  const main = resolve(process.cwd(), 'android/app/src/main');
+
+  it('open through a forwarding activity outside the task Android clears', () => {
+    const shortcuts = readFileSync(resolve(main, 'res/xml/shortcuts.xml'), 'utf8');
+    const targets = [...shortcuts.matchAll(/targetClass="([^"]+)"/g)].map((match) => match[1]);
+    expect(targets).toEqual(Array(2).fill('com.breathinflow.app.ShortcutActivity'));
+    const manifest = readFileSync(resolve(main, 'AndroidManifest.xml'), 'utf8');
+    const forwarder = manifest.match(/<activity[^>]*"\.ShortcutActivity"[^>]*>/)?.[0];
+    expect(forwarder).toContain('android:taskAffinity=""');
   });
 });

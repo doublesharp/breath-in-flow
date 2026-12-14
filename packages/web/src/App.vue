@@ -50,7 +50,7 @@
             </button>
           </nav>
           <!-- Help Button -->
-          <HelpSystem v-model:open="helpOpen" />
+          <HelpSystem ref="help" v-model:open="helpOpen" />
         </div>
       </div>
     </header>
@@ -68,6 +68,9 @@
           v-if="activeTab === 'practice'"
           key="practice"
           :goal="selectedGoal ?? undefined"
+          :shortcut="needsOnboarding || helpOpen ? undefined : shortcut"
+          @shortcut-handled="shortcut = undefined"
+          @open-backup="help?.openBackup()"
           :open-settings="openPracticeSettings"
           :editing-preset-id="editingPresetId"
           @settings-opened="clearSettingsRequest"
@@ -128,11 +131,12 @@ import TabLoadError from './components/TabLoadError.vue';
 import { usePreferences, useStorage } from './composables';
 import { goBackInModal } from './composables/useModalIsolation';
 import { AppConfig, type BreathingConfig, type UserGoal } from '@breath-in-flow/shared';
-import brandMark from '../assets/logo.svg';
+import brandMark from '../assets/icon.svg';
 
 const { selectedGoal, needsOnboarding, saveError, setGoal } = usePreferences();
 const { practiceResetVersion } = useStorage();
 const helpOpen = ref(false);
+const help = ref<InstanceType<typeof HelpSystem>>();
 
 function handleGoalSelect(goal: UserGoal) {
   setGoal(goal);
@@ -158,6 +162,51 @@ const selectedConfig = ref<BreathingConfig | null>(null);
 const openPracticeSettings = ref(false);
 const editingPresetId = ref<string>();
 let backButtonListener: PluginListenerHandle | null = null;
+
+const shortcut = ref<'three' | 'favorite'>();
+let shortcutListener: PluginListenerHandle | undefined;
+let disposed = false;
+
+function openShortcut(action?: string | null) {
+  if (disposed || (action !== 'three' && action !== 'favorite')) return;
+  if (
+    helpOpen.value ||
+    activeTab.value === 'lab' ||
+    (!needsOnboarding.value && document.querySelector('[aria-modal="true"]'))
+  )
+    return;
+  activeTab.value = 'practice';
+  shortcut.value = action;
+}
+
+function nativeShortcut(url?: string) {
+  if (url === 'breathinflow://practice/three') openShortcut('three');
+  if (url === 'breathinflow://practice/favorite') openShortcut('favorite');
+}
+
+onMounted(async () => {
+  if (!Capacitor.isNativePlatform()) {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('practice')) {
+      openShortcut(url.searchParams.get('practice'));
+      url.searchParams.delete('practice');
+      history.replaceState(history.state, '', url.href);
+    }
+    return;
+  }
+  let opened = false;
+  shortcutListener = await NativeApp.addListener('appUrlOpen', ({ url }) => {
+    opened = true;
+    nativeShortcut(url);
+  });
+  if (disposed) return void shortcutListener.remove();
+  // Capacitor retains the original launch URL across a WebView reload. Only a
+  // fresh launch should use it. The listener still accepts new shortcuts.
+  const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+  if (navigation?.type === 'reload') return;
+  const launch = await NativeApp.getLaunchUrl();
+  if (!opened) nativeShortcut(launch?.url);
+});
 
 // Auto-hide header on scroll down, show on scroll up
 const headerHidden = ref(false);
@@ -197,9 +246,12 @@ onMounted(async () => {
       }
       void NativeApp.exitApp();
     });
+    if (disposed) void backButtonListener.remove();
   }
 });
 onUnmounted(() => {
+  disposed = true;
+  void shortcutListener?.remove();
   window.removeEventListener('scroll', onScroll);
   void backButtonListener?.remove();
   backButtonListener = null;

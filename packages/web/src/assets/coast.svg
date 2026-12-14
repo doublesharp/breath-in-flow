@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 800 1000" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="sea" x2="0" y2="1">
+      <stop stop-color="#eeaf88"/><stop offset=".08" stop-color="#acafb0"/>
+      <stop offset=".23" stop-color="#579398"/><stop offset="1" stop-color="#184352"/>
+    </linearGradient>
+    <linearGradient id="glow">
+      <stop stop-color="#fff3b7" stop-opacity="0"/><stop offset=".5" stop-color="#fff3b7"/><stop offset="1" stop-color="#fff3b7" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="water" width="193" height="37" patternUnits="userSpaceOnUse">
+      <path d="M3 4h95m45 7h34M53 22h76M32 19h15m88 12h38" fill="none" stroke="#f3f5cc" stroke-opacity=".22" stroke-width="1.5" stroke-linecap="round"/>
+    </pattern>
+    <path id="gull" d="M-13 0q8-3 14 4 3-8 11-10" fill="none" stroke="#315a57" stroke-width="2.3" stroke-linecap="round"/>
+  </defs>
+  <use xlink:href="#gull" transform="translate(230 367)"/><use xlink:href="#gull" transform="translate(180 330) scale(.7)"/>
+  <use xlink:href="#gull" transform="translate(254 312) scale(.6)"/>
+  <path fill="#8b8a93" d="M800 445q-76 2-149 37l-26 18-70 13H800z"/>
+  <path fill="url(#sea)" d="M0 512h800v488H0z"/>
+  <path fill="url(#glow)" opacity=".78" d="M330 512h140l-28 27 18 12-22 9 54 30-43 11 62 22-57 15 41 36-158-4 37-22-97-25 67-14-39-21 55-32-22-15 21-7Z"/>
+  <path fill="url(#water)" d="M0 512h800v300H0z"/>
+  <path d="M0 375l83 22 39 71 68 7 17 36 52 24-101 5-158 19Z" fill="#517775"/>
+  <path d="M0 449l90 23 29 49 42 15 20 40-181 23Z" fill="#285b5b"/>
+  <path d="M800 525q-88 26-86 46l-32 13-15 30-94 6-31 28 258 20Z" fill="#2c5958"/>
+  <path d="M0 631q70 36 180 29c197-13 267 45 455 16l165-13v337H0Z" fill="#235456"/>
+  <path d="M0 629q58 32 174 25c202-14 279 49 473 15q55-11 153-6" fill="none" stroke="#d2eadc" stroke-width="5"/>
+  <path d="M0 704q230-62 439-8t361 8" fill="none" stroke="#93c7c1" stroke-width="3"/>
+</svg>
