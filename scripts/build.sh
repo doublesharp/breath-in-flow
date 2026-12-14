@@ -284,17 +284,36 @@ build_android() {
     verify_native_web_assets android
     
     cd "$WEB_DIR/android"
-    ./gradlew assembleDebug \
+    local variant="${1:-debug}"
+    local -a gradle_args=(assembleDebug)
+    if [[ "$variant" == release ]]; then
+        gradle_args=(assembleRelease -PrequireReleaseSigning=true --no-daemon)
+    fi
+    if [[ -n "${COMPUTE_JOBS:-}" ]]; then
+        gradle_args+=("--max-workers=$COMPUTE_JOBS")
+    fi
+    local apk_path="$WEB_DIR/android/app/build/outputs/apk/$variant/app-$variant.apk"
+    ./gradlew "${gradle_args[@]}" \
         -PappVersionName="$VERSION" \
         -PappVersionCode="$VERSION_CODE"
-    
-    # Clean and copy APK to dist
-    clear_output_directory "$DIST_DIR/android"
-    local apk_path="$WEB_DIR/android/app/build/outputs/apk/debug/app-debug.apk"
+
     if [[ ! -f "$apk_path" ]]; then
-        print_error "Android debug APK was not produced: $apk_path"
+        print_error "Android $variant APK was not produced: $apk_path"
         return 1
     fi
+    if [[ "$variant" == release ]]; then
+        local signer=""
+        for tool in "$ANDROID_HOME"/build-tools/*/apksigner; do
+            if [[ -x "$tool" ]]; then signer="$tool"; fi
+        done
+        if [[ -z "$signer" ]]; then
+            print_error "Android SDK Build Tools with apksigner are required for release APKs"
+            return 1
+        fi
+        "$signer" verify "$apk_path"
+    fi
+
+    clear_output_directory "$DIST_DIR/android"
     cp -f -- "$apk_path" \
         "$DIST_DIR/android/$APP_NAME_SLUG-$VERSION.apk"
     
@@ -410,7 +429,8 @@ usage() {
     echo "  mac       Build macOS app"
     echo "  win       Build Windows app"
     echo "  linux     Build Linux app"
-    echo "  android   Build Android APK"
+    echo "  android   Build a development APK"
+    echo "  android-release   Build and verify a signed APK"
     echo "  ios       Sync iOS project (requires Xcode for archive)"
     echo "  desktop   Build all desktop platforms (mac, win, linux)"
     echo "  mobile    Build all mobile platforms (android, ios)"
@@ -447,6 +467,10 @@ case "${1:-all}" in
     android)
         setup_dist
         build_android
+        ;;
+    android-release)
+        setup_dist
+        build_android release
         ;;
     ios)
         setup_dist

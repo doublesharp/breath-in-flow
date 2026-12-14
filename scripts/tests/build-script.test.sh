@@ -85,8 +85,13 @@ set -euo pipefail
 
 fixture_root="$(cd "$(dirname "$0")/../../.." && pwd)"
 printf '%s|%s\n' "$PWD" "$*" >> "$fixture_root/command.log"
-mkdir -p "$PWD/app/build/outputs/apk/debug"
-printf 'apk\n' > "$PWD/app/build/outputs/apk/debug/app-debug.apk"
+variant=debug
+if [[ "$1" == assembleRelease ]]; then
+  [[ "$*" == *"-PrequireReleaseSigning=true"* ]] || exit 2
+  variant=release
+fi
+mkdir -p "$PWD/app/build/outputs/apk/$variant"
+printf '%s\n' "$variant" > "$PWD/app/build/outputs/apk/$variant/app-$variant.apk"
 STUB
   chmod +x "$fixture_root/packages/web/android/gradlew"
 
@@ -167,8 +172,29 @@ test_android_build_orders_and_versions_release_inputs() {
     fail 'Android build did not invoke the deterministic root build first'
   [[ "$second_command" == "$canonical_fixture_root/packages/web|exec cap sync android" ]] ||
     fail 'Capacitor sync did not immediately follow the root build'
-  [[ "$third_command" == *"assembleDebug -PappVersionName=0.0.3 -PappVersionCode=3" ]] ||
+  [[ "$third_command" == *"assembleDebug "*"-PappVersionName=0.0.3 -PappVersionCode=3" ]] ||
     fail 'Gradle did not receive package-derived Android version metadata'
+}
+
+test_signed_android_build() {
+  local fixture sdk
+  fixture="$(create_fixture signed-android 0.0.3 0.0.3)"
+  sdk="$fixture/android-sdk"
+  mkdir -p "$sdk/build-tools/test"
+  cat > "$sdk/build-tools/test/apksigner" <<'SIGNER'
+#!/usr/bin/env bash
+[[ "$1" == verify && "$(cat "$2")" == release && -z "${FAIL_SIGNATURE:-}" ]]
+SIGNER
+  chmod +x "$sdk/build-tools/test/apksigner"
+  (
+    export ANDROID_HOME="$sdk" PATH="$fixture/test-bin:$PATH"
+    "$fixture/scripts/build.sh" android-release >/dev/null
+    [[ "$(cat "$fixture/dist/android/breath-in-flow-0.0.3.apk")" == release ]] ||
+      fail 'Signed build copied the wrong APK'
+    if FAIL_SIGNATURE=1 "$fixture/scripts/build.sh" android-release >/dev/null 2>&1; then
+      fail 'Invalid APK signature accepted'
+    fi
+  )
 }
 
 test_android_build_rejects_stale_native_assets() {
@@ -228,9 +254,20 @@ test_release_versions_match() {
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const read = (name) => fs.readFileSync(path.join(process.argv[2], name), 'utf8');
 const version = JSON.parse(read('packages/web/package.json')).version;
 assert.match(version, /^\d+\.\d+\.\d+$/);
+const metadata = (tag) => spawnSync(process.execPath,
+  [path.join(process.argv[2], 'scripts/release-metadata.mjs'), tag], { encoding: 'utf8' });
+for (const suffix of ['', '-preview', '-beta.2', '-rc.1']) {
+  const result = metadata(`v${version}${suffix}`);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, `asset_version=${version}\nprerelease=${Boolean(suffix)}\n`);
+}
+for (const tag of [`v${version}-`, `v${version}.1`, `v1${version}`]) {
+  assert.notEqual(metadata(tag).status, 0, `Unexpectedly accepted ${tag}`);
+}
 const [major, minor, patch] = version.split('.').map(Number);
 const buildNumber = String(major * 10000 + minor * 100 + patch);
 assert.equal(JSON.parse(read('package.json')).version, version, 'Root and app versions differ');
@@ -264,6 +301,7 @@ case "${1:-all}" in
   android)
     test_android_build_orders_and_versions_release_inputs
     test_android_build_rejects_stale_native_assets
+    test_signed_android_build
     ;;
   workspace-order)
     test_workspace_build_orders_shared_before_web
@@ -279,6 +317,7 @@ case "${1:-all}" in
     test_present_artifacts_are_copied
     test_android_build_orders_and_versions_release_inputs
     test_android_build_rejects_stale_native_assets
+    test_signed_android_build
     test_workspace_build_orders_shared_before_web
     test_desktop_builds_prepare_shared
     test_electron_mode_selects_native_build

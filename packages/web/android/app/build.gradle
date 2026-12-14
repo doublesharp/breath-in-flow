@@ -19,6 +19,9 @@ if (!releaseSigning.values().every { it }) {
     releaseSigning = releaseSigning.collectEntries { key, value -> [(key): keystoreProperties.getProperty(key)] }
 }
 def hasReleaseSigning = releaseSigning.values().every { it }
+if (project.hasProperty('requireReleaseSigning') && !hasReleaseSigning) {
+    throw new GradleException("A signed release APK requires a keystore, alias, and both passwords.")
+}
 
 android {
     namespace = "com.breathinflow.app"

@@ -20,6 +20,9 @@ jobs:
   # Run tests first
   test:
     runs-on: ubuntu-latest
+    outputs:
+      asset_version: ${{ steps.release.outputs.asset_version }}
+      prerelease: ${{ steps.release.outputs.prerelease }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -34,6 +37,11 @@ jobs:
         with:
           node-version: 22
           cache: 'pnpm'
+
+      - name: Check release tag against the app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        id: release
+        run: node scripts/release-metadata.mjs "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -218,6 +226,8 @@ jobs:
   # Build Android APK
   build-android:
     needs: test
+    outputs:
+      variant: ${{ steps.apk.outputs.variant }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -251,8 +261,15 @@ jobs:
       - name: Generate Prisma client
         run: pnpm db:generate
 
-      - name: Build and verify versioned Android APK
-        run: pnpm build:android
+      - name: Build and verify Android APK
+        id: apk
+        env:
+          ANDROID_SIGNING_MODE: ${{ vars.ANDROID_SIGNING_MODE || 'preview' }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: bash scripts/build-github-android.sh
 
       - name: Upload Android artifacts
         uses: actions/upload-artifact@v4
@@ -263,7 +280,7 @@ jobs:
 
   # Create GitHub Release
   release:
-    needs: [build-macos, build-macos-intel, build-windows, build-linux, build-android]
+    needs: [test, build-macos, build-macos-intel, build-windows, build-linux, build-android]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
 
@@ -285,41 +302,36 @@ jobs:
           find artifacts -type f \( -name "*.dmg" -o -name "*.zip" -o -name "*.exe" -o -name "*.AppImage" -o -name "*.deb" -o -name "*.apk" \) -exec cp {} release-files/ \;
           ls -la release-files/
 
-      - name: Extract version from tag
-        id: version
-        run: echo "VERSION=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_OUTPUT"
-
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
-          name: Breath in Flow v${{ steps.version.outputs.VERSION }}
+          name: Breath in Flow ${{ github.ref_name }}
           draft: false
-          prerelease: ${{ contains(github.ref, 'alpha') || contains(github.ref, 'beta') || contains(github.ref, 'rc') }}
+          prerelease: ${{ needs.test.outputs.prerelease }}
           generate_release_notes: true
           files: release-files/*
           body: |
-            ## Breath in Flow v${{ steps.version.outputs.VERSION }}
+            ## Breath in Flow ${{ github.ref_name }}
+
+            [What's new](https://github.com/doublesharp/breath-in-flow/blob/${{ github.ref_name }}/CHANGELOG.md) · [Try three breaths](https://breathinflow.doublesharp.com/)
 
             ### Downloads
 
             | Platform | File |
             |----------|------|
-            | macOS (Apple Silicon) | `Breath in Flow-*-arm64.dmg` |
-            | macOS (Intel) | `Breath in Flow-*-x64.dmg` |
-            | Windows | `Breath in Flow Setup *.exe` |
-            | Linux (AppImage) | `breath-in-flow-*.AppImage` |
-            | Linux (Debian) | `breath-in-flow-*.deb` |
-            | Android | `breath-in-flow-*.apk` |
+            | macOS (Apple Silicon) | `Breath.in.Flow-${{ needs.test.outputs.asset_version }}-arm64.dmg` |
+            | macOS (Intel) | `Breath.in.Flow-${{ needs.test.outputs.asset_version }}.dmg` |
+            | Windows installer | `Breath.in.Flow.Setup.${{ needs.test.outputs.asset_version }}.exe` |
+            | Windows portable | `Breath.in.Flow.${{ needs.test.outputs.asset_version }}.exe` |
+            | Linux (AppImage) | `breath-in-flow-${{ needs.test.outputs.asset_version }}-x86_64.AppImage` |
+            | Linux (Debian) | `breath-in-flow-${{ needs.test.outputs.asset_version }}-amd64.deb` |
+            | Android (${{ needs.build-android.outputs.variant }}) | `breath-in-flow-${{ needs.test.outputs.asset_version }}.apk` |
 
             ### Installation Notes
 
-            **macOS**: You may need to right-click and select "Open" the first time due to Gatekeeper.
+            These are custom GitHub builds. See the [installation guide](https://github.com/doublesharp/breath-in-flow#install) for your platform.
 
-            **Windows**: Windows SmartScreen may show a warning. Click "More info" then "Run anyway".
-
-            **Linux**: Make the AppImage executable: `chmod +x breath-in-flow-*.AppImage`
-
-            **Android**: Enable "Install from unknown sources" in your device settings.
+            **Android** — Preview APKs use a temporary signing key. Before switching builds, export a backup under **Help → Data** and check that the file is saved outside the app. If Android requires uninstalling the old build, that removes its local data. Restore your backup after installing.
 
             ---
 
