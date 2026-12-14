@@ -1,4 +1,4 @@
-import { reviewScreenshot } from './visual';
+import { reviewScreenshot, waitForLayout } from './visual';
 import { expect, test, type Page } from '@playwright/test';
 
 type GeometryViolation = {
@@ -18,9 +18,7 @@ async function completeOnboarding(page: Page) {
 }
 
 async function assertMobileCompliance(page: Page, surface: string) {
-  // Modal and tab entrances scale for 300–400 ms. Measure their settled
-  // geometry instead of the deliberately smaller first animation frame.
-  await page.waitForTimeout(450);
+  await waitForLayout(page);
   const result = await page.evaluate(() => {
     const visibleDialogs = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].filter(
       (dialog) => {
@@ -380,6 +378,8 @@ test('wide header and Configure Practice spacing remain responsive', async ({ pa
   await assertMobileCompliance(page, 'Wide Practice home');
   await reviewScreenshot(page, testInfo, 'desktop-header');
 
+  // Avoid subpixel rounding differences from scaling the SVG curve on entry.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.getByRole('button', { name: 'Configure practice' }).click();
   await expect(page.getByRole('dialog', { name: 'Configure Practice' })).toBeVisible();
   await assertMobileCompliance(page, 'Wide Configure Practice');

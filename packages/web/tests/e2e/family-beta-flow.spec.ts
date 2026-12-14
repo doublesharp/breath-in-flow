@@ -1,8 +1,11 @@
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { reviewScreenshot } from './visual';
 import { expect, test } from '@playwright/test';
 
 test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => localStorage.clear());
+  // Playwright isolates tests with a fresh context. Preserve this page's
+  // preferences across shortcut navigations and reloads.
   await page.clock.install();
 });
 
@@ -125,6 +128,14 @@ test('first recommended session completes, saves its check-in, and returns to Pr
   await expect(card).toContainText('Steady and comfortable');
   await expect(page.getByText('1 session completed')).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('journal.png'), animations: 'disabled' });
+  await card.getByRole('button', { name: 'Add notes' }).click();
+  await page.getByLabel('Notes', { exact: true }).fill('Morning light');
+  await page.getByRole('button', { name: 'Save notes' }).click();
+  await expect(card).toContainText('Morning light');
+  await page.getByLabel('Search journal').fill('absent text');
+  await expect(card).toHaveCount(0);
+  await page.getByLabel('Search journal').fill('MORNING');
+  await expect(card).toBeVisible();
   await card.getByRole('button', { name: 'Repeat Coherent Breathing' }).click();
   await expect(page.getByTestId('practice-panel')).toContainText('6 reps');
   await page.getByTestId('repeat-last').click();
@@ -147,8 +158,8 @@ test('onboarding and check-in actions remain reachable in landscape with enlarge
   await expect(continueButton).toBeInViewport();
   // Radio selection may scroll its container. Capture a deliberate position
   // instead of depending on the browser's automatic focus scrolling.
-  await onboarding.getByTestId('goal-onboarding-card').evaluate((card) => {
-    card.scrollTop = 0;
+  await onboarding.getByRole('heading').evaluate((heading) => {
+    heading.parentElement?.scrollTo({ top: 0, behavior: 'instant' });
   });
   await expect(onboarding.getByRole('heading')).toBeInViewport();
   await reviewScreenshot(page, testInfo, '06-landscape-large-text-onboarding');
@@ -384,4 +395,130 @@ test('adjust a rhythm, preview one breath, and change guides without restarting'
   await session.getByRole('button', { name: 'Horizon view' }).click();
   await expect(session.getByTestId('breathing-pressure-field')).toBeVisible();
   await expect(session).toContainText('Breath 1 of 18');
+});
+
+test('shortcuts respect onboarding, persistent guide choices, and the cancellable countdown', async ({
+  page,
+}) => {
+  await page.goto('/?practice=three');
+  await page.getByTestId('goal-relax').check();
+  await page.getByTestId('save-goal').click();
+  await page.getByTestId('checkin-skip').click();
+  await expect(page.getByTestId('session-dialog')).toContainText('18 reps');
+  await page.getByTestId('session-header-exit').click();
+  await page.getByRole('button', { name: 'Exit', exact: true }).click();
+  await page.getByRole('button', { name: 'Configure practice' }).click();
+  await page.getByLabel('Breathing guide', { exact: true }).selectOption('forest');
+  await page.getByLabel('Soundscape', { exact: true }).selectOption('ocean');
+  await page.getByLabel('Start with a 3-second countdown').check();
+  await page.getByTestId('close-practice-settings').click();
+  await page.getByRole('button', { name: 'Manage breathing presets' }).click();
+  await page.getByRole('button', { name: 'Pin Box Breathing to Practice' }).click();
+  await page.goto('/?practice=favorite');
+  await expect(page).toHaveURL(/\/$/);
+  await page.getByTestId('checkin-skip').click();
+  const ready = page.getByRole('dialog', { name: 'Get ready' });
+  await ready.getByRole('button', { name: 'Cancel' }).click();
+  await page.clock.fastForward(4000);
+  await expect(page.getByTestId('session-dialog')).toBeHidden();
+  await page.getByRole('button', { name: 'Start Box Breathing', exact: true }).click();
+  await page.getByTestId('checkin-skip').click();
+  await ready.getByRole('button', { name: 'Start now' }).click();
+  const session = page.getByTestId('session-dialog');
+  await expect(session).toContainText('Box Breathing');
+  await expect(session).toHaveClass(/scene-forest/);
+  await expect(session.getByRole('button', { name: 'Voice guidance' })).toHaveAttribute(
+    'aria-pressed',
+    'false'
+  );
+  const sound = session.getByRole('button', { name: 'Soundscape', exact: true });
+  await sound.click();
+  await expect(sound).toHaveAttribute('aria-pressed', 'false');
+});
+
+for (const [scene, width, height] of [
+  ['moon', 390, 844],
+  ['dawn', 640, 360],
+] as const) {
+  test(`hold instructions stay light on the dark ${scene} sky at ${width}×${height}`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width, height });
+    await page.addInitScript((landscape) => {
+      localStorage.setItem(
+        'breath-in-flow-preferences-v1',
+        JSON.stringify({
+          version: 1,
+          goal: 'RELAX',
+          horizon: true,
+          landscape,
+          pinnedRoutineIds: ['box-breathing'],
+        })
+      );
+    }, scene);
+    await page.goto('/?practice=favorite');
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
+    await page.getByTestId('checkin-skip').click();
+    const session = page.getByTestId('session-dialog');
+    await expect(session).toHaveClass(new RegExp('scene-' + scene));
+    await page.clock.fastForward(4_100);
+    const cue = session.getByRole('status');
+    await expect(cue).toHaveText('Hold');
+    await expect(cue).toBeInViewport();
+    await page.screenshot({ path: testInfo.outputPath('hold.png'), scale: 'css' });
+    await expect(cue).toHaveCSS('color', 'rgb(250, 247, 238)');
+    await expect(session.getByRole('button', { name: 'Voice guidance' })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    );
+  });
+}
+
+test('a missing download keeps its icon and links to the release page', async ({ page }) => {
+  const repo = 'doublesharp/breath-in-flow';
+  await page.route(`https://api.github.com/repos/${repo}/releases/latest`, (route) =>
+    route.fulfill({
+      json: { tag_name: 'v1.2.3', assets: [{ name: 'breath-in-flow-1.2.3.apk' }] },
+    })
+  );
+  await page.goto(pathToFileURL(resolve('../../site/index.html')).href);
+  await page.locator('#download').scrollIntoViewIfNeeded();
+  const missing = page.getByRole('link', { name: 'Apple silicon DMG · View releases' });
+  await expect(missing).toHaveAttribute('href', `https://github.com/${repo}/releases/latest`);
+  await expect(missing.locator('svg')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Android APK', exact: true })).toHaveAttribute(
+    'href',
+    `https://github.com/${repo}/releases/download/v1.2.3/breath-in-flow-1.2.3.apk`
+  );
+});
+
+test('rain, ocean, and tones fade to silence after a stop', async ({ page }) => {
+  await page.goto('/');
+  const samples = await page.evaluate(async () => {
+    const path = '/src/services/soundscape.ts';
+    const { playSoundscape } = await import(path);
+    const peaks = [];
+    for (const kind of ['rain', 'ocean', 'tones']) {
+      const rate = 44100;
+      const audio = new OfflineAudioContext(1, rate, rate);
+      const track = playSoundscape(audio, kind, 35);
+      const mid = audio.suspend(0.5);
+      const finished = audio.startRendering();
+      await mid;
+      track.stop();
+      await audio.resume();
+      const data = (await finished).getChannelData(0);
+      const peak = (values: Float32Array) => values.reduce((n, x) => Math.max(n, Math.abs(x)), 0);
+      peaks.push({
+        kind,
+        active: peak(data.subarray(0, rate / 2)),
+        quiet: peak(data.subarray(rate * 0.75)),
+      });
+    }
+    return peaks;
+  });
+  for (const { kind, active, quiet } of samples) {
+    expect(active, kind).toBeGreaterThan(0.001);
+    expect(quiet, kind).toBe(0);
+  }
 });

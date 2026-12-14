@@ -71,6 +71,19 @@ export default defineConfig(({ mode }) => {
     },
     server: {
       port: 7080,
+      // Writing a reviewed screenshot fingerprint must not reload a session in progress.
+      hmr: mode !== 'e2e',
+      watch:
+        mode === 'e2e'
+          ? null
+          : {
+              ignored: [
+                '**/android/**',
+                '**/ios/**',
+                '**/playwright-report/**',
+                '**/test-results/**',
+              ],
+            },
     },
     build: {
       outDir: 'dist',
