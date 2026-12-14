@@ -51,7 +51,7 @@ Efficiency evidence uses matched fixtures and operation counts, not a latency or
 
 Three visual fixtures were updated after inspection: the before/after check-in screens include the existing skip preference, and desktop configuration includes the corrected checkbox touch target. The paused-session screenshot now freezes the clock before starting, removing a wall-clock animation race. Screenshot tolerances were not loosened, and the final browser run passed without updating fixtures.
 
-Run logs, red/green regressions, coverage reports, source hashes, and the final browser report are retained outside git at `/Volumes/Scratch/breath-in-flow/reports/review-2026-10-23`. The final full-suite source/test hashes matched the completed fixes.
+Run logs, red/green regressions, coverage reports, source hashes, and the final browser report are retained outside git. The final full-suite source/test hashes matched the completed fixes.
 
 ## Completeness limits
 
@@ -65,10 +65,10 @@ The fixes were committed by implementation area. Application metadata is aligned
 
 Release preparation found additional build-path defects. Electron commands now select Vite's `electron` mode without Unix-only environment assignments, with a regression checking relative asset paths and native build plugins. Each desktop CI job builds shared before consuming it, and the Android job uses the existing versioned build and asset-verification command. The Intel runner now uses `macos-15-intel`, a [supported GitHub runner](https://docs.github.com/en/actions/reference/runners/github-hosted-runners). Build jobs leave publication to the final draft-release job.
 
-Fresh checks passed after these changes: all **1,408 tests**, build-script regressions, typechecks, ESLint, `actionlint`, the production web build, and the Electron renderer/main/preload builds. The Electron build establishes bundle generation, not installer or hardware acceptance. Closeout logs are retained under the audit's Scratch report directory in `closeout/`.
+Fresh checks passed after these changes: all **1,408 tests**, build-script regressions, typechecks, ESLint, `actionlint`, the production web build, and the Electron renderer/main/preload builds. The Electron build establishes bundle generation, not installer or hardware acceptance. Closeout logs are retained under the audit's external report directory in `closeout/`.
 
 ## CI follow-up
 
 The first GitHub release run passed tests and all desktop builds, but Android SDK setup failed because the action's default package list requested the removed `tools` package. The workflow now explicitly requests `platform-tools`. The [rerun on main](https://github.com/doublesharp/breath-in-flow/actions/runs/39985805915) passed tests and all five platform builds; release creation is intentionally skipped for a branch run.
 
-The downloaded Android APK passed `apksigner verify`. Its manifest reports `com.breathinflow.app`, version `0.0.4`, minimum Android API 24, and ARM and x86 architectures. It is a debug build for direct installation. The CI fix is included in the `0.0.5` patch release, with native build number `5`. Logs and artifact checks are retained in the audit's `ci-fixes/` Scratch report directory.
+The downloaded Android APK passed `apksigner verify`. Its manifest reports `com.breathinflow.app`, version `0.0.4`, minimum Android API 24, and ARM and x86 architectures. It is a debug build for direct installation. The CI fix is included in the `0.0.5` patch release, with native build number `5`. Logs and artifact checks are retained in the audit's `ci-fixes/` external report directory.
