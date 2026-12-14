@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Breath in Flow · Guided breathing at your pace</title>
+    <meta
+      name="description"
+      content="Try three guided breaths, create a rhythm of your own, and keep a private practice journal. Free for Mac, Windows, Linux, and Android."
+    />
+    <link rel="canonical" href="https://breathinflow.doublesharp.com/" />
+    <meta name="theme-color" content="#faf7ee" />
+    <meta property="og:title" content="Breath in Flow" />
+    <meta
+      property="og:description"
+      content="Find your breathing rhythm. Try three breaths right here."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://breathinflow.doublesharp.com/" />
+    <meta property="og:image" content="https://breathinflow.doublesharp.com/assets/og-image.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="assets/icon.svg" />
+    <link rel="stylesheet" href="site.css" />
+    <script defer src="site.js"></script>
+  </head>
+  <body>
+    <a href="#main" class="skip">Skip to content</a>
+    <svg
+      aria-hidden="true"
+      width="0"
+      height="0"
+      style="position: absolute"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <symbol id="arrow" viewBox="0 0 24 24">
+        <path d="M12 3v14m-6-6 6 6 6-6M4 16v4h16v-4" />
+      </symbol>
+      <symbol id="play" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          stroke="none"
+          d="M6 4.5Q6 2.6 7.7 3.6L21 12 7.7 20.4Q6 21.4 6 19.5Z"
+        />
+      </symbol>
+    </svg>
+    <header class="wrap">
+      <a href="#main" class="brand"
+        ><img src="assets/icon.svg" width="38" height="38" alt="" />Breath in Flow</a
+      >
+      <nav aria-label="Page">
+        <a href="#practice">Practice</a><a href="#features">Features</a><a href="#questions">FAQ</a>
+      </nav>
+      <a class="button small" href="#download"
+        >Download <svg aria-hidden="true"><use href="#arrow" /></svg
+      ></a>
+    </header>
+    <main id="main">
+      <section class="hero">
+        <div class="intro">
+          <h1>Find your breathing <em>rhythm.</em></h1>
+          <p>
+            Follow a gentle visual guide, set your own pace, and keep a private journal of how you
+            feel.
+          </p>
+          <div class="links">
+            <a href="#practice" class="button" id="try"
+              ><svg aria-hidden="true"><use href="#play" /></svg>Try three breaths</a
+            >
+            <a href="#download" class="button outline"
+              >Get the free app <svg aria-hidden="true"><use href="#arrow" /></svg
+            ></a>
+          </div>
+        </div>
+        <div class="vista" aria-hidden="true">
+          <div class="sun"></div>
+          <img src="assets/horizon.webp" alt="" fetchpriority="high" />
+        </div>
+      </section>
+      <section class="demo" id="practice" aria-labelledby="practice-title">
+        <div class="wrap split">
+          <div class="orb" aria-hidden="true">
+            <img width="500" height="500" src="assets/silk.webp" alt="" loading="lazy" id="silk" />
+            <div><span id="phase">Ready?</span><span id="count">30 seconds</span></div>
+          </div>
+          <div class="copy">
+            <span class="kicker">A half-minute practice</span>
+            <h2 id="practice-title">Follow the light.</h2>
+            <p>
+              Breathe in as the circle grows and out as it settles. Keep it comfortable. You can
+              pause at any time.
+            </p>
+            <noscript
+              >Enable JavaScript for the guided demo. The app downloads below work without
+              it.</noscript
+            >
+            <div class="controls" hidden>
+              <fieldset>
+                <legend>Choose your rhythm</legend>
+                <label
+                  ><input type="radio" name="pace" value="5" checked /><span
+                    >5s in · 5s out</span
+                  ></label
+                >
+                <label
+                  ><input type="radio" name="pace" value="4" /><span>4s in · 6s out</span></label
+                >
+              </fieldset>
+              <div class="links">
+                <button type="button" class="button" id="start">Start</button>
+                <button type="button" id="reset" class="outline button" hidden>Reset</button>
+                <span id="progress" role="status"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section id="features" class="wrap split features">
+        <div class="copy">
+          <span class="kicker">Inside the app</span>
+          <h2>Make it yours.</h2>
+          <details name="feature" open>
+            <summary>Set a rhythm</summary>
+            <p>
+              Choose a routine like box breathing, or adjust each inhale, exhale, and hold. Try one
+              breath before committing to a set.
+            </p>
+          </details>
+          <details name="feature">
+            <summary>Practice with your eyes closed</summary>
+            <p>
+              Let voice cues call out each phase, or keep time with a soft beat. Adjust them
+              separately while you practice.
+            </p>
+          </details>
+          <details name="feature">
+            <summary>Look back on your week</summary>
+            <p>
+              Check in before and after, jot down a thought, and see how your sessions and hold
+              times change. Repeat any rhythm from your journal.
+            </p>
+          </details>
+          <details name="feature">
+            <summary>Explore pulse variability</summary>
+            <p>
+              On a supported phone, use the camera or motion sensors for a separate pulse check.
+              Compare five breathing rates to explore which pace feels right.
+            </p>
+          </details>
+        </div>
+        <figure
+          class="illustration"
+          aria-label="Example of a three-minute Coherent Breathing routine"
+        >
+          <div class="phone">
+            <div class="mini-brand">
+              <img src="assets/icon.svg" alt="" width="22" height="22" /> Breath in Flow
+            </div>
+            <img src="assets/alpine-dawn.webp" alt="" loading="lazy" width="330" height="292" />
+            <div class="routine">
+              <span class="kicker">Recommended for you</span>
+              <h3>Coherent Breathing</h3>
+              <p><b>5s</b> inhale &nbsp; <b>5s</b> exhale</p>
+              <p>3m &nbsp;·&nbsp; 18 reps &nbsp;·&nbsp; 1 set</p>
+              <div class="duration"><span>1m</span><b>3m</b><span>5m</span><span>10m</span></div>
+              <div class="faux">
+                <svg aria-hidden="true"><use href="#play" /></svg>Start Practice
+              </div>
+              <p>Adjust rhythm</p>
+            </div>
+          </div>
+        </figure>
+      </section>
+      <section id="download">
+        <div class="wrap">
+          <span class="kicker">Free · No account required</span>
+          <h2>Take it with you.</h2>
+          <p>
+            Install a custom build from
+            <a href="https://github.com/doublesharp/breath-in-flow/releases/latest"
+              >GitHub Releases</a
+            >. <span id="source">Open Assets and choose the file for your device.</span>
+          </p>
+          <div class="platforms">
+            <article>
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M3 4h18v13H3zM12 17v4m-5 0h10" />
+              </svg>
+              <h3>Mac</h3>
+              <p>Open the DMG and drag the app to Applications.</p>
+              <a
+                data-asset="arm"
+                href="https://github.com/doublesharp/breath-in-flow/releases/latest"
+                >Apple silicon DMG<svg aria-hidden="true"><use href="#arrow" /></svg></a
+              ><a
+                data-asset="intel"
+                href="https://github.com/doublesharp/breath-in-flow/releases/latest"
+                >Intel DMG<svg aria-hidden="true"><use href="#arrow" /></svg
+              ></a>
+            </article>
+            <article>
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M3 5l18-3v20L3 19zM3 12h18M11 4v16" />
+              </svg>
+              <h3>Windows</h3>
+              <p>Run the Setup file, or choose the standalone EXE.</p>
+              <a
+                data-asset="win"
+                href="https://github.com/doublesharp/breath-in-flow/releases/latest"
+                >Setup EXE<svg aria-hidden="true"><use href="#arrow" /></svg></a
+              ><a
+                data-asset="portable"
+                href="https://github.com/doublesharp/breath-in-flow/releases/latest"
+                >Portable EXE<svg aria-hidden="true"><use href="#arrow" /></svg
+              ></a>
+            </article>
+            <article>
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <rect x="2" y="4" width="20" height="16" rx="3" />
+                <path d="m6 9 3 3-3 3m6 0h5" />
+              </svg>
+              <h3>Linux</h3>
+              <p>Make the AppImage executable or install the Debian package.</p>
+              <a
+                data-asset="linux"
+                href="https://github.com/doublesharp/breath-in-flow/releases/latest"
+                >AppImage<svg aria-hidden="true"><use href="#arrow" /></svg></a
+              ><a
+                data-asset="deb"
+                href="https://github.com/doublesharp/breath-in-flow/releases/latest"
+                >Debian AMD64<svg aria-hidden="true"><use href="#arrow" /></svg
+              ></a>
+            </article>
+            <article>
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <rect x="5" y="2" width="14" height="20" rx="3" />
+                <path d="M10 18h4" />
+              </svg>
+              <h3>Android</h3>
+              <p>Back up your journal before replacing a preview installation.</p>
+              <a
+                data-asset="apk"
+                href="https://github.com/doublesharp/breath-in-flow/releases/latest"
+                >Android APK<svg aria-hidden="true"><use href="#arrow" /></svg
+              ></a>
+            </article>
+          </div>
+          <p class="smallprint">
+            These builds are distributed outside the app stores. You may see a publisher warning.
+            <a href="https://github.com/doublesharp/breath-in-flow#install"
+              >Read installation instructions</a
+            >
+          </p>
+          <p class="smallprint">
+            iPhone and iPad currently require a
+            <a href="https://github.com/doublesharp/breath-in-flow#iphone-and-ipad-xcode"
+              >source build with Xcode</a
+            >.
+          </p>
+        </div>
+      </section>
+      <section class="wrap faq" id="questions">
+        <h2>Good to know.</h2>
+        <div>
+          <details>
+            <summary>Does it work offline?</summary>
+            <p>
+              Yes. Once you’ve installed the app, you can practice, track sessions, and browse your
+              journal offline. This page checks GitHub for downloads when you reach the download
+              section.
+            </p>
+          </details>
+          <details>
+            <summary>Where does my journal go?</summary>
+            <p>
+              Your practice history stays on your device. There’s no account or automatic cloud
+              sync. Choose Help → Data → Export backup to save a copy you can restore on another
+              device.
+            </p>
+          </details>
+          <details>
+            <summary>How do I update on Android?</summary>
+            <p>
+              Export a backup before installing a new APK. If Android won’t update the existing app,
+              check that you have the backup before uninstalling. Reinstalling clears local data.
+              Use Restore backup to bring your journal back.
+            </p>
+          </details>
+          <details>
+            <summary>Do I need a wearable?</summary>
+            <p>
+              No. Guided sessions work without sensors. Optional phone-based pulse checks are for
+              personal wellness and are separate from the breathing guide.
+            </p>
+          </details>
+        </div>
+      </section>
+    </main>
+    <footer class="wrap">
+      <a class="brand" href="#main"
+        ><img src="assets/icon.svg" width="30" height="30" alt="" />Breath in Flow</a
+      >
+      <a href="privacy.html">App privacy</a
+      ><a href="https://github.com/doublesharp/breath-in-flow">GitHub ↗</a>
+    </footer>
+  </body>
+</html>

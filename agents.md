@@ -4,6 +4,12 @@
 
 A breathing practice app for guided breathwork sessions with customizable breathing exercises, hold times, repetitions, and sets.
 
+## Deployment
+
+The download site runs on DoublePaaS. Use the `deploy-doublepaas` skill and read
+the [deployment guide](docs/deployment.md) before changing its setup or publishing.
+App installers are released separately through GitHub Actions.
+
 ## Core Features
 
 1. **Breathing Parameters Configuration**
