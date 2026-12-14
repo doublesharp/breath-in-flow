@@ -11,46 +11,26 @@
         aria-modal="true"
         aria-labelledby="stop-session-title"
         aria-describedby="stop-session-description"
-        class="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+        class="flow-overlay z-[60]"
         @click.self="dismissStopConfirmation"
       >
-        <div class="card-solid max-w-md w-full animate-scale-in">
-          <div class="flex items-start gap-4">
-            <div class="p-3 rounded-xl bg-terracotta/10">
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                class="w-6 h-6 text-danger"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-              >
-                <path
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  stroke-width="2"
-                  d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
-                />
-              </svg>
-            </div>
-            <div class="flex-1">
-              <h3 id="stop-session-title" class="text-xl font-bold text-primary mb-2">Stop Session?</h3>
-              <p id="stop-session-description" class="text-secondary mb-6">
-                Choose what to do with this in-progress session. You can keep going, save the incomplete progress, or
-                exit without saving.
-              </p>
-              <div class="flex flex-col sm:flex-row gap-3 justify-end">
-                <button
-                  ref="cancelStopButtonRef"
-                  data-testid="cancel-stop"
-                  @click="dismissStopConfirmation"
-                  class="btn-secondary"
-                >
-                  Cancel
-                </button>
-                <button @click="saveIncompleteSession" class="btn-primary">Save Session</button>
-                <button @click="exitWithoutSavingSession" class="btn-danger">Exit</button>
-              </div>
-            </div>
+        <div class="flow-confirm flow-paper animate-scale-in">
+          <FlowIcon name="pause" class="confirm-icon text-sage" />
+          <h3 id="stop-session-title" class="text-xl font-bold text-primary mb-2">Stop Session?</h3>
+          <p id="stop-session-description" class="text-secondary mb-6">
+            Your practice is paused. Save your progress to the journal, or exit without saving.
+          </p>
+          <div class="flow-actions stop-actions">
+            <button
+              ref="cancelStopButtonRef"
+              data-testid="cancel-stop"
+              @click="dismissStopConfirmation"
+              class="btn-secondary"
+            >
+              Cancel
+            </button>
+            <button @click="saveIncompleteSession" class="btn-primary">Save Session</button>
+            <button @click="exitWithoutSavingSession" class="btn-danger">Exit</button>
           </div>
         </div>
       </div>
@@ -59,39 +39,16 @@
         v-if="showNotification"
         ref="notificationRef"
         :role="notificationTone === 'success' ? 'status' : 'alert'"
-        class="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+        class="flow-overlay z-[70]"
         @click.self="showNotification = false"
       >
-        <div class="card-solid max-w-md w-full animate-scale-in">
-          <div class="flex items-start gap-4">
-            <div :class="['p-3 rounded-xl', notificationStyle.background]">
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                :class="['w-6 h-6', notificationStyle.icon]"
-                aria-hidden="true"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-              >
-                <path
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  stroke-width="2"
-                  :d="
-                    notificationTone === 'success'
-                      ? 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z'
-                      : 'M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z'
-                  "
-                />
-              </svg>
-            </div>
-            <div class="flex-1">
-              <h3 class="text-xl font-bold text-primary mb-2">{{ notificationMessage }}</h3>
-              <div class="flex gap-3 justify-end mt-4">
-                <button @click="showNotification = false" class="btn-primary">OK</button>
-              </div>
-            </div>
-          </div>
+        <div class="flow-confirm flow-paper animate-scale-in">
+          <FlowIcon
+            :name="notificationTone === 'success' ? 'check' : 'alert'"
+            :class="['confirm-icon', notificationStyle.icon]"
+          />
+          <h3>{{ notificationMessage }}</h3>
+          <div class="flow-actions"><button @click="showNotification = false" class="btn-primary">OK</button></div>
         </div>
       </div>
 
@@ -102,37 +59,18 @@
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="overwrite-preset-title"
-        class="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+        class="flow-overlay z-[70]"
         @click.self="showOverwriteConfirmation = false"
       >
-        <div class="card-solid max-w-md w-full animate-scale-in">
-          <div class="flex items-start gap-4">
-            <div class="p-3 rounded-xl bg-clay/10">
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                class="w-6 h-6 text-clay"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-              >
-                <path
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  stroke-width="2"
-                  d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
-                />
-              </svg>
-            </div>
-            <div class="flex-1">
-              <h3 id="overwrite-preset-title" class="text-xl font-bold text-primary mb-2">Overwrite Preset?</h3>
-              <p class="text-secondary mb-6">
-                A preset named "{{ configName }}" already exists. Do you want to overwrite it?
-              </p>
-              <div class="flex gap-3 justify-end">
-                <button @click="showOverwriteConfirmation = false" class="btn-secondary">Cancel</button>
-                <button @click="confirmOverwrite" class="btn-warning">Overwrite</button>
-              </div>
-            </div>
+        <div class="flow-confirm flow-paper animate-scale-in">
+          <FlowIcon name="repeat-2" class="confirm-icon text-sage" />
+          <h3 id="overwrite-preset-title" class="text-xl font-bold text-primary mb-2">Overwrite Preset?</h3>
+          <p class="text-secondary mb-6">
+            A preset named "{{ configName }}" already exists. Do you want to overwrite it?
+          </p>
+          <div class="flow-actions">
+            <button @click="showOverwriteConfirmation = false" class="btn-secondary">Cancel</button>
+            <button @click="confirmOverwrite" class="btn-primary">Overwrite</button>
           </div>
         </div>
       </div>
@@ -390,11 +328,11 @@
         role="dialog"
         aria-modal="true"
         aria-labelledby="configure-practice-title"
-        class="fixed inset-0 z-[60] flex items-center justify-center p-2 sm:p-4 bg-black/50 backdrop-blur-sm overflow-y-auto"
+        class="flow-overlay z-[60] settings-overlay"
         @click.self="showConfigModal = false"
       >
         <div
-          class="card-solid flow-paper practice-settings grid max-h-[calc(100dvh-1rem)] w-full max-w-4xl grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden !p-0 animate-scale-in sm:max-h-[90dvh]"
+          class="card-solid flow-paper practice-settings grid max-h-full w-full max-w-4xl grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden !p-0 animate-scale-in sm:max-h-[90dvh]"
         >
           <!-- Modal Header -->
           <div

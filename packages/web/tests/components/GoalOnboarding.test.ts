@@ -10,10 +10,15 @@ describe('GoalOnboarding', () => {
     expect(dialog.attributes('aria-labelledby')).toBe('goal-onboarding-title');
     expect(wrapper.find('#goal-onboarding-title').exists()).toBe(true);
     expect(wrapper.findAll('input[name="wellness-goal"]')).toHaveLength(4);
-    expect(dialog.classes()).toContain('overflow-y-auto');
+    expect(dialog.classes()).toContain('flow-overlay');
+    expect(wrapper.get('[data-testid="goal-onboarding-card"]').classes()).toEqual(
+      expect.arrayContaining(['max-h-full', 'w-full', 'min-w-0', 'flow-paper'])
+    );
     const actions = wrapper.get('[data-testid="goal-onboarding-actions"]');
     expect(actions.classes()).toEqual(expect.arrayContaining(['sticky', 'bottom-0']));
-    expect(actions.element.previousElementSibling?.classList.contains('overflow-y-auto')).toBe(true);
+    expect(actions.element.previousElementSibling?.classList.contains('overflow-y-auto')).toBe(
+      true
+    );
     expect(actions.get('button').attributes('disabled')).toBeDefined();
     expect(actions.get('#goal-selection-hint').text()).toBe('Select a goal to continue');
   });

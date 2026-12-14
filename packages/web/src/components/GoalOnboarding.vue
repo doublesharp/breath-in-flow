@@ -5,11 +5,11 @@
     role="dialog"
     aria-modal="true"
     aria-labelledby="goal-onboarding-title"
-    class="fixed inset-0 z-[100] flex items-start sm:items-center justify-center overflow-y-auto p-4 bg-black/70 backdrop-blur-sm safe-area-top safe-area-bottom"
+    class="flow-overlay z-[100]"
   >
     <div
       data-testid="goal-onboarding-card"
-      class="card-solid my-auto grid max-h-[calc(100dvh-2rem)] w-full max-w-lg min-w-0 grid-rows-[minmax(0,1fr)_auto] overflow-hidden !p-0 animate-scale-in"
+      class="card-solid flow-paper my-auto grid max-h-full w-full max-w-lg min-w-0 grid-rows-[minmax(0,1fr)_auto] overflow-hidden !p-0 animate-scale-in"
     >
       <div class="min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6">
         <h2

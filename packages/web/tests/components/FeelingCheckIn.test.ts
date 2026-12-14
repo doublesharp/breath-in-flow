@@ -34,13 +34,15 @@ describe('FeelingCheckIn', () => {
     for (const label of COMFORT_LABELS) {
       expect(wrapper.text()).toContain(label);
     }
-    expect(dialog.classes()).toContain('overflow-y-auto');
+    expect(dialog.classes()).toContain('flow-overlay');
     expect(wrapper.get('[data-testid="checkin-card"]').classes()).toEqual(
-      expect.arrayContaining(['max-h-[calc(100dvh-2rem)]', 'w-[calc(100vw-2rem)]', 'min-w-0'])
+      expect.arrayContaining(['max-h-full', 'w-full', 'min-w-0', 'flow-paper'])
     );
-    expect(wrapper.get('[data-testid="checkin-actions"]').classes()).toEqual(
-      expect.arrayContaining(['sticky', 'bottom-0', 'z-10'])
+    const actions = wrapper.get('[data-testid="checkin-actions"]');
+    expect(actions.element.previousElementSibling?.classList.contains('overflow-y-auto')).toBe(
+      true
     );
+    expect(actions.classes()).toEqual(expect.arrayContaining(['sticky', 'bottom-0', 'z-10']));
   });
 
   it('emits skip without a score when the skip control is used', async () => {

@@ -38,6 +38,12 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       <path d="m8 6 4-4 4 4" />
       <path d="M16 18a4 4 0 0 0-8 0" />
     </g>
+    <g v-else-if="name === 'star'"><path d="m12 2 3 6.4 7 1-5 4.9 1.2 7-6.2-3.4-6.2 3.4 1.2-7-5-4.9 7-1Z" /></g>
+    <g v-else-if="name === 'trash'"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7" /></g>
+    <g v-else-if="name === 'alert'">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v6m0 4h.01" />
+    </g>
     <g v-else-if="name === 'library'">
       <path d="m16 6 4 14" />
       <path d="M12 6v14" />

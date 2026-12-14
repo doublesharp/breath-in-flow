@@ -15,19 +15,14 @@
           </h1>
 
           <!-- Safety Notice -->
-          <div
-            class="mb-6 rounded-xl border border-clay/25 bg-clay/10 p-4"
-          >
+          <div class="mb-6 rounded-xl border border-clay/25 bg-clay/10 p-4">
             <p class="text-sm text-secondary leading-relaxed">
               Breathe through your nose. Keep breathing comfortable and shallow — do not breathe deeply. If you feel
               faint, dizzy, or your heart beats too hard, take shallower, smoother breaths.
             </p>
           </div>
 
-          <div
-            v-if="timerConfig.ttsEnabled || timerConfig.soundEnabled"
-            class="mb-6 flex flex-wrap items-center gap-3"
-          >
+          <div v-if="timerConfig.ttsEnabled || timerConfig.soundEnabled" class="mb-6 flex flex-wrap items-center gap-3">
             <button
               type="button"
               data-testid="assessment-audio-check"
@@ -78,12 +73,7 @@
           </div>
 
           <!-- Sensor Selection -->
-          <div
-            class="mb-6 space-y-3"
-            data-testid="sensor-selection"
-            role="group"
-            aria-labelledby="pulse-timing-label"
-          >
+          <div class="mb-6 space-y-3" data-testid="sensor-selection" role="group" aria-labelledby="pulse-timing-label">
             <p id="pulse-timing-label" class="text-sm font-medium text-secondary">Pulse Timing Measurement</p>
             <div class="grid grid-cols-1 gap-2">
               <button
@@ -93,9 +83,7 @@
                 :aria-pressed="selectedSensorMode === mode.value"
                 :class="[
                   'p-3 rounded-lg border text-left transition-all',
-                  selectedSensorMode === mode.value
-                    ? 'border-sage bg-sage/10'
-                    : 'border-line-subtle bg-surface-inset',
+                  selectedSensorMode === mode.value ? 'border-sage bg-sage/10' : 'border-line-subtle bg-surface-inset',
                 ]"
               >
                 <div class="font-medium text-primary">{{ mode.label }}</div>
@@ -452,9 +440,7 @@
               Suggested Rate
             </h2>
             <p class="text-5xl font-bold text-sage mb-1">{{ selectedRate }} BPM</p>
-            <p class="text-sm text-muted">
-              Score: {{ trialScores.find((s) => s.rate === selectedRate)?.score ?? 0 }}
-            </p>
+            <p class="text-sm text-muted">Score: {{ trialScores.find((s) => s.rate === selectedRate)?.score ?? 0 }}</p>
           </div>
 
           <!-- All Trial Scores -->
@@ -492,12 +478,7 @@
                 Save &amp; Create Preset
               </button>
               <button @click="phase = 'SCORING'" class="btn-secondary" :disabled="isSavingResult">Edit ratings</button>
-              <button
-                data-testid="cancel-btn"
-                @click="requestCancel"
-                class="btn-secondary"
-                :disabled="isSavingResult"
-              >
+              <button data-testid="cancel-btn" @click="requestCancel" class="btn-secondary" :disabled="isSavingResult">
                 Cancel
               </button>
             </div>
@@ -507,11 +488,7 @@
     </div>
 
     <!-- ======================== CANCEL CONFIRMATION MODAL ======================== -->
-    <div
-      v-if="showCancelConfirm"
-      class="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
-      @click.self="showCancelConfirm = false"
-    >
+    <div v-if="showCancelConfirm" class="flow-overlay z-[60]" @click.self="showCancelConfirm = false">
       <div
         ref="cancelDialogRef"
         data-testid="cancel-assessment-dialog"
@@ -520,41 +497,20 @@
         aria-labelledby="cancel-assessment-title"
         aria-describedby="cancel-assessment-description"
         tabindex="-1"
-        class="card-solid max-w-md w-full animate-scale-in"
+        class="flow-confirm flow-paper animate-scale-in"
       >
-        <div class="flex items-start gap-4">
-          <div class="p-3 rounded-xl bg-terracotta/10">
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              class="w-6 h-6 text-danger"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2"
-                d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
-              />
-            </svg>
-          </div>
-          <div class="flex-1">
-            <h3 id="cancel-assessment-title" class="text-xl font-bold text-primary mb-2">Cancel assessment?</h3>
-            <p id="cancel-assessment-description" class="text-secondary mb-6">
-              {{
-                savedAssessment
-                  ? 'Your assessment is saved, but it has no practice preset yet.'
-                  : 'All progress will be lost.'
-              }}
-            </p>
-            <div class="flex gap-3 justify-end">
-              <button ref="cancelSafeActionRef" @click="showCancelConfirm = false" class="btn-secondary">
-                Go Back
-              </button>
-              <button @click="confirmCancel" class="btn-danger">Confirm Cancel</button>
-            </div>
-          </div>
+        <FlowIcon name="activity" class="confirm-icon text-danger" />
+        <h3 id="cancel-assessment-title" class="text-xl font-bold text-primary mb-2">Cancel assessment?</h3>
+        <p id="cancel-assessment-description" class="text-secondary mb-6">
+          {{
+            savedAssessment
+              ? 'Your assessment is saved, but it has no practice preset yet.'
+              : 'All progress will be lost.'
+          }}
+        </p>
+        <div class="flow-actions">
+          <button ref="cancelSafeActionRef" @click="showCancelConfirm = false" class="btn-secondary">Go Back</button>
+          <button @click="confirmCancel" class="btn-danger">Confirm Cancel</button>
         </div>
       </div>
     </div>
@@ -583,6 +539,7 @@ export function buildAssessmentTrials(
 </script>
 
 <script setup lang="ts">
+import FlowIcon from './FlowIcon.vue';
 import { ref, reactive, computed, nextTick, onMounted, onUnmounted, shallowRef, watch } from 'vue';
 import BreathingVisualizer from './BreathingVisualizer.vue';
 import HrOscillation from './hrv/HrOscillation.vue';

@@ -27,18 +27,114 @@
   background: var(--paper);
   color: var(--ink);
 }
-.app-shell:not(.flow-paper) {
-  --surface-page: #0d2424;
-  --surface-card: #14302f;
-  --surface-raised: #1a3835;
-  --surface-inset: #102927;
-  --accent-sage: #bce2cc;
-  --text-muted: #b5c7bb;
-  --text-muted-raised: #c4d5ca;
+.app-shell {
   background: var(--surface-page);
 }
-.app-shell {
-  font-family: 'Avenir Next', 'Helvetica Neue', system-ui, sans-serif;
+.app-brand {
+  font-weight: 650;
+  letter-spacing: -0.045em;
+}
+
+/* Teleported dialogs live outside the app shell. Set their surface explicitly. */
+.flow-overlay {
+  --gutter: 1rem;
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(var(--gutter), env(safe-area-inset-top, 0px))
+    max(var(--gutter), env(safe-area-inset-right, 0px))
+    max(var(--gutter), env(safe-area-inset-bottom, 0px))
+    max(var(--gutter), env(safe-area-inset-left, 0px));
+  background: rgb(5 28 26 / 58%);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+.flow-overlay > :first-child {
+  max-height: 100%;
+  min-width: 0;
+  border-radius: 1.6rem;
+  box-shadow: 0 1rem 4rem rgb(0 19 14 / 22%);
+}
+.flow-confirm {
+  width: min(100%, 25rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: clamp(1.25rem, 5vw, 1.75rem);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.flow-confirm :is(h2, h3),
+.help-modal #help-dialog-title,
+.flow-heading {
+  font: 400 clamp(1.65rem, 4vw, 2rem)/1.14 var(--display);
+  letter-spacing: -0.035em;
+  color: var(--text-primary);
+}
+.flow-confirm .confirm-icon {
+  display: block;
+  width: 2.75rem;
+  height: 2.75rem;
+  margin: 0 auto 0.85rem;
+  padding: 0.7rem;
+  border-radius: 50%;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.flow-confirm p {
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+.flow-actions {
+  margin-top: 1.35rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+.flow-actions > button {
+  flex: 1 1 7rem;
+  min-width: 0;
+  padding-inline: 0.65rem;
+}
+.stop-actions {
+  flex-direction: column;
+}
+.stop-actions > button {
+  flex: auto;
+}
+.help-modal .help-card {
+  background: var(--surface-card);
+  border-radius: 1rem;
+}
+.help-modal .help-section-title {
+  font: 400 1.5rem/1.2 var(--display);
+  letter-spacing: -0.03em;
+}
+.help-modal .help-section-icon {
+  color: var(--fir);
+  background: #deeadf;
+}
+@media (max-width: 639px), (max-height: 31rem) {
+  .settings-overlay {
+    --gutter: 0.5rem;
+  }
+}
+@media (max-height: 31rem) {
+  .flow-overlay {
+    --gutter: 0.5rem;
+  }
+  .flow-confirm .confirm-icon {
+    display: none;
+  }
+  .flow-confirm {
+    padding-block: 1rem;
+  }
+  .stop-actions {
+    flex-direction: row;
+  }
+  .stop-actions > button {
+    flex: 1 1 6rem;
+  }
 }
 .flow-icon {
   display: inline-block;
@@ -70,11 +166,9 @@
   background: var(--surface-page);
 }
 .flow-paper .mobile-nav [aria-current] {
-  background: none;
   color: var(--fir);
-  font-weight: 650;
 }
-.flow-paper .mobile-nav [aria-current]::before {
+.mobile-nav [aria-current]::before {
   top: -4px;
   height: 3px;
 }
@@ -82,16 +176,9 @@
   background: var(--fir);
   color: var(--paper);
 }
-.flow-paper .desktop-nav {
+.desktop-nav {
   border: 0;
   gap: 0.5rem;
-}
-.flow-paper .app-brand {
-  font-weight: 650;
-  letter-spacing: -0.045em;
-}
-.flow-paper .app-brand img {
-  filter: brightness(0.61) saturate(1.4);
 }
 .flow-paper .text-white {
   color: var(--text-primary);
@@ -627,7 +714,7 @@
   color: #ffdfb9;
 }
 .horizon-guide .phase-pill-clay {
-  color: var(--ink);
+  color: inherit;
 }
 .breath-cue .phase-pill-paused {
   font-size: clamp(1.55rem, 6vw, 2.4rem);

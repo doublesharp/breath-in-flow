@@ -1,24 +1,11 @@
 <template>
   <div class="space-y-6">
-    <!-- Header -->
-    <div class="card-solid animate-fade-in">
-      <div class="flex items-center gap-3 mb-6">
-        <div class="w-10 h-10 shrink-0 rounded-xl bg-surface-raised text-sage flex items-center justify-center">
-          <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="2"
-              d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-            />
-          </svg>
-        </div>
-        <div>
-          <h2 class="text-xl font-bold text-primary">Analytics Dashboard</h2>
-          <p class="text-sm text-muted">Track your breathing practice and hold progress</p>
-        </div>
-      </div>
-
+    <header>
+      <p class="eyebrow">Journal</p>
+      <h2 class="flow-heading">Analytics Dashboard</h2>
+      <p class="text-sm text-muted mt-2">Track your breathing practice and hold progress</p>
+    </header>
+    <div class="animate-fade-in">
       <!-- Quick Stats -->
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
         <div class="stat-card">

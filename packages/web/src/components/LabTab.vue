@@ -1,16 +1,22 @@
 <template>
   <div class="space-y-4 sm:space-y-6">
+    <header>
+      <p class="eyebrow">Pulse</p>
+      <h2 class="flow-heading">Pulse Variability</h2>
+    </header>
     <!-- Section A: Standalone HRV Measurement -->
     <div class="card-solid !p-3 sm:!p-6 space-y-3 sm:space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        <h2 class="text-base font-bold text-primary sm:text-lg">Pulse Variability</h2>
+        <h3 class="font-semibold">Measurement</h3>
         <div class="flex shrink-0 gap-1">
           <button
             @click="mode = 'guided'"
             :aria-pressed="mode === 'guided'"
             :class="[
               'px-2.5 py-1 rounded-lg text-xs font-medium transition-colors',
-              mode === 'guided' ? 'text-surface-page bg-sage' : 'text-secondary bg-surface-inset hover:bg-surface-raised',
+              mode === 'guided'
+                ? 'text-surface-page bg-sage'
+                : 'text-secondary bg-surface-inset hover:bg-surface-raised',
             ]"
           >
             Guided
@@ -20,7 +26,9 @@
             :aria-pressed="mode === 'freeform'"
             :class="[
               'px-2.5 py-1 rounded-lg text-xs font-medium transition-colors',
-              mode === 'freeform' ? 'text-surface-page bg-sage' : 'text-secondary bg-surface-inset hover:bg-surface-raised',
+              mode === 'freeform'
+                ? 'text-surface-page bg-sage'
+                : 'text-secondary bg-surface-inset hover:bg-surface-raised',
             ]"
           >
             Freeform
@@ -57,7 +65,10 @@
       </div>
 
       <!-- Permission error -->
-      <div v-if="permissionError" class="rounded-lg bg-terracotta/10 border border-terracotta/30 p-2 text-xs text-danger">
+      <div
+        v-if="permissionError"
+        class="rounded-lg bg-terracotta/10 border border-terracotta/30 p-2 text-xs text-danger"
+      >
         {{ permissionError }}
       </div>
       <div
@@ -150,7 +161,7 @@
           >
             <path :d="prepProtocol?.iconPath ?? 'M3 12h4l2-6 4 12 2-6h6'" />
           </svg>
-          <h2 id="pulse-prep-dialog-title" class="text-xl font-bold text-primary mb-1">
+          <h2 id="pulse-prep-dialog-title" class="flow-heading mb-1">
             {{ prepProtocol?.name || 'Freeform Measurement' }}
           </h2>
 
@@ -235,10 +246,7 @@
                 @click="useTorch = !useTorch"
                 aria-label="Flash / Torch"
                 :aria-pressed="useTorch"
-                :class="[
-                  'relative w-11 rounded-lg',
-                  useTorch ? 'text-sage' : 'text-muted',
-                ]"
+                :class="['relative w-11 rounded-lg', useTorch ? 'text-sage' : 'text-muted']"
               >
                 <span class="block h-6 rounded-full border border-current" aria-hidden="true">
                   <span
@@ -493,8 +501,20 @@
           <p v-if="measurementSaveError" class="text-sm text-danger" role="alert">{{ measurementSaveError }}</p>
           <p v-if="leaveHint" data-testid="leave-hint" class="text-sm text-sand" role="status">{{ leaveHint }}</p>
           <div class="flex gap-3">
-            <button @click="saveResults" class="flex-1 btn-primary py-3 rounded-xl font-semibold" :disabled="isSavingMeasurement">Save</button>
-            <button @click="discardResults" class="flex-1 btn-secondary py-3 rounded-xl font-semibold" :disabled="isSavingMeasurement">Discard</button>
+            <button
+              @click="saveResults"
+              class="flex-1 btn-primary py-3 rounded-xl font-semibold"
+              :disabled="isSavingMeasurement"
+            >
+              Save
+            </button>
+            <button
+              @click="discardResults"
+              class="flex-1 btn-secondary py-3 rounded-xl font-semibold"
+              :disabled="isSavingMeasurement"
+            >
+              Discard
+            </button>
           </div>
         </div>
       </div>
@@ -579,9 +599,7 @@
       <h2 class="text-xl font-bold text-primary" :class="{ 'sr-only': !measurements.length }">Trends</h2>
       <HrvTrends :measurements="measurements">
         <template #empty-action>
-          <button class="btn-primary mt-4" @click="showPrepScreen(quickCheckProtocol)">
-            Start Quick Check
-          </button>
+          <button class="btn-primary mt-4" @click="showPrepScreen(quickCheckProtocol)">Start Quick Check</button>
         </template>
       </HrvTrends>
     </div>
@@ -687,7 +705,8 @@ const protocols: Protocol[] = [
     name: 'Morning Readiness',
     duration: 180,
     description: 'Repeatable three-minute pulse-variability baseline for personal trend tracking',
-    iconPath: 'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19m0-14-1.4 1.4M6.4 17.6 5 19',
+    iconPath:
+      'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19m0-14-1.4 1.4M6.4 17.6 5 19',
   },
 ];
 
@@ -705,7 +724,7 @@ function startAssessment() {
   try {
     const lastConfig = JSON.parse(localStorage.getItem(LAST_CONFIG_STORAGE_KEY) ?? 'null');
     const voice = BreathingConfigSchema.shape.ttsVoice.safeParse(lastConfig?.ttsVoice);
-    assessmentVoice.value = voice.success ? voice.data ?? '' : '';
+    assessmentVoice.value = voice.success ? (voice.data ?? '') : '';
   } catch {
     assessmentVoice.value = '';
   }

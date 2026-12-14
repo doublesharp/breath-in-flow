@@ -6,11 +6,11 @@
     role="dialog"
     aria-modal="true"
     aria-labelledby="feeling-checkin-title"
-    class="fixed inset-0 z-[100] flex items-start sm:items-center justify-center overflow-y-auto p-4 bg-black/70 backdrop-blur-sm safe-area-top safe-area-bottom"
+    class="flow-overlay z-[100]"
   >
     <div
       data-testid="checkin-card"
-      class="card-solid flow-paper feeling-card my-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-lg min-w-0 grid grid-rows-[minmax(0,1fr)_auto] overflow-hidden !p-0 animate-scale-in"
+      class="card-solid flow-paper feeling-card my-auto max-h-full w-full max-w-lg min-w-0 grid grid-rows-[minmax(0,1fr)_auto] overflow-hidden !p-0 animate-scale-in"
     >
       <div class="checkin-scroll min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain p-6">
         <div class="feeling-art" :class="{ dusk: stage === 'after' }" aria-hidden="true"></div>
