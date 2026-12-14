@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.1
+
+- Sunrise icons and matching dialogs carry the new design through Practice, Help, Routines, Journal, and Pulse. Dialogs scroll on short screens.
+- Choose a moonlit lake, a coastal sunrise, or a misty forest. Mix rain, ocean, or warm tones with your cues and opt into a three-second countdown.
+- Start a three-minute practice or your first pinned routine from the app icon on supported devices. Set daily reminders in Help → Data or download a repeating calendar event.
+- Search journal notes and routine names, edit notes, and opt into weekly reminders to export a backup.
+- Star a built-in or saved routine to start it from Practice. Pinned built-in routines respect your beat and voice settings. The guide and countdown settings persist between sessions and travel with your backup.
+- Help → Data shows the installed version and links to GitHub downloads. Optional daily update checks can retry after an offline start.
+- GitHub download instructions distinguish the Mac and Windows builds and explain how to back up your journal before replacing an Android preview.
+
 ## 0.2.0
 
 - Practice opens with your saved rhythm or a routine for your goal. Choose a duration in whole breaths, drag the curve to balance inhale and exhale, or try one breath without recording a session.
