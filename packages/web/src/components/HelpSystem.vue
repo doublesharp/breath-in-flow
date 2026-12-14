@@ -22,11 +22,11 @@
     <!-- Help Modal -->
     <Teleport to="body">
       <Transition name="help-fade">
-        <div v-if="showHelp" class="help-modal-overlay safe-area-top safe-area-bottom" @click.self="showHelp = false">
+        <div v-if="showHelp" class="flow-overlay z-[100]" @click.self="showHelp = false">
           <div
             ref="helpDialogRef"
             data-testid="help-dialog"
-            class="help-modal"
+            class="flow-paper help-modal"
             role="dialog"
             aria-modal="true"
             aria-labelledby="help-dialog-title"
@@ -491,6 +491,7 @@
 
               <!-- Presets & History -->
               <div v-if="activeSection === 'data'" class="help-section">
+                <DataSupportSettings />
                 <h3 class="help-section-title">
                   <span class="help-section-icon" aria-hidden="true">
                     <svg
@@ -525,6 +526,7 @@
                   <h4 class="help-card-title">Using Presets</h4>
                   <ul class="help-list">
                     <li><strong>Load routine:</strong> Apply the preset to the Practice tab.</li>
+                    <li>Star a saved or built-in routine to start it from Practice. Tap the star again to unpin it.</li>
                     <li><strong>Edit:</strong> Open a saved preset in Configure Practice to update its settings.</li>
                     <li><strong>Delete:</strong> Remove a saved preset after confirming.</li>
                   </ul>
@@ -559,9 +561,6 @@
                     </li>
                   </ul>
                 </div>
-
-                <h4 class="help-card-title mt-2">Data & Support</h4>
-                <DataSupportSettings />
               </div>
 
               <!-- Tips -->
@@ -647,7 +646,7 @@
 
             <!-- Footer -->
             <div class="help-footer">
-              <p class="text-muted text-sm">{{ AppConfig.appName }} • Breathing exercises for everyone</p>
+              <p class="text-muted text-sm">{{ AppConfig.appName }} · {{ AppConfig.version }}</p>
             </div>
           </div>
         </div>
@@ -658,7 +657,7 @@
 
 <script setup lang="ts">
 import { AppConfig } from '@breath-in-flow/shared';
-import { ref, watchPostEffect } from 'vue';
+import { ref, watch } from 'vue';
 import { useModalIsolation } from '../composables/useModalIsolation';
 import DataSupportSettings from './DataSupportSettings.vue';
 
@@ -688,16 +687,24 @@ function revealTab(event: FocusEvent) {
   tab.scrollIntoView({ inline: 'nearest', block: 'nearest' });
 }
 
-watchPostEffect((onCleanup) => {
-  const strip = tabsRef.value;
-  if (!strip) return;
-  updateTabOverflow();
+// Reveal the current section once when the panel opens. Re-running on overflow
+// changes would pull focus and touch scrolling back to the previous selection.
+watch(
+  tabsRef,
+  (strip, _, onCleanup) => {
+    if (!strip) return;
+    strip
+      .querySelector<HTMLElement>('[aria-pressed="true"]')
+      ?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
+    updateTabOverflow();
 
-  const observer = new ResizeObserver(updateTabOverflow);
-  observer.observe(strip);
-  for (const tab of strip.children) observer.observe(tab);
-  onCleanup(() => observer.disconnect());
-});
+    const observer = new ResizeObserver(updateTabOverflow);
+    observer.observe(strip);
+    for (const tab of strip.children) observer.observe(tab);
+    onCleanup(() => observer.disconnect());
+  },
+  { flush: 'post' }
+);
 
 useModalIsolation(helpDialogRef, showHelp, {
   initialFocus: () => closeButtonRef.value,
@@ -733,7 +740,11 @@ const tabs = [
 ];
 
 // Expose for parent component to open help
-defineExpose({ showHelp });
+function openBackup() {
+  activeSection.value = 'data';
+  showHelp.value = true;
+}
+defineExpose({ showHelp, openBackup });
 </script>
 
 <style scoped>
@@ -743,17 +754,12 @@ defineExpose({ showHelp });
   @apply flex min-h-[44px] min-w-[44px] items-center justify-center gap-2 rounded-lg px-[12px] py-[4px] text-muted hover:text-primary hover:bg-surface-raised transition-colors;
 }
 
-.help-modal-overlay {
-  @apply fixed inset-0 z-[100] bg-black/70 backdrop-blur-sm flex items-center justify-center;
-  padding: max(1rem, env(safe-area-inset-top)) 1rem max(1rem, env(safe-area-inset-bottom));
-}
-
 .help-modal {
-  @apply w-full min-w-0 max-w-2xl md:max-w-3xl max-h-[90dvh] flex flex-col overflow-hidden rounded-2xl border border-line-strong bg-surface-card shadow-2xl;
+  @apply w-full min-w-0 max-w-2xl md:max-w-3xl max-h-full flex flex-col overflow-hidden rounded-3xl border border-line-subtle shadow-2xl;
 }
 
 .help-header {
-  @apply flex items-center justify-between gap-2 p-4 sm:p-6 border-b border-line-subtle shrink-0;
+  @apply flex items-center justify-between gap-2 px-4 py-3 sm:px-6 border-b border-line-subtle bg-surface-card shrink-0;
 }
 
 .help-close-btn {
@@ -786,7 +792,7 @@ defineExpose({ showHelp });
 }
 
 .help-tab {
-  @apply flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 lg:px-3 py-2 text-sm font-medium text-muted hover:text-primary hover:bg-surface-raised transition-colors;
+  @apply flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 lg:px-3 py-2 text-sm font-medium text-muted hover:text-primary hover:bg-surface-raised transition-colors;
   outline-offset: -2px;
 }
 
@@ -840,7 +846,17 @@ ol.help-list li::marker {
 }
 
 .help-footer {
-  @apply p-4 border-t border-line-subtle text-center shrink-0;
+  @apply p-3 border-t border-line-subtle text-center shrink-0;
+}
+
+@media (max-height: 31rem) {
+  .help-header {
+    padding-block: 0.25rem;
+  }
+  .help-header p,
+  .help-footer {
+    display: none;
+  }
 }
 </style>
 

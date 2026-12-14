@@ -1,6 +1,8 @@
 # App Store and Google Play submission
 
-Publish `packages/web/public/privacy.html` at `https://breathinflow.app/privacy.html` before entering either store’s privacy policy URL. Verify that it opens over HTTPS without a login and that the bundled copy opens from **Help & Guide → Data → Read the privacy policy**.
+Publish `packages/web/public/privacy.html` at `https://breathinflow.doublesharp.com/privacy.html` before entering either store’s privacy policy URL. Verify that it opens over HTTPS without a login and that the bundled copy opens from **Help & Guide → Data → Read the privacy policy**.
+
+For a future store build, review the final privacy disclosures against the shipped settings. Daily local notifications request permission when someone sets a reminder. Optional release checks contact GitHub. Confirm any external requests and the linked privacy policy match the build before submission.
 
 ## Apple App Store Connect
 

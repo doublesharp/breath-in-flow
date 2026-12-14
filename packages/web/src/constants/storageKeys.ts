@@ -9,3 +9,5 @@ export const LAST_CONFIG_STORAGE_KEY = 'herb_breathing_last_config';
 export const SKIP_CHECK_INS_STORAGE_KEY = 'breath-in-flow-skip-check-ins';
 export const LAB_CTA_DISMISSED_STORAGE_KEY = 'lab-cta-dismissed';
 export const LAB_ASSESSMENT_CARD_DISMISSED_STORAGE_KEY = 'lab-assessment-card-dismissed';
+export const UPDATE_SETTINGS_KEY = 'breath-in-flow-updates';
+export const BACKUP_REMINDER_KEY = 'breath-in-flow-backup-reminder';

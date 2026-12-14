@@ -1,4 +1,8 @@
 import 'fake-indexeddb/auto';
+import { BACKUP_REMINDER_KEY } from '@/constants/storageKeys';
+import { clearBackupReminder } from '@/composables/useBackupReminder';
+import { clearUpdateSettings } from '@/composables/useReleaseUpdates';
+import { Capacitor } from '@capacitor/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import type { VueWrapper } from '@vue/test-utils';
@@ -24,6 +28,17 @@ const supportMocks = vi.hoisted(() => ({
   sendSupportMessage: vi.fn(),
   shareBackupFile: vi.fn(),
   createSupportMessage: vi.fn(),
+}));
+const localNotificationsMock = vi.hoisted(() => ({
+  schedule: vi.fn(),
+  cancel: vi.fn(),
+  getPending: vi.fn(),
+  checkPermissions: vi.fn(),
+  requestPermissions: vi.fn(),
+}));
+
+vi.mock('@capacitor/local-notifications', () => ({
+  LocalNotifications: localNotificationsMock,
 }));
 
 vi.mock('@/services/appBackupService', () => ({
@@ -72,8 +87,14 @@ async function withPulseStores(
     request.onsuccess = () => {
       const db = request.result;
       const transaction = db.transaction(['measurements', 'assessments'], mode);
-      transaction.oncomplete = () => { db.close(); resolve(); };
-      transaction.onabort = () => { db.close(); reject(transaction.error); };
+      transaction.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      transaction.onabort = () => {
+        db.close();
+        reject(transaction.error);
+      };
       run(transaction);
     };
   });
@@ -83,8 +104,15 @@ describe('DataSupportSettings.vue', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
+    clearBackupReminder();
+    clearUpdateSettings();
     resetStorageForTesting();
     usePreferences().clearGoal();
+    localNotificationsMock.getPending.mockResolvedValue({ notifications: [] });
+    localNotificationsMock.checkPermissions.mockResolvedValue({ display: 'granted' });
+    localNotificationsMock.requestPermissions.mockResolvedValue({ display: 'granted' });
+    localNotificationsMock.schedule.mockResolvedValue(undefined);
+    localNotificationsMock.cancel.mockResolvedValue(undefined);
     supportMocks.sendSupportMessage.mockResolvedValue({ method: 'share' });
     supportMocks.shareBackupFile.mockResolvedValue({ method: 'download' });
     backupServiceMock.createBackup.mockResolvedValue({
@@ -145,7 +173,9 @@ describe('DataSupportSettings.vue', () => {
     const wrapper = mount(DataSupportSettings);
     await wrapper.get('[data-testid="erase-all-data"]').trigger('click');
     await wrapper.get('[data-testid="confirm-erase"]').trigger('click');
-    await vi.waitFor(() => expect(wrapper.get('[data-testid="erase-status"]').text()).toBe('All local data was erased.'));
+    await vi.waitFor(() =>
+      expect(wrapper.get('[data-testid="erase-status"]').text()).toBe('All local data was erased.')
+    );
 
     expect(storage.getAllConfigs()).toEqual([]);
     expect(storage.getAllSessions()).toEqual([]);
@@ -169,6 +199,9 @@ describe('DataSupportSettings.vue', () => {
 
   it('announces an erase failure and lets the user retry', async () => {
     usePreferences().setGoal('RELAX');
+    await withPulseStores('readwrite', (tx) => {
+      tx.objectStore('measurements').put({ id: 'saved-measurement' });
+    });
     const open = vi.spyOn(indexedDB, 'open').mockImplementationOnce(() => {
       throw new Error('Storage unavailable');
     });
@@ -176,15 +209,201 @@ describe('DataSupportSettings.vue', () => {
     try {
       await wrapper.get('[data-testid="erase-all-data"]').trigger('click');
       await wrapper.get('[data-testid="confirm-erase"]').trigger('click');
-      await flushPromises();
-      expect(wrapper.get('[data-testid="erase-status"]').attributes('role')).toBe('alert');
+      await vi.waitFor(() =>
+        expect(wrapper.get('[data-testid="erase-status"]').attributes('role')).toBe('alert')
+      );
       expect(wrapper.get('[data-testid="erase-status"]').text()).toContain('try again');
-      expect(usePreferences().selectedGoal.value).toBe('RELAX');
+      expect(usePreferences().selectedGoal.value).toBeNull();
       await wrapper.get('[data-testid="erase-all-data"]').trigger('click');
       await wrapper.get('[data-testid="confirm-erase"]').trigger('click');
-      await vi.waitFor(() => expect(wrapper.get('[data-testid="erase-status"]').attributes('role')).toBe('status'));
+      await vi.waitFor(() =>
+        expect(wrapper.get('[data-testid="erase-status"]').attributes('role')).toBe('status')
+      );
+      const counts: number[] = [];
+      await withPulseStores('readonly', (tx) => {
+        const request = tx.objectStore('measurements').count();
+        request.onsuccess = () => counts.push(request.result);
+      });
+      expect(counts).toEqual([0]);
     } finally {
       open.mockRestore();
+    }
+  });
+
+  it('still erases independent local data when notification cancellation fails, then clears reminders on retry', async () => {
+    const native = vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    try {
+      localNotificationsMock.getPending.mockResolvedValue({
+        notifications: [{ id: 1101, extra: { time: '08:00' } }],
+      });
+      localNotificationsMock.cancel
+        .mockRejectedValueOnce(new Error('Notification service unavailable'))
+        .mockResolvedValueOnce(undefined);
+
+      const storage = useStorage();
+      const config = storage.createConfig({ ...DEFAULT_BREATHING_CONFIG, name: 'Morning' });
+      storage.createSession(config);
+      usePreferences().setGoal('RELAX');
+      localStorage.setItem(BACKUP_REMINDER_KEY, JSON.stringify({ last: 1, due: 2 }));
+      localStorage.setItem(storageKeys.UPDATE_SETTINGS_KEY, JSON.stringify({ enabled: true }));
+      await withPulseStores('readwrite', (tx) => {
+        tx.objectStore('measurements').put({ id: 'saved-measurement' });
+      });
+
+      const wrapper = mount(DataSupportSettings);
+      await vi.waitFor(() =>
+        expect(wrapper.find('[aria-label="Remove reminder at 08:00"]').exists()).toBe(true)
+      );
+
+      await wrapper.get('[data-testid="erase-all-data"]').trigger('click');
+      await wrapper.get('[data-testid="confirm-erase"]').trigger('click');
+      await vi.waitFor(() =>
+        expect(wrapper.get('[data-testid="erase-status"]').attributes('role')).toBe('alert')
+      );
+      expect(wrapper.get('[data-testid="erase-status"]').text()).toContain('try again');
+      expect(storage.getAllConfigs()).toEqual([]);
+      expect(storage.getAllSessions()).toEqual([]);
+      expect(usePreferences().selectedGoal.value).toBeNull();
+      expect(localStorage.getItem(BACKUP_REMINDER_KEY)).toBeNull();
+      expect(localStorage.getItem(storageKeys.UPDATE_SETTINGS_KEY)).toBeNull();
+      const counts: number[] = [];
+      await withPulseStores('readonly', (tx) => {
+        const request = tx.objectStore('measurements').count();
+        request.onsuccess = () => counts.push(request.result);
+      });
+      expect(counts).toEqual([0]);
+      expect(wrapper.find('[aria-label="Remove reminder at 08:00"]').exists()).toBe(true);
+
+      await wrapper.get('[data-testid="erase-all-data"]').trigger('click');
+      await wrapper.get('[data-testid="confirm-erase"]').trigger('click');
+      await vi.waitFor(() =>
+        expect(wrapper.get('[data-testid="erase-status"]').text()).toBe(
+          'All local data was erased.'
+        )
+      );
+      expect(wrapper.find('[aria-label="Remove reminder at 08:00"]').exists()).toBe(false);
+
+      const setButtons = wrapper
+        .findAll('button')
+        .filter((button) => button.text().trim() === 'Set reminder');
+      expect(setButtons.length).toBeGreaterThanOrEqual(1);
+      expect((setButtons[0].element as HTMLButtonElement).disabled).toBe(false);
+
+      await setButtons[0].trigger('click');
+      await vi.waitFor(() => expect(wrapper.text()).toContain('Daily reminder set for 08:00.'));
+      expect(localNotificationsMock.schedule).toHaveBeenCalledWith({
+        notifications: [
+          expect.objectContaining({
+            id: 1101,
+            extra: { time: '08:00' },
+          }),
+        ],
+      });
+    } finally {
+      native.mockRestore();
+    }
+  });
+
+  it('does not let an in-flight reminder read restore canceled reminders after erase', async () => {
+    const native = vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    try {
+      let resolvePending!: (value: {
+        notifications: Array<{ id: number; extra: { time: string } }>;
+      }) => void;
+      localNotificationsMock.getPending.mockReturnValue(
+        new Promise((resolve) => {
+          resolvePending = resolve;
+        })
+      );
+
+      const storage = useStorage();
+      storage.createSession({ ...DEFAULT_BREATHING_CONFIG, name: 'Morning' });
+      const wrapper = mount(DataSupportSettings);
+      await vi.waitFor(() => expect(localNotificationsMock.getPending).toHaveBeenCalledTimes(1));
+
+      await wrapper.get('[data-testid="erase-all-data"]').trigger('click');
+      await wrapper.get('[data-testid="confirm-erase"]').trigger('click');
+
+      // A slow response from the OS must not hold up journal erasure.
+      expect(storage.getAllSessions()).toEqual([]);
+      resolvePending({ notifications: [{ id: 1101, extra: { time: '09:30' } }] });
+      await vi.waitFor(() =>
+        expect(wrapper.get('[data-testid="erase-status"]').text()).toBe(
+          'All local data was erased.'
+        )
+      );
+      await flushPromises();
+
+      expect(wrapper.find('[aria-label="Remove reminder at 09:30"]').exists()).toBe(false);
+      const timeInput = wrapper.findAll<HTMLInputElement>('input[type="time"]')[0];
+      await timeInput.setValue('09:30');
+      const setButton = wrapper
+        .findAll('button')
+        .find((button) => button.text().trim() === 'Set reminder')!;
+      expect((setButton.element as HTMLButtonElement).disabled).toBe(false);
+      await setButton.trigger('click');
+      await vi.waitFor(() => expect(wrapper.text()).toContain('Daily reminder set for 09:30.'));
+    } finally {
+      native.mockRestore();
+    }
+  });
+
+  it('restores backup and automatic update checkboxes to saved values when saving fails', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue({ ok: true, json: async () => ({ tag_name: 'v0.1.0' }) });
+    vi.stubGlobal('fetch', fetchMock);
+    const wrapper = mount(DataSupportSettings);
+    const checkboxes = wrapper.findAll<HTMLInputElement>('input[type="checkbox"]');
+    const backupCheckbox = checkboxes[0];
+    const updatesCheckbox = checkboxes[1];
+
+    try {
+      const write = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+        throw new Error('Storage full');
+      });
+      try {
+        await backupCheckbox.setValue(true);
+        expect(backupCheckbox.element.checked).toBe(false);
+        expect(wrapper.text()).toContain('Could not save the backup reminder on this device.');
+
+        await updatesCheckbox.setValue(true);
+        expect(updatesCheckbox.element.checked).toBe(false);
+        expect(wrapper.text()).toContain('Could not save your update preference on this device.');
+      } finally {
+        write.mockRestore();
+      }
+
+      await backupCheckbox.setValue(true);
+      expect(backupCheckbox.element.checked).toBe(true);
+      await updatesCheckbox.setValue(true);
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      await flushPromises();
+      expect(updatesCheckbox.element.checked).toBe(true);
+
+      const writeFail = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+        throw new Error('Storage full');
+      });
+      const removeFail = vi.spyOn(localStorage, 'removeItem').mockImplementation(() => {
+        throw new Error('Storage locked');
+      });
+      try {
+        await backupCheckbox.setValue(false);
+        expect(backupCheckbox.element.checked).toBe(true);
+
+        await updatesCheckbox.setValue(false);
+        expect(updatesCheckbox.element.checked).toBe(true);
+      } finally {
+        writeFail.mockRestore();
+        removeFail.mockRestore();
+      }
+
+      await backupCheckbox.setValue(false);
+      expect(backupCheckbox.element.checked).toBe(false);
+      await updatesCheckbox.setValue(false);
+      expect(updatesCheckbox.element.checked).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 
@@ -277,6 +496,25 @@ describe('DataSupportSettings.vue', () => {
     expect(supportMocks.shareBackupFile).not.toHaveBeenCalled();
   });
 
+  it('keeps backup prompts local and moves the due date only on successful export', async () => {
+    const wrapper = mount(DataSupportSettings);
+    const enabled = wrapper.get('input[type="checkbox"]');
+    await enabled.setValue(true);
+    const state = () => JSON.parse(localStorage.getItem(BACKUP_REMINDER_KEY) || '{}');
+    const firstDue = state().due;
+    expect(firstDue).toBeGreaterThan(Date.now());
+    supportMocks.shareBackupFile.mockResolvedValueOnce({ method: 'cancel' });
+    await wrapper.get('[data-testid="export-backup"]').trigger('click');
+    await flushPromises();
+    expect(state()).toEqual({ last: 0, due: firstDue });
+    await wrapper.get('[data-testid="export-backup"]').trigger('click');
+    await flushPromises();
+    expect(state().last).toBeGreaterThan(0);
+    expect(state().due - state().last).toBe(7 * 86400000);
+    expect(wrapper.text()).toContain('Last export on this device');
+    wrapper.unmount();
+  });
+
   it('shows no export status when the user cancels the share sheet', async () => {
     supportMocks.shareBackupFile.mockResolvedValue({ method: 'cancel' });
     const wrapper = mount(DataSupportSettings);
@@ -330,7 +568,9 @@ describe('DataSupportSettings.vue', () => {
   it('keeps the confirmation open and shows progress until the restore finishes', async () => {
     let finishRestore = () => {};
     backupServiceMock.restoreBackup.mockReturnValue(
-      new Promise<void>((resolve) => { finishRestore = resolve; })
+      new Promise<void>((resolve) => {
+        finishRestore = resolve;
+      })
     );
     const wrapper = mount(DataSupportSettings, { attachTo: document.body });
     await attachFile(wrapper).trigger('change');

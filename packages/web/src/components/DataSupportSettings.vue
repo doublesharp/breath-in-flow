@@ -1,5 +1,71 @@
 <template>
   <div data-testid="data-support-settings" class="space-y-4">
+    <!-- Backup -->
+    <div class="help-card">
+      <h4 class="help-card-title">Backup</h4>
+      <p class="text-sm text-secondary mb-3">
+        Export a private copy of your data, or restore one on a new device. Backups stay on your device unless you share
+        them.
+      </p>
+      <p v-if="lastExport" class="text-sm text-secondary">Last export on this device · {{ lastExport }}</p>
+      <label class="flex gap-3 items-center min-h-11 mb-2 cursor-pointer text-sm text-primary">
+        <input
+          type="checkbox"
+          class="size-5 shrink-0 accent-sage"
+          :checked="reminderEnabled"
+          @change="toggleBackupReminder"
+        />
+        Remind me in Practice after a week without an export
+      </label>
+      <p v-if="reminderError" class="text-sm text-danger" role="alert">
+        Could not save the backup reminder on this device.
+      </p>
+      <div class="flex flex-wrap gap-2">
+        <button
+          type="button"
+          data-testid="export-backup"
+          class="btn-primary"
+          :disabled="exporting || erasing"
+          @click="handleExport"
+        >
+          Export backup
+        </button>
+        <label
+          class="btn-secondary inline-flex min-h-11 items-center cursor-pointer focus-within:outline-2 focus-within:outline-offset-4 focus-within:outline-sage"
+        >
+          Restore backup
+          <input
+            data-testid="import-backup-input"
+            type="file"
+            accept="application/json,.json"
+            class="sr-only"
+            :disabled="erasing || readingBackup"
+            @change="handleFileChange"
+          />
+        </label>
+      </div>
+      <p
+        v-if="exportStatus"
+        data-testid="export-status"
+        :role="exportStatus.ok ? 'status' : 'alert'"
+        class="mt-2 text-sm"
+        :class="exportStatus.ok ? 'text-sage' : 'text-danger'"
+      >
+        {{ exportStatus.text }}
+      </p>
+      <p
+        v-if="restoreStatus"
+        data-testid="restore-status"
+        :role="restoreStatus.ok ? 'status' : 'alert'"
+        class="mt-2 text-sm"
+        :class="restoreStatus.ok ? 'text-sage' : 'text-danger'"
+      >
+        {{ restoreStatus.text }}
+      </p>
+    </div>
+
+    <ReminderSettings :disabled="erasing" />
+
     <!-- Goal -->
     <div class="help-card">
       <h4 class="help-card-title">Your goal</h4>
@@ -34,54 +100,37 @@
       <p v-if="goalError" data-testid="goal-error" role="alert" class="mt-2 text-sm text-danger">{{ goalError }}</p>
     </div>
 
-    <!-- Backup -->
-    <div class="help-card">
-      <h4 class="help-card-title">Backup</h4>
-      <p class="text-sm text-secondary mb-3">
-        Export a private copy of your data, or restore one on a new device. Backups stay on your device unless you share
-        them.
+    <section class="help-card" aria-labelledby="updates-title">
+      <h4 class="help-card-title" id="updates-title">App updates</h4>
+      <p class="text-sm text-secondary">{{ AppConfig.appName }} {{ AppConfig.version }}</p>
+      <label class="flex items-center gap-3 min-h-11 cursor-pointer">
+        <input type="checkbox" class="size-5 shrink-0 accent-sage" :checked="enabled" @change="toggleAutoUpdates" />
+        Check for updates automatically
+      </label>
+      <p class="text-sm text-muted">
+        When enabled, Practice checks GitHub once a day. Your journal and pulse data stay on this device.
       </p>
-      <div class="flex flex-wrap gap-2">
-        <button
-          type="button"
-          data-testid="export-backup"
-          class="btn-primary"
-          :disabled="exporting || erasing"
-          @click="handleExport"
-        >
-          Export backup
+      <div class="mt-3 flex items-center flex-wrap gap-x-4 gap-y-1">
+        <button type="button" class="btn-secondary" :disabled="checking" @click="check()">
+          {{ checking ? 'Checking…' : 'Check now' }}
         </button>
-        <label class="btn-secondary inline-flex min-h-11 items-center cursor-pointer focus-within:outline-2 focus-within:outline-offset-4 focus-within:outline-sage">
-          Restore backup
-          <input
-            data-testid="import-backup-input"
-            type="file"
-            accept="application/json,.json"
-            class="sr-only"
-            :disabled="erasing || readingBackup"
-            @change="handleFileChange"
-          />
-        </label>
+        <a
+          class="inline-flex min-h-11 items-center text-sm font-medium text-sage underline"
+          :href="downloadsUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          >GitHub downloads</a
+        >
       </div>
       <p
-        v-if="exportStatus"
-        data-testid="export-status"
-        :role="exportStatus.ok ? 'status' : 'alert'"
-        class="mt-2 text-sm"
-        :class="exportStatus.ok ? 'text-sage' : 'text-danger'"
+        v-if="!checking && (updateError || latest)"
+        role="status"
+        class="text-sm mt-2"
+        :class="updateError ? 'text-danger' : 'text-sage'"
       >
-        {{ exportStatus.text }}
+        {{ updateError || (available ? 'Version ' + latest + ' is available.' : 'You’re up to date.') }}
       </p>
-      <p
-        v-if="restoreStatus"
-        data-testid="restore-status"
-        :role="restoreStatus.ok ? 'status' : 'alert'"
-        class="mt-2 text-sm"
-        :class="restoreStatus.ok ? 'text-sage' : 'text-danger'"
-      >
-        {{ restoreStatus.text }}
-      </p>
-    </div>
+    </section>
 
     <section class="help-card" aria-labelledby="privacy-wellness-title">
       <h4 id="privacy-wellness-title" class="help-card-title">Privacy &amp; Wellness</h4>
@@ -110,7 +159,7 @@
       <button
         type="button"
         data-testid="erase-all-data"
-        class="practice-stop min-h-11 !border-terracotta"
+        class="btn-danger"
         :disabled="erasing || exporting || readingBackup || confirmOpen"
         @click="openErase"
       >
@@ -136,15 +185,16 @@
       aria-labelledby="erase-confirm-title"
       aria-describedby="erase-confirm-description"
       tabindex="-1"
-      class="fixed inset-0 z-[110] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm safe-area-top safe-area-bottom"
+      class="flow-overlay z-[110]"
     >
-      <div class="card-solid max-h-full w-full max-w-md overflow-y-auto">
+      <div class="flow-confirm flow-paper">
+        <FlowIcon name="trash" class="confirm-icon text-danger" />
         <h2 id="erase-confirm-title" class="text-xl font-bold text-primary">Erase all local data?</h2>
         <p id="erase-confirm-description" class="mt-2 text-sm text-muted">
           This permanently removes all sessions, presets, pulse variability readings, assessments, and saved preferences
           on this device. You can keep a copy by exporting a backup before you erase.
         </p>
-        <div class="mt-6 flex flex-wrap justify-end gap-2">
+        <div class="flow-actions">
           <button
             ref="cancelEraseRef"
             type="button"
@@ -198,15 +248,14 @@
       aria-modal="true"
       aria-labelledby="restore-confirm-title"
       tabindex="-1"
-      class="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm safe-area-top safe-area-bottom"
+      class="flow-overlay z-[110]"
     >
-      <div class="card-solid max-w-md w-full">
+      <div class="flow-confirm flow-paper">
+        <FlowIcon name="rotate-ccw" class="confirm-icon text-sage" />
         <h2 id="restore-confirm-title" ref="confirmTitleRef" tabindex="-1" class="text-xl font-bold text-primary">
           Restore this backup?
         </h2>
-        <p class="mt-2 text-sm text-muted">
-          This replaces all data currently on this device. This cannot be undone.
-        </p>
+        <p class="mt-2 text-sm text-muted">This replaces all data currently on this device. This cannot be undone.</p>
 
         <div data-testid="backup-preview" class="mt-4 rounded-xl bg-surface-inset p-3 text-sm text-secondary">
           <p>Exported {{ formattedExportedAt }}</p>
@@ -218,7 +267,7 @@
           </ul>
         </div>
 
-        <div class="mt-6 flex justify-end gap-2">
+        <div class="flow-actions">
           <button
             type="button"
             data-testid="cancel-restore"
@@ -244,9 +293,14 @@
 </template>
 
 <script setup lang="ts">
+import ReminderSettings from './ReminderSettings.vue';
+import { useBackupReminder, clearBackupReminder } from '@/composables/useBackupReminder';
+import { cancelReminders } from '@/services/reminders';
+import FlowIcon from './FlowIcon.vue';
 import { computed, ref } from 'vue';
 import { Capacitor } from '@capacitor/core';
-import type { UserGoal } from '@breath-in-flow/shared';
+import { AppConfig, type UserGoal } from '@breath-in-flow/shared';
+import { clearUpdateSettings, downloadsUrl, useReleaseUpdates } from '@/composables/useReleaseUpdates';
 import { usePreferences } from '@/composables/usePreferences';
 import { useHrvStorage } from '@/composables/useHrvStorage';
 import { useStorage } from '@/composables/useStorage';
@@ -257,6 +311,7 @@ import { sendSupportMessage, shareBackupFile } from '@/services/supportService';
 import { formatLocalDate } from '@/utils/localDate';
 
 const { selectedGoal, setGoal, replacePreferences } = usePreferences();
+const { enabled, setEnabled, checking, check, error: updateError, available, latest } = useReleaseUpdates();
 const privacyPolicyUrl = `${import.meta.env.BASE_URL}privacy.html`;
 
 function openPrivacyPolicy(event: MouseEvent) {
@@ -267,6 +322,7 @@ function openPrivacyPolicy(event: MouseEvent) {
 }
 
 // Built once; wiring is lazy, so no storage/native work happens until an action runs.
+const { reminderEnabled, reminderError, setReminder, lastExport, recordExport } = useBackupReminder();
 const backupService = createDefaultBackupService();
 
 const goalChoices: Array<{ goal: UserGoal; testId: string; label: string }> = [
@@ -282,6 +338,20 @@ const selectedGoalLabel = computed(
 
 const goalFieldsetRef = ref<HTMLElement | null>(null);
 const goalError = ref('');
+
+function toggleBackupReminder(event: Event) {
+  const input = event.target as HTMLInputElement;
+  if (!setReminder(input.checked)) {
+    input.checked = reminderEnabled.value;
+  }
+}
+
+function toggleAutoUpdates(event: Event) {
+  const input = event.target as HTMLInputElement;
+  if (!setEnabled(input.checked)) {
+    input.checked = enabled.value;
+  }
+}
 
 function chooseGoal(goal: UserGoal) {
   if (setGoal(goal)) {
@@ -309,6 +379,7 @@ async function handleExport() {
     const result = await shareBackupFile(json, filename);
     // The user dismissing the share sheet is a quiet no-op — no status to show.
     if (result.method === 'cancel') return;
+    recordExport();
     exportStatus.value = {
       ok: true,
       text: result.method === 'download' ? 'Backup downloaded.' : 'Backup ready to share.',
@@ -426,13 +497,20 @@ function cancelErase() {
 async function confirmErase() {
   if (erasing.value) return;
   erasing.value = true;
+  const steps: Array<() => unknown> = [
+    () => cancelReminders(),
+    () => clearBackupReminder(),
+    () => useHrvStorage().clearHrvData(),
+    () => useStorage().clearPracticeData(),
+    () => clearUpdateSettings(),
+    () => replacePreferences(null),
+  ];
   try {
-    await useHrvStorage().clearHrvData();
-    useStorage().clearPracticeData();
-    replacePreferences(null);
-    eraseStatus.value = { ok: true, text: 'All local data was erased.' };
-  } catch {
-    eraseStatus.value = { ok: false, text: 'Some local data could not be erased. Please try again.' };
+    // A slow or failed notification request must not delay clearing the journal.
+    const results = await Promise.allSettled(steps.map(async (step) => step()));
+    eraseStatus.value = results.some((result) => result.status === 'rejected')
+      ? { ok: false, text: 'Some local data could not be erased. Please try again.' }
+      : { ok: true, text: 'All local data was erased.' };
   } finally {
     erasing.value = false;
     eraseOpen.value = false;

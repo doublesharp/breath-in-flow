@@ -173,6 +173,10 @@ describe('HelpSystem.vue', () => {
     expect(document.body.querySelector('[data-testid="data-support-settings"]')).not.toBeNull();
     expect(document.body.querySelector('[data-testid="export-backup"]')).not.toBeNull();
     expect(document.body.querySelector('[data-testid="send-feedback"]')).not.toBeNull();
+    const headings = Array.from(document.body.querySelectorAll('h3, h4')).map((heading) =>
+      heading.textContent?.trim()
+    );
+    expect(headings).not.toContain('Data & Support');
 
     wrapper.unmount();
   });
