@@ -120,7 +120,17 @@ The app stores routines and sessions in localStorage, and measurements in Indexe
 | `pnpm build:win`     | Installer and portable EXE in `dist/win/`      |
 | `pnpm build:linux`   | AppImage and DEB in `dist/linux/`              |
 
-Desktop packaging uses the native tooling for the target platform. GitHub's [Build & Release workflow](.github/workflows/release.yml) builds desktop packages and Android APKs. Run it manually for development artifacts. Pushing a `v*` tag builds and publishes a GitHub release.
+Desktop packaging uses the native tooling for the target platform. GitHub's [Build & Release workflow](.github/workflows/release.yml) builds desktop packages and Android APKs. Run it manually for development artifacts. A tag matching the app version, such as `v0.2.1`, publishes a release. A suffix such as `-preview.1` or `-beta.2` publishes a prerelease and keeps the numeric version in download filenames. The app and website follow the latest regular release.
+
+### Android builds for GitHub
+
+`pnpm build:android` creates a debug APK. The [release workflow](.github/workflows/release.yml) defaults to **preview** for custom GitHub builds. Preview keys can change between runs, so export a backup before replacing an installation.
+
+For compatible direct updates, keep a dedicated signing key with a recoverable private backup. The same key must sign each APK. A Google Play account is optional for GitHub distribution. To build locally, follow the [Android signing setup](docs/APP_STORE_COMPLIANCE.md) and run `pnpm build:android:release`. The build verifies the APK before copying it into `dist/android/`.
+
+For CI, configure the repository secrets `ANDROID_KEYSTORE_BASE64` (the base64-encoded keystore), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`. Set the repository variable `ANDROID_SIGNING_MODE` to `signed` and test a manual run before tagging. Keep that variable set for future releases. A missing credential or invalid signature stops a signed build. Never commit the keystore or passwords.
+
+### Release versions
 
 For a release, align the app version in the root and web `package.json`, `packages/shared/src/config.ts`, Android's `app/build.gradle`, and both configurations in the iOS Xcode project. Native build numbers use `major * 10000 + minor * 100 + patch`, with minor and patch at most 99. Shared and database package versions are independent. Record user-facing changes in [CHANGELOG.md](CHANGELOG.md) and check metadata with `bash scripts/tests/build-script.test.sh version` before tagging.
 
