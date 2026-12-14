@@ -34,7 +34,7 @@ async function createWindow() {
     minWidth: 400,
     minHeight: 600,
     title: 'Breath in Flow',
-    icon: join(process.env.VITE_PUBLIC!, 'icon.png'),
+    icon: join(process.env.VITE_PUBLIC!, 'icons/icon-512.png'),
     webPreferences: {
       preload,
       nodeIntegration: false,
@@ -45,7 +45,7 @@ async function createWindow() {
     },
     // Standard titlebar for dragging
     titleBarStyle: 'default',
-    backgroundColor: '#201e1a',
+    backgroundColor: '#103d35',
     show: false, // Show when ready to prevent flash
   });
 

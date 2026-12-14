@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 // Rendering tools are only needed when changing the logo, not for app builds.
 const root = fileURLToPath(new URL('../', import.meta.url));
 const web = join(root, 'packages/web');
-const background = '#201e1a';
+const background = '#103d35';
 const logo = readFileSync(join(web, 'assets/logo.svg'), 'utf8');
 const mark = logo
   .replace(/^[\s\S]*?<svg[^>]*>/, '')
@@ -39,6 +39,22 @@ execFileSync('rsvg-convert', ['--version']);
 
 write(join(web, 'assets/icon.svg'), roundedIcon);
 write(join(web, 'public/favicon.svg'), roundedIcon);
+for (const name of ['splash', 'splash-dark']) {
+  write(join(web, `assets/${name}.svg`), svg(backdrop(100, 100) + centeredMark(100, 100, 64), 100));
+}
+
+const social = svg(
+  backdrop(1200, 630) +
+    `<g fill="none" stroke="#94c9ad" stroke-opacity=".23">
+      <circle cx="925" cy="315" r="233"/><circle cx="925" cy="315" r="300"/><circle cx="925" cy="315" r="380"/>
+    </g>
+    <g transform="translate(765 155) scale(5)">${mark}</g>
+    <text x="78" y="300" font-family="Georgia,serif" font-size="86" letter-spacing="-3" fill="#faf7ee">Breath in Flow</text>
+    <text x="83" y="374" font-family="sans-serif" font-size="34" fill="#bde5ce">Find your breathing rhythm.</text>`,
+  1200,
+  630
+);
+write(join(web, 'public/og-image.png'), png(social, 1200, 630));
 for (const size of [48, 72, 96, 128, 192, 256, 512]) {
   write(join(web, `public/icons/icon-${size}.png`), png(icon, size));
 }

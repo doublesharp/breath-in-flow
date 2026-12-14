@@ -10,11 +10,11 @@ const config: CapacitorConfig = {
   ios: {
     // iOS specific settings
     contentInset: 'automatic',
-    backgroundColor: '#201e1a',
+    backgroundColor: '#103d35',
   },
   android: {
     // Android specific settings
-    backgroundColor: '#201e1a',
+    backgroundColor: '#103d35',
     allowMixedContent: false,
   },
 };
