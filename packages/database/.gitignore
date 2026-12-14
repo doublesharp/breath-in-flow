@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+.locket.local
+.locketignore
+!.env.sample
+!.env.template
+!.env.dist
+!.env.defaults
+!.env.*.example
+!.env.*.sample
+!.env.*.template
