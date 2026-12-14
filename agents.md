@@ -8,7 +8,9 @@ A breathing practice app for guided breathwork sessions with customizable breath
 
 The download site runs on DoublePaaS. Use the `deploy-doublepaas` skill and read
 the [deployment guide](docs/deployment.md) before changing its setup or publishing.
-App installers are released separately through GitHub Actions.
+After each stable GitHub release, deploy the download site and verify that both
+version labels and every platform link match the published assets. Keep the
+previous site live until all installers are available. Skip site promotion for prereleases.
 
 ## Core Features
 

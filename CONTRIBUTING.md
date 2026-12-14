@@ -122,6 +122,10 @@ The app stores routines and sessions in localStorage, and measurements in Indexe
 
 Desktop packaging uses the native tooling for the target platform. GitHub's [Build & Release workflow](.github/workflows/release.yml) builds desktop packages and Android APKs. Run it manually for development artifacts. A tag matching the app version, such as `v0.2.1`, publishes a release. A suffix such as `-preview.1` or `-beta.2` publishes a prerelease and keeps the numeric version in download filenames. The app and website follow the latest regular release.
 
+After a regular release is published, follow the [website deployment guide](docs/deployment.md)
+to update the download page and check the version and installer links. Prereleases leave the
+public site on the latest regular release.
+
 ### Android builds for GitHub
 
 `pnpm build:android` creates a debug APK. The [release workflow](.github/workflows/release.yml) defaults to **preview** for custom GitHub builds. Preview keys can change between runs, so export a backup before replacing an installation.

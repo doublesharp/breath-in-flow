@@ -1,6 +1,6 @@
 # Hosting the Breath in Flow download page
 
-The [download page](https://breathinflow.doublesharp.com/) runs independently of the app installers. The GitHub release workflow publishes installers when a version tag is pushed. The site is a manual deployment from the same repository.
+Publishing a regular version includes updating the [download page](https://breathinflow.doublesharp.com/). The tag starts the GitHub installer builds. Wait for the release to be publicly available with all installers before deploying the site. Skip this step for prereleases.
 
 ## Production
 
@@ -12,7 +12,7 @@ There are no runtime credentials, persistent volumes, database migrations, or ba
 
 ## Build and publish
 
-1. Run `node scripts/build-site.mjs` from a clean checkout with Node.js 22 or newer. The site needs no package installation. Verify the output in `dist/site`.
+1. Check that `gh release view --json tagName,assets` reports the intended stable version and all platform downloads. Run `node scripts/build-site.mjs` from a clean checkout with Node.js 22 or newer. The site needs no package installation. The builder reads `packages/web/package.json` and inserts the version into the main download button and the installer section.
 2. Push the reviewed commit to `main` in `doublesharp/breath-in-flow`. Record the last healthy deployment and its full Git commit. Check that no deployment is in progress for this Application.
 3. Set the Application's Git commit SHA to the reviewed revision and deploy once. Leave automatic and preview deployments disabled. Follow the deployment to completion and confirm that the running site serves the expected revision.
 
@@ -20,6 +20,6 @@ The page reads public release metadata only when the download section comes into
 
 ## Verify and roll back
 
-Check that `GET /`, `GET /privacy.html`, and `GET /assets/horizon.webp` return 200 over HTTPS with the expected content types. Test the demo, keyboard controls, narrow layout, and download links against the latest published assets. With the API blocked, confirm the platform links still open the latest release.
+Check that `GET /`, `GET /privacy.html`, and `GET /assets/horizon.webp` return 200 over HTTPS with the expected content types. Verify both version labels before scrolling and after the installer section loads. Match the seven platform links to the latest published GitHub assets and confirm that each download responds. Test the demo, keyboard controls, and narrow layout. With the API blocked, confirm the correct version remains visible and the platform links still open the latest release.
 
 Compare the responses for `index.html`, `site.js`, and `site.css` with the local build. If content, health, or links fail verification, restore the last healthy image in the Application's rollback view or set the Git commit SHA to the previous working revision and redeploy. Repeat the HTTPS checks. On a first deployment with no earlier image, correct the failing build before announcing the site.
