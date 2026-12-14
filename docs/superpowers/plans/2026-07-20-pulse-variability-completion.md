@@ -430,7 +430,7 @@
   pnpm run test:coverage
   pnpm run build
   pnpm --filter @breath-in-flow/web exec cap sync
-  JAVA_HOME=/opt/homebrew/Cellar/openjdk@21/21.0.11/libexec/openjdk.jdk/Contents/Home ./gradlew assembleDebug
+  ./gradlew assembleDebug
   ```
 
   Run the Android command from `packages/web/android`. Run the repository's iOS build command against the installed Xcode/runtime and record an external platform-runtime blocker separately if the required simulator platform is unavailable.

@@ -784,7 +784,7 @@ Expected: Device, Filesystem, Share, Keep Awake, TTS, App, and Torch plugins syn
 Run:
 
 ```bash
-env JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home ./gradlew assembleDebug
+./gradlew assembleDebug
 ```
 
 Working directory: `packages/web/android`
