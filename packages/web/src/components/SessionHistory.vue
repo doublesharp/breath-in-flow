@@ -9,27 +9,12 @@
           role="alertdialog"
           aria-modal="true"
           aria-labelledby="delete-session-title"
-          class="modal-overlay"
+          class="flow-overlay z-[100]"
           @click.self="cancelDelete"
         >
-          <div class="modal-content">
-            <div class="modal-header">
-              <div class="w-12 h-12 rounded-full bg-terracotta/15 flex items-center justify-center">
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  class="w-6 h-6 text-danger"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                >
-                  <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    stroke-width="2"
-                    d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
-                  />
-                </svg>
-              </div>
+          <div class="flow-confirm flow-paper">
+            <div>
+              <FlowIcon name="trash" class="confirm-icon text-danger" />
               <h3 id="delete-session-title" class="text-lg font-semibold text-primary mt-3">Delete Session</h3>
               <div v-if="sessionToDelete" class="mt-3 p-3 rounded-lg bg-surface-inset border border-line-subtle">
                 <p class="text-secondary text-sm font-medium">
@@ -37,11 +22,11 @@
                 </p>
               </div>
               <p class="text-muted text-sm mt-3">
-                Are you sure you want to delete this session? This action cannot be undone.
+                This removes the session and its notes from your journal. This cannot be undone.
               </p>
               <p v-if="deleteError" role="alert" class="mt-3 text-sm text-danger">{{ deleteError }}</p>
             </div>
-            <div class="modal-actions">
+            <div class="flow-actions">
               <button @click="cancelDelete" class="btn-secondary flex-1">Cancel</button>
               <button @click="confirmDelete" class="btn-danger flex-1">Delete</button>
             </div>
@@ -59,27 +44,12 @@
           role="alertdialog"
           aria-modal="true"
           aria-labelledby="clear-sessions-title"
-          class="modal-overlay"
+          class="flow-overlay z-[100]"
           @click.self="cancelDeleteAll"
         >
-          <div class="modal-content">
-            <div class="modal-header">
-              <div class="w-12 h-12 rounded-full bg-terracotta/15 flex items-center justify-center">
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  class="w-6 h-6 text-danger"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                >
-                  <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    stroke-width="2"
-                    d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
-                  />
-                </svg>
-              </div>
+          <div class="flow-confirm flow-paper">
+            <div>
+              <FlowIcon name="trash" class="confirm-icon text-danger" />
               <h3 id="clear-sessions-title" class="text-lg font-semibold text-primary mt-3">Clear All Sessions</h3>
               <p class="text-muted text-sm mt-1">
                 Are you sure you want to clear
@@ -88,7 +58,7 @@
               </p>
               <p v-if="deleteError" role="alert" class="mt-3 text-sm text-danger">{{ deleteError }}</p>
             </div>
-            <div class="modal-actions">
+            <div class="flow-actions">
               <button @click="cancelDeleteAll" class="btn-secondary flex-1">Cancel</button>
               <button @click="confirmDeleteAll" class="btn-danger flex-1">Clear All</button>
             </div>
@@ -116,7 +86,7 @@
       <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
         <p class="flow-kicker">Session History</p>
         <button
-          v-if="sessions.length > 0"
+          v-if="sessions.length > 0 && !query && !routine"
           @click="deleteAllSessions"
           class="ml-auto min-h-11 shrink-0 whitespace-nowrap rounded-xl border border-terracotta/25 bg-terracotta/10 px-4 py-2 text-sm font-medium text-danger transition-all hover:border-terracotta/40 hover:bg-terracotta/16 hover:text-primary"
         >
@@ -124,6 +94,19 @@
         </button>
       </div>
 
+      <div v-if="sessions.length" class="journal-tools">
+        <input
+          v-model="query"
+          aria-label="Search journal"
+          class="form-input"
+          type="search"
+          placeholder="Search routines and notes"
+        />
+        <select v-model="routine" class="form-select" aria-label="Filter by routine">
+          <option value="">All routines</option>
+          <option v-for="name in routineNames" :key="name" :value="name">{{ name }}</option>
+        </select>
+      </div>
       <details class="journal-totals">
         <summary>All-time totals</summary>
         <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
@@ -168,6 +151,18 @@
         <p class="text-muted text-sm mt-1">Start your first breathing practice!</p>
       </div>
 
+      <div v-else-if="!filtered.length" class="text-center py-4">
+        <p role="status">No matching sessions.</p>
+        <button
+          class="btn-ghost mt-2"
+          @click="
+            query = '';
+            routine = '';
+          "
+        >
+          Clear filters
+        </button>
+      </div>
       <div v-else ref="sessionListRef" class="space-y-4">
         <div
           v-for="session in visibleSessions"
@@ -267,11 +262,44 @@
             <div class="text-xs text-muted uppercase tracking-wider mb-1">Notes</div>
             <p class="text-secondary text-sm italic wrap-anywhere">"{{ session.notes }}"</p>
           </div>
+          <button v-if="session.id" class="btn-ghost mt-1" @click="editNote(session)">
+            {{ session.notes ? 'Edit notes' : 'Add notes' }}
+          </button>
         </div>
       </div>
+      <Teleport to="body">
+        <div
+          v-if="editing"
+          ref="noteDialog"
+          class="flow-overlay z-[100]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="journal-note-title"
+        >
+          <form class="flow-confirm flow-paper" @submit.prevent="saveNote">
+            <h2 id="journal-note-title">Session notes</h2>
+            <p class="text-muted mt-2">
+              {{ editing.configSnapshot.name }} · {{ formatSessionDate(editing.startedAt) }}
+            </p>
+            <label for="journal-note" class="sr-only">Notes</label>
+            <textarea
+              id="journal-note"
+              v-model="draft"
+              class="form-input mt-4"
+              rows="5"
+              :maxlength="MAX_SESSION_NOTES_LENGTH"
+            ></textarea>
+            <p v-if="noteError" role="alert" class="text-danger">{{ noteError }}</p>
+            <div class="flow-actions">
+              <button type="button" class="btn-secondary" @click="cancelEdit">Cancel</button>
+              <button class="btn-primary" type="submit">Save notes</button>
+            </div>
+          </form>
+        </div>
+      </Teleport>
 
       <div v-if="hiddenCount > 0" class="mt-5 flex flex-col items-center gap-2">
-        <p class="text-sm text-muted">Showing {{ visibleSessions.length }} of {{ sessions.length }}</p>
+        <p class="text-sm text-muted">Showing {{ visibleSessions.length }} of {{ filtered.length }}</p>
         <button data-testid="show-more-sessions" class="btn-secondary" @click="showMoreSessions">
           Show {{ Math.min(SESSIONS_PER_PAGE, hiddenCount) }} more
         </button>
@@ -281,13 +309,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { useModalIsolation } from '../composables/useModalIsolation';
 import { formatSessionDate, formatSessionPattern } from '../utils/practiceSummary';
 import FlowIcon from './FlowIcon.vue';
 import SessionStatusBadge from './SessionStatusBadge.vue';
 import { useStorage } from '../composables';
 import {
+  MAX_SESSION_NOTES_LENGTH,
   formatDuration,
   type FeelingScore,
   type Session,
@@ -337,8 +366,62 @@ const stats = computed(() => storage.stats.value);
 const SESSIONS_PER_PAGE = 50;
 const visibleCount = ref(SESSIONS_PER_PAGE);
 const sessionListRef = ref<HTMLElement | null>(null);
-const visibleSessions = computed(() => sessions.value.slice(0, visibleCount.value));
-const hiddenCount = computed(() => sessions.value.length - visibleSessions.value.length);
+const query = ref('');
+const routine = ref('');
+const routineNames = computed(() => [...new Set(sessions.value.map((s) => s.configSnapshot.name))].sort());
+const filtered = computed(() => {
+  const text = query.value.trim().toLocaleLowerCase();
+  if (!text && !routine.value) return sessions.value;
+  return sessions.value.filter(
+    (s) =>
+      (!routine.value || routine.value === s.configSnapshot.name) &&
+      (!text || [s.configSnapshot.name, s.notes, s.checkIn?.comment].some((v) => v?.toLocaleLowerCase().includes(text)))
+  );
+});
+watch(routineNames, (names) => {
+  if (!names.includes(routine.value)) routine.value = '';
+});
+watch([query, routine], () => {
+  visibleCount.value = SESSIONS_PER_PAGE;
+});
+const visibleSessions = computed(() => filtered.value.slice(0, visibleCount.value));
+const hiddenCount = computed(() => filtered.value.length - visibleSessions.value.length);
+
+const editing = ref<Session | null>(null);
+const noteDialog = ref<HTMLElement | null>(null);
+const draft = ref('');
+const noteError = ref('');
+function editNote(session: Session) {
+  editing.value = session;
+  draft.value = session.notes ?? '';
+  noteError.value = '';
+}
+function cancelEdit() {
+  editing.value = null;
+  draft.value = '';
+}
+useModalIsolation(
+  noteDialog,
+  computed(() => !!editing.value),
+  { onEscape: cancelEdit }
+);
+function saveNote() {
+  const original = editing.value;
+  const current = sessions.value.find((s) => s.id === original?.id);
+  if (!original?.id || !current || current.notes !== original.notes) {
+    noteError.value = 'This session changed. Copy your notes and reopen the session.';
+    return;
+  }
+  try {
+    if (!storage.updateSession(original.id, { notes: draft.value.trim() || undefined })) {
+      noteError.value = 'Session no longer available.';
+      return;
+    }
+    cancelEdit();
+  } catch {
+    noteError.value = 'Your notes could not be saved. Please try again.';
+  }
+}
 
 async function showMoreSessions() {
   const firstNew = visibleSessions.value.length;
@@ -379,7 +462,7 @@ function cancelDelete() {
 }
 
 async function confirmDelete() {
-  const index = sessions.value.findIndex((session) => session.id === sessionToDelete.value);
+  const index = visibleSessions.value.findIndex((session) => session.id === sessionToDelete.value);
   try {
     if (sessionToDelete.value) storage.deleteSession(sessionToDelete.value);
   } catch {
@@ -419,30 +502,14 @@ function formatSessionForDelete(sessionId: string): string {
 
 <style scoped>
 @reference "../style.css";
-.modal-overlay {
-  @apply fixed inset-0 z-[100] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4;
-}
-
-.modal-content {
-  @apply bg-surface-card rounded-2xl shadow-2xl w-full max-w-sm p-6 border border-line-strong text-center;
-}
-
-.modal-header {
-  @apply flex flex-col items-center;
-}
-
-.modal-actions {
-  @apply flex gap-3 mt-6;
-}
-
 /* Modal transitions */
 .modal-enter-active,
 .modal-leave-active {
   transition: opacity 0.3s ease;
 }
 
-.modal-enter-active .modal-content,
-.modal-leave-active .modal-content {
+.modal-enter-active .flow-confirm,
+.modal-leave-active .flow-confirm {
   transition:
     transform 0.3s ease,
     opacity 0.3s ease;
@@ -453,8 +520,8 @@ function formatSessionForDelete(sessionId: string): string {
   opacity: 0;
 }
 
-.modal-enter-from .modal-content,
-.modal-leave-to .modal-content {
+.modal-enter-from .flow-confirm,
+.modal-leave-to .flow-confirm {
   transform: scale(0.95) translateY(10px);
   opacity: 0;
 }

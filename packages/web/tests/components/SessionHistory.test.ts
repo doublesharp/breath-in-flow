@@ -103,6 +103,39 @@ describe('SessionHistory.vue', () => {
     useStorageMock.mockReset();
   });
 
+  it('combines text and routine filters and retains an edited note when a write fails', async () => {
+    const updateSession = vi
+      .fn()
+      .mockImplementationOnce(() => {
+        throw new Error('storage full');
+      })
+      .mockReturnValue(true);
+    useStorageMock.mockReturnValue({
+      getAllSessions: () => [mockSession, mockSessionWithHolds],
+      stats: { value: { totalSessions: 2, totalSets: 2, avgHoldTime: 40, maxHoldTime: 68 } },
+      updateSession,
+    });
+    const wrapper = mount(SessionHistory, { attachTo: document.body });
+    const page = new DOMWrapper(document.body);
+    await wrapper.get('[aria-label="Search journal"]').setValue('IMPROVED');
+    expect(wrapper.findAll('[data-testid="session-card"]')).toHaveLength(1);
+    await wrapper.get('[aria-label="Filter by routine"]').setValue('Quick Practice');
+    expect(wrapper.text()).toContain('No matching sessions');
+    expect(wrapper.text()).not.toContain('Clear All');
+    await wrapper.get('[aria-label="Filter by routine"]').setValue('');
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Edit notes')!
+      .trigger('click');
+    await page.get('#journal-note').setValue('  Morning  ');
+    await page.get('form').trigger('submit');
+    expect(page.get('[role="alert"]').text()).toContain('try again');
+    expect((page.get('#journal-note').element as HTMLTextAreaElement).value).toContain('Morning');
+    await page.get('form').trigger('submit');
+    expect(updateSession).toHaveBeenLastCalledWith(mockSessionWithHolds.id, { notes: 'Morning' });
+    expect(page.find('#journal-note').exists()).toBe(false);
+  });
+
   it('counts only completed sessions in the local week and loads the recorded rhythm', async () => {
     const now = new Date();
     const earlier = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7);
