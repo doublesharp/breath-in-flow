@@ -115,7 +115,11 @@
       });
       if (!response.ok) return;
       const { tag_name: tag, assets } = await response.json();
-      if (!/^v\d+\.\d+\.\d+$/.test(tag) || !Array.isArray(assets)) return;
+      if (!/^v\d+\.\d+\.\d+$/.test(tag) || !Array.isArray(assets) || !assets.length) return;
+      const labels = document.querySelectorAll('[data-version]');
+      // GitHub's cached latest response can lag a newly published site.
+      const current = labels[0]?.textContent.trim();
+      if (current && tag.localeCompare(current, 'en', { numeric: true }) < 0) return;
       const version = tag.slice(1);
       const desktop = 'Breath.in.Flow-' + version;
       const lower = 'breath-in-flow-' + version;
@@ -137,7 +141,7 @@
           link.insertBefore(document.createTextNode(' · View releases'), link.querySelector('svg'));
         }
       }
-      get('source').textContent = 'Latest release · ' + tag;
+      for (const label of labels) label.textContent = tag;
     } catch {
       // Keep the working links and instructions in the original HTML.
     }

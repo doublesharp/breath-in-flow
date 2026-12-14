@@ -250,7 +250,14 @@ NODE
 }
 
 test_release_versions_match() {
-  node - "$SOURCE_ROOT" <<'NODE'
+  # Exercise the production site builder without touching an existing dist/ tree.
+  local site_root="$TEST_TMP_ROOT/release-site"
+  mkdir -p "$site_root/scripts"
+  cp "$SOURCE_ROOT/scripts/build-site.mjs" "$site_root/scripts/"
+  ln -s "$SOURCE_ROOT/site" "$site_root/site"
+  ln -s "$SOURCE_ROOT/packages" "$site_root/packages"
+  node "$site_root/scripts/build-site.mjs"
+  node - "$SOURCE_ROOT" "$site_root" <<'NODE'
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -258,6 +265,9 @@ const { spawnSync } = require('node:child_process');
 const read = (name) => fs.readFileSync(path.join(process.argv[2], name), 'utf8');
 const version = JSON.parse(read('packages/web/package.json')).version;
 assert.match(version, /^\d+\.\d+\.\d+$/);
+const site = fs.readFileSync(path.join(process.argv[3], 'dist/site/index.html'), 'utf8');
+const labels = [...site.matchAll(/<span data-version>([^<]+)<\/span>/g)].map((match) => match[1]);
+assert.deepEqual(labels, [`v${version}`, `v${version}`], 'Both website labels must match the release');
 const metadata = (tag) => spawnSync(process.execPath,
   [path.join(process.argv[2], 'scripts/release-metadata.mjs'), tag], { encoding: 'utf8' });
 for (const suffix of ['', '-preview', '-beta.2', '-rc.1']) {

@@ -483,6 +483,7 @@ test('a missing download keeps its icon and links to the release page', async ({
   );
   await page.goto(pathToFileURL(resolve('../../site/index.html')).href);
   await page.locator('#download').scrollIntoViewIfNeeded();
+  await expect(page.locator('[data-version]')).toHaveText(['v1.2.3', 'v1.2.3']);
   const missing = page.getByRole('link', { name: 'Apple silicon DMG · View releases' });
   await expect(missing).toHaveAttribute('href', `https://github.com/${repo}/releases/latest`);
   await expect(missing.locator('svg')).toBeVisible();
