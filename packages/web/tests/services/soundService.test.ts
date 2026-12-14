@@ -35,6 +35,8 @@ class FakeGain {
   public disconnect = vi.fn();
   public gain = {
     value: 1,
+    cancelScheduledValues: vi.fn(),
+    setTargetAtTime: vi.fn(),
     setValueAtTime: vi.fn(),
     linearRampToValueAtTime: vi.fn(),
     exponentialRampToValueAtTime: vi.fn(),
@@ -57,6 +59,7 @@ class FakeBufferSource {
   constructor(public ctx: FakeAudioContext) {}
   connect(node: unknown) {
     this.connects.push(node);
+    return node;
   }
   start(_t?: number) {
     this.started = true;
@@ -80,6 +83,7 @@ class FakeFilter {
   constructor(public ctx: FakeAudioContext) {}
   connect(node: unknown) {
     this.connects.push(node);
+    return node;
   }
 }
 
@@ -202,6 +206,28 @@ describe('soundService', () => {
     soundService.setEnabled(false);
     soundService.setTheme('wood');
   });
+
+  it.each(['rain', 'ocean', 'tones'] as const)(
+    'controls %s independently of the beat and stops every source',
+    (kind) => {
+      const music = soundService.startAmbience(kind, 60)!;
+      const ctx = FakeAudioContext.instances[0];
+      const master = ctx._gains[0];
+      const sources = [...ctx._oscillators, ...ctx._bufferSources];
+      expect(sources.length).toBe(kind === 'tones' ? 3 : 2);
+      expect(sources.every((source) => source.started && !source.stopped)).toBe(true);
+      music.setVolume(0);
+      expect(master.gain.setTargetAtTime).toHaveBeenLastCalledWith(
+        0,
+        ctx.currentTime,
+        expect.any(Number)
+      );
+      music.stop();
+      expect(sources.every((source) => source.stopped)).toBe(true);
+      ctx._oscillators[0].onended?.();
+      expect(master.disconnect).toHaveBeenCalledOnce();
+    }
+  );
 
   it.each(['water', 'wind', 'chimes'] as const)(
     'routes %s through its soft saturation stage',
@@ -416,6 +442,30 @@ describe('soundService', () => {
     finishResuming();
     await Promise.resolve();
     expect(context._started).toHaveLength(1);
+  });
+
+  it('brings a soundscape back after an interruption while the beat is off', () => {
+    const context = new FakeAudioContext();
+    context.state = 'interrupted';
+    (soundService as unknown as { audioContext: FakeAudioContext }).audioContext = context;
+
+    soundService.startAmbience('tones', 35);
+
+    expect(context.resumed).toBe(true);
+    expect(context._started).toHaveLength(3);
+  });
+
+  it('unlocks audio without turning the beat on or leaking a refused resume', async () => {
+    const context = new FakeAudioContext();
+    context.state = 'suspended';
+    const resume = vi.spyOn(context, 'resume').mockRejectedValue(new Error('No tap yet'));
+    (soundService as unknown as { audioContext: FakeAudioContext }).audioContext = context;
+
+    soundService.unlock();
+    expect(resume).toHaveBeenCalledOnce();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    soundService.playClick();
+    expect(context._started).toHaveLength(0);
   });
 
   it('handles a rejected completion-chime resume without an unhandled rejection', async () => {

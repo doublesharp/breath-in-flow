@@ -1,3 +1,4 @@
+import { playSoundscape } from './soundscape';
 import type { SoundTheme } from '@breath-in-flow/shared';
 
 class SoundService {
@@ -62,30 +63,33 @@ class SoundService {
     if (!this.audioContext) {
       const AC =
         window.AudioContext || (window as unknown as Record<string, unknown>).webkitAudioContext;
-      if (AC) {
-        this.audioContext = new (AC as unknown as typeof AudioContext)();
-        // Immediately try to resume for Electron compatibility
-        if (this.audioContext.state !== 'running') {
-          this.audioContext.resume().catch(() => {
-            // Resume will be retried when audio is enabled or played
-          });
-        }
-      }
+      if (AC) this.audioContext = new (AC as unknown as typeof AudioContext)();
     }
     return this.audioContext;
+  }
+
+  /** Call during a tap so browsers allow audio that starts later, such as after a countdown. */
+  public unlock() {
+    const ctx = this.getContext();
+    // iOS reports "interrupted" after a call, an alarm or Siri.
+    if (ctx && ctx.state !== 'running') {
+      ctx.resume().catch(() => {
+        // Will be retried on next playback attempt
+      });
+    }
+    return ctx;
+  }
+
+  public startAmbience(kind: Parameters<typeof playSoundscape>[1], volume: number) {
+    const ctx = this.unlock();
+    if (!ctx) return;
+    return playSoundscape(ctx, kind, volume);
   }
 
   public setEnabled(enabled: boolean) {
     if (!enabled) this.playbackGeneration += 1;
     this.isEnabled = enabled;
-    if (enabled) {
-      const ctx = this.getContext();
-      if (ctx && ctx.state !== 'running') {
-        ctx.resume().catch(() => {
-          // Will be retried on next playback attempt
-        });
-      }
-    }
+    if (enabled) this.unlock();
   }
 
   public setTheme(theme: SoundTheme) {
