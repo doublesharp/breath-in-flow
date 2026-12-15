@@ -6,6 +6,7 @@ minimumReleaseAge: 10080
 
 overrides:
   '@hono/node-server': ^1.19.13
+  'cross-spawn@7': 7.1.2
   esbuild: ^0.28.1
   electron-builder-squirrel-windows: 26.15.3
   find-my-way: 9.7.0
