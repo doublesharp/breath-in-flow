@@ -2,7 +2,7 @@
   "name": "breath-in-flow",
   "version": "0.2.1",
   "private": true,
-  "packageManager": "pnpm@11.7.0",
+  "packageManager": "pnpm@11.11.0",
   "license": "UNLICENSED",
   "type": "module",
   "description": "A breathing practice app for guided breathwork sessions",
