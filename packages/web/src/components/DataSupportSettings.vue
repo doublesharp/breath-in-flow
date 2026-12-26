@@ -286,7 +286,7 @@ import SwitchRow from './SwitchRow.vue';
 import { useBackupReminder, clearBackupReminder } from '@/composables/useBackupReminder';
 import { cancelReminders } from '@/services/reminders';
 import FlowIcon from './FlowIcon.vue';
-import { computed, ref } from 'vue';
+import { computed, ref, shallowRef } from 'vue';
 import { Capacitor } from '@capacitor/core';
 import { AppConfig, type UserGoal } from '@breath-in-flow/shared';
 import { clearUpdateSettings, downloadsUrl, selfDistributed, useReleaseUpdates } from '@/composables/useReleaseUpdates';
@@ -295,7 +295,7 @@ import { useHrvStorage } from '@/composables/useHrvStorage';
 import { useStorage } from '@/composables/useStorage';
 import { useModalIsolation } from '@/composables/useModalIsolation';
 import { createDefaultBackupService } from '@/services/appBackupService';
-import { BackupRestoreError, type ParsedBackup } from '@/services/backupService';
+import { BackupRestoreError, BackupTooLargeError, type ParsedBackup } from '@/services/backupService';
 import { sendSupportMessage, shareBackupFile } from '@/services/supportService';
 import { formatLocalDate } from '@/utils/localDate';
 
@@ -349,9 +349,9 @@ async function handleExport() {
   exporting.value = true;
   exportStatus.value = null;
   try {
-    const { json } = await backupService.createBackup();
+    const backup = await backupService.createBackup();
     const filename = `breath-in-flow-backup-${formatLocalDate(new Date())}.json`;
-    const result = await shareBackupFile(json, filename);
+    const result = await shareBackupFile(backup, filename);
     // The user dismissing the share sheet is a quiet no-op — no status to show.
     if (result.method === 'cancel') return;
     recordExport();
@@ -359,15 +359,19 @@ async function handleExport() {
       ok: true,
       text: result.method === 'download' ? 'Backup downloaded.' : 'Backup ready to share.',
     };
-  } catch {
-    exportStatus.value = { ok: false, text: 'Could not export your backup. Please try again.' };
+  } catch (error) {
+    exportStatus.value = {
+      ok: false,
+      text: error instanceof BackupTooLargeError ? error.message : 'Could not export your backup. Please try again.',
+    };
   } finally {
     exporting.value = false;
   }
 }
 
 // --- Restore ---
-const pendingRestore = ref<ParsedBackup | null>(null);
+// Shallow, because a backup can hold thousands of readings.
+const pendingRestore = shallowRef<ParsedBackup | null>(null);
 const readingBackup = ref(false);
 const restoring = ref(false);
 const restoreStatus = ref<{ ok: boolean; text: string } | null>(null);
@@ -393,7 +397,7 @@ const backupContents = computed(() => {
 });
 
 const formattedExportedAt = computed(() => {
-  const raw = pendingRestore.value?.envelope.metadata.exportedAt;
+  const raw = pendingRestore.value?.exportedAt;
   if (!raw) return 'unknown date';
   const date = new Date(raw);
   return Number.isNaN(date.getTime()) ? raw : date.toLocaleString();

@@ -12,7 +12,7 @@ import { resetStorageForTesting, useStorage } from '@/composables/useStorage';
 import { useHrvStorage } from '@/composables/useHrvStorage';
 import * as storageKeys from '@/constants/storageKeys';
 import { DEFAULT_BREATHING_CONFIG } from '@breath-in-flow/shared';
-import { BackupRestoreError } from '../../src/services/backupService';
+import { BackupRestoreError, BackupTooLargeError } from '../../src/services/backupService';
 
 enableAutoUnmount(afterEach);
 
@@ -52,11 +52,7 @@ vi.mock('@/services/supportService', () => ({
 
 function parsedBackupFixture() {
   return {
-    envelope: {
-      formatVersion: 1,
-      metadata: { appVersion: '1.0.0', exportedAt: '2026-07-01T10:00:00.000Z' },
-      data: {},
-    },
+    exportedAt: '2026-07-01T10:00:00.000Z',
     data: {
       preferences: { version: 1, goal: 'RELAX' },
       configs: [{ id: 'c1' }],
@@ -115,10 +111,7 @@ describe('DataSupportSettings.vue', () => {
     localNotificationsMock.cancel.mockResolvedValue(undefined);
     supportMocks.sendSupportMessage.mockResolvedValue({ method: 'share' });
     supportMocks.shareBackupFile.mockResolvedValue({ method: 'download' });
-    backupServiceMock.createBackup.mockResolvedValue({
-      json: '{"formatVersion":1}',
-      summary: { counts: {} },
-    });
+    backupServiceMock.createBackup.mockResolvedValue(['{"formatVersion":1', '}']);
     backupServiceMock.restoreBackup.mockResolvedValue(undefined);
     backupServiceMock.parseBackupFile.mockResolvedValue(parsedBackupFixture());
   });
@@ -471,7 +464,7 @@ describe('DataSupportSettings.vue', () => {
       await wrapper.get('[data-testid="export-backup"]').trigger('click');
       await flushPromises();
       expect(supportMocks.shareBackupFile).toHaveBeenCalledWith(
-        expect.any(String),
+        expect.any(Array),
         'breath-in-flow-backup-2026-12-12.json'
       );
       expect(wrapper.get('[data-testid="export-status"]').attributes('role')).toBe('status');
@@ -497,7 +490,7 @@ describe('DataSupportSettings.vue', () => {
 
     expect(backupServiceMock.createBackup).toHaveBeenCalledTimes(1);
     expect(supportMocks.shareBackupFile).toHaveBeenCalledTimes(1);
-    expect(supportMocks.shareBackupFile.mock.calls[0][0]).toBe('{"formatVersion":1}');
+    expect(supportMocks.shareBackupFile.mock.calls[0][0]).toEqual(['{"formatVersion":1', '}']);
     expect(wrapper.get('[data-testid="export-status"]').text().length).toBeGreaterThan(0);
   });
 
@@ -509,6 +502,13 @@ describe('DataSupportSettings.vue', () => {
 
     expect(wrapper.get('[data-testid="export-status"]').text().toLowerCase()).toContain('export');
     expect(supportMocks.shareBackupFile).not.toHaveBeenCalled();
+
+    backupServiceMock.createBackup.mockRejectedValue(new BackupTooLargeError());
+    await wrapper.get('[data-testid="export-backup"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="export-status"]').text()).toContain(
+      'Delete some older pulse results'
+    );
   });
 
   it('keeps backup prompts local and moves the due date only on successful export', async () => {
@@ -641,31 +641,19 @@ describe('DataSupportSettings.vue', () => {
     expect((input.element as HTMLInputElement).value).toBe('');
   });
 
-  it('rejects an oversize backup with a message', async () => {
+  it('explains why a file cannot be restored', async () => {
     backupServiceMock.parseBackupFile.mockRejectedValue(
-      new BackupRestoreError('validate', 'Backup file exceeds the maximum allowed size.')
+      new BackupRestoreError('validate', 'This file isn’t a Breath in Flow backup.')
     );
     const wrapper = mount(DataSupportSettings);
     const input = attachFile(wrapper);
     await input.trigger('change');
     await flushPromises();
 
-    expect(wrapper.get('[data-testid="restore-status"]').text().toLowerCase()).toContain('size');
+    const status = wrapper.get('[data-testid="restore-status"]');
+    expect(status.text()).toBe('This file isn’t a Breath in Flow backup.');
+    expect(status.attributes('role')).toBe('alert');
     expect(wrapper.find('[data-testid="backup-preview"]').exists()).toBe(false);
-  });
-
-  it('shows a validation failure for an invalid import', async () => {
-    backupServiceMock.parseBackupFile.mockRejectedValue(
-      new BackupRestoreError('validate', 'Backup envelope failed schema validation.')
-    );
-    const wrapper = mount(DataSupportSettings);
-    const input = attachFile(wrapper);
-    await input.trigger('change');
-    await flushPromises();
-
-    expect(wrapper.get('[data-testid="restore-status"]').text().toLowerCase()).toContain(
-      'validation'
-    );
   });
 
   it('sends feedback and reports which channel succeeded', async () => {

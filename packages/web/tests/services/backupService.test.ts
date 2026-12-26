@@ -15,9 +15,10 @@ import {
 import type { PracticeStorageSnapshot } from '../../src/composables/useStorage';
 import {
   BackupRestoreError,
+  BackupTooLargeError,
   createBackupService,
-  normalizeExport,
   type BackupRepositories,
+  type BackupService,
 } from '../../src/services/backupService';
 
 // ---------------------------------------------------------------------------
@@ -25,6 +26,10 @@ import {
 // ---------------------------------------------------------------------------
 
 const clone = <T>(value: T): T => structuredClone(value);
+
+/** The text of the file an export makes, and the data in it. */
+const exportText = async (service: BackupService) => (await service.createBackup()).join('');
+const exportData = async (service: BackupService) => JSON.parse(await exportText(service)).data;
 
 // The coordinator validates measurements through the real repository parser, so
 // tests reuse it rather than reimplementing measurement validation.
@@ -317,8 +322,7 @@ function makeFakes(seed: SeedState): Fakes {
 // driven against a separate target with injected failures.
 async function buildParsed(seed: SeedState) {
   const service = createBackupService(makeFakes(seed).repositories);
-  const backup = await service.createBackup();
-  return service.parseBackupText(backup.json);
+  return service.parseBackupText(await exportText(service));
 }
 
 async function captureError(run: () => Promise<unknown>): Promise<BackupRestoreError> {
@@ -336,17 +340,17 @@ async function captureError(run: () => Promise<unknown>): Promise<BackupRestoreE
 // ---------------------------------------------------------------------------
 
 describe('backupService.createBackup', () => {
-  it('produces a deterministic normalized export with stable fields and counts', async () => {
+  it('puts every store in the file, and the same data each time', async () => {
     const service = createBackupService(makeFakes(seededState()).repositories);
 
-    const first = await service.createBackup();
-    const second = await service.createBackup();
-
-    // Two exports of identical state normalize to the same data payload even
-    // though their metadata timestamps differ.
-    expect(normalizeExport(first.envelope)).toEqual(normalizeExport(second.envelope));
-
-    const data = normalizeExport(first.envelope) as Record<string, unknown>;
+    const file = JSON.parse(await exportText(service));
+    expect(file).toMatchObject({
+      formatVersion: 1,
+      metadata: { exportedAt: expect.any(String) },
+      data: { soundTheme: 'wood', preferences: { version: 1 } },
+    });
+    const { data } = file;
+    expect(await exportData(service)).toEqual(data);
     expect(Object.keys(data).sort()).toEqual([
       'assessments',
       'configs',
@@ -357,30 +361,43 @@ describe('backupService.createBackup', () => {
       'soundTheme',
     ]);
 
-    expect(first.summary.formatVersion).toBe(1);
-    expect(first.summary.soundTheme).toBe('wood');
-    expect(first.summary.counts).toEqual({
-      preferences: 1,
-      configs: 1,
-      sessions: 1,
-      lastConfig: 1,
-      measurements: 1,
-      assessments: 1,
-    });
+    for (const name of ['configs', 'sessions', 'measurements', 'assessments']) {
+      expect(data[name]).toHaveLength(1);
+    }
   });
 
-  it('reports empty collections when preferences and lastConfig are absent', async () => {
+  it.each([0, 1, 3])('writes one valid file for %i pulse readings', async (count) => {
+    const seed = seededState();
+    const [reading] = seed.hrv.measurements;
+    seed.hrv.measurements = Array.from({ length: count }, (_, index) => ({
+      ...reading,
+      id: `reading-${index}`,
+    }));
+    const service = createBackupService(makeFakes(seed).repositories);
+
+    const { data } = service.parseBackupText(await exportText(service));
+    expect(data.measurements).toEqual(seed.hrv.measurements);
+    expect(data.sessions).toEqual(seed.practice.sessions);
+  });
+
+  it('refuses to make a file too large to restore', async () => {
+    const { repositories } = makeFakes(seededState());
+    vi.spyOn(repositories.hrv, 'exportState').mockResolvedValue({
+      measurements: Array(MAX_BACKUP_BYTES / 2 ** 20).fill('x'.repeat(2 ** 20)) as never[],
+      assessments: [],
+    });
+    await expect(createBackupService(repositories).createBackup()).rejects.toThrow(
+      BackupTooLargeError
+    );
+  });
+
+  it('leaves absent preferences and last settings empty', async () => {
     const seed = seededState();
     seed.preferences = null;
     seed.lastConfig = null;
-    const service = createBackupService(makeFakes(seed).repositories);
-
-    const backup = await service.createBackup();
-
-    expect(backup.summary.counts.preferences).toBe(0);
-    expect(backup.summary.counts.lastConfig).toBe(0);
-    expect(backup.envelope.data.preferences).toBeNull();
-    expect(backup.envelope.data.lastConfig).toBeNull();
+    const data = await exportData(createBackupService(makeFakes(seed).repositories));
+    expect(data.preferences).toBeNull();
+    expect(data.lastConfig).toBeNull();
   });
 });
 
@@ -389,12 +406,11 @@ describe('backupService round trip', () => {
     const fakes = makeFakes(seededState());
     const service = createBackupService(fakes.repositories);
 
-    const original = await service.createBackup();
+    const original = await exportText(service);
     fakes.clearAll();
-    await service.restoreBackup(service.parseBackupText(original.json));
-    const restored = await service.createBackup();
+    await service.restoreBackup(service.parseBackupText(original));
 
-    expect(normalizeExport(restored.envelope)).toEqual(normalizeExport(original.envelope));
+    expect(await exportData(service)).toEqual(JSON.parse(original).data);
   });
 
   it('round trips when preferences and lastConfig are null', async () => {
@@ -404,14 +420,14 @@ describe('backupService round trip', () => {
     const fakes = makeFakes(seed);
     const service = createBackupService(fakes.repositories);
 
-    const original = await service.createBackup();
+    const original = await exportText(service);
     fakes.clearAll();
-    await service.restoreBackup(service.parseBackupText(original.json));
-    const restored = await service.createBackup();
+    await service.restoreBackup(service.parseBackupText(original));
+    const restored = await exportData(service);
 
-    expect(normalizeExport(restored.envelope)).toEqual(normalizeExport(original.envelope));
-    expect(restored.envelope.data.lastConfig).toBeNull();
-    expect(restored.envelope.data.preferences).toBeNull();
+    expect(restored).toEqual(JSON.parse(original).data);
+    expect(restored.lastConfig).toBeNull();
+    expect(restored.preferences).toBeNull();
   });
 });
 
@@ -420,7 +436,7 @@ describe('backupService parsing and validation', () => {
     'rejects missing and duplicate IDs in persisted %s',
     async (collection) => {
       const service = createBackupService(makeFakes(seededState()).repositories);
-      const base = JSON.parse((await service.createBackup()).json);
+      const base = JSON.parse(await exportText(service));
       const original = base.data[collection][0];
       const { id: _id, ...withoutId } = original;
 
@@ -433,7 +449,7 @@ describe('backupService parsing and validation', () => {
 
   it('accepts ad hoc configs without IDs in lastConfig and session snapshots', async () => {
     const service = createBackupService(makeFakes(seededState()).repositories);
-    const base = JSON.parse((await service.createBackup()).json);
+    const base = JSON.parse(await exportText(service));
     delete base.data.lastConfig.id;
     delete base.data.sessions[0].configSnapshot.id;
     delete base.data.sessions[0].configId;
@@ -455,15 +471,15 @@ describe('backupService parsing and validation', () => {
 
   it('rejects an unknown top-level field', async () => {
     const service = createBackupService(makeFakes(seededState()).repositories);
-    const base = JSON.parse((await service.createBackup()).json);
+    const base = JSON.parse(await exportText(service));
     const text = JSON.stringify({ ...base, rogue: true });
     expect(() => service.parseBackupText(text)).toThrow(BackupRestoreError);
-    expect(() => service.parseBackupText(text)).toThrow(/schema validation/);
+    expect(() => service.parseBackupText(text)).toThrow(/isn’t a Breath in Flow backup/);
   });
 
   it('rejects an unknown data field', async () => {
     const service = createBackupService(makeFakes(seededState()).repositories);
-    const base = JSON.parse((await service.createBackup()).json);
+    const base = JSON.parse(await exportText(service));
     const text = JSON.stringify({ ...base, data: { ...base.data, rogue: true } });
     const error = captureParse(service, text);
     expect(error.stage).toBe('validate');
@@ -471,28 +487,28 @@ describe('backupService parsing and validation', () => {
 
   it('rejects an unsupported format version', async () => {
     const service = createBackupService(makeFakes(seededState()).repositories);
-    const base = JSON.parse((await service.createBackup()).json);
+    const base = JSON.parse(await exportText(service));
     const text = JSON.stringify({ ...base, formatVersion: 2 });
     expect(captureParse(service, text).stage).toBe('validate');
   });
 
   it('rejects an invalid nested config', async () => {
     const service = createBackupService(makeFakes(seededState()).repositories);
-    const base = JSON.parse((await service.createBackup()).json);
+    const base = JSON.parse(await exportText(service));
     const text = JSON.stringify({ ...base, data: { ...base.data, configs: [{ name: '' }] } });
     expect(captureParse(service, text).stage).toBe('validate');
   });
 
   it('rejects an invalid nested session', async () => {
     const service = createBackupService(makeFakes(seededState()).repositories);
-    const base = JSON.parse((await service.createBackup()).json);
+    const base = JSON.parse(await exportText(service));
     const text = JSON.stringify({ ...base, data: { ...base.data, sessions: [{ bogus: true }] } });
     expect(captureParse(service, text).stage).toBe('validate');
   });
 
   it('rejects an invalid nested measurement', async () => {
     const service = createBackupService(makeFakes(seededState()).repositories);
-    const base = JSON.parse((await service.createBackup()).json);
+    const base = JSON.parse(await exportText(service));
     const text = JSON.stringify({
       ...base,
       data: { ...base.data, measurements: [{ bogus: true }] },
@@ -502,7 +518,7 @@ describe('backupService parsing and validation', () => {
 
   it('rejects an invalid nested assessment', async () => {
     const service = createBackupService(makeFakes(seededState()).repositories);
-    const base = JSON.parse((await service.createBackup()).json);
+    const base = JSON.parse(await exportText(service));
     const text = JSON.stringify({
       ...base,
       data: { ...base.data, assessments: [{ bogus: true }] },
@@ -512,7 +528,7 @@ describe('backupService parsing and validation', () => {
 
   it('rejects text whose declared size exceeds the maximum', async () => {
     const service = createBackupService(makeFakes(seededState()).repositories);
-    const base = (await service.createBackup()).json;
+    const base = await exportText(service);
     expect(captureParse(service, base, MAX_BACKUP_BYTES + 1).stage).toBe('validate');
   });
 
@@ -534,8 +550,7 @@ describe('backupService parsing and validation', () => {
 
   it('parses a valid backup file', async () => {
     const service = createBackupService(makeFakes(seededState()).repositories);
-    const backup = await service.createBackup();
-    const file = new Blob([backup.json], { type: 'application/json' });
+    const file = new Blob(await service.createBackup(), { type: 'application/json' });
 
     const parsed = await service.parseBackupFile(file);
 
@@ -555,14 +570,12 @@ describe('backupService restore safety', () => {
       const parsed = await buildParsed(incoming);
       const fakes = makeFakes(seededState());
       const service = createBackupService(fakes.repositories);
-      const original = await service.createBackup();
+      const original = await exportData(service);
       fakes.ctl[store].replaceThrows = 'always';
 
       const error = await captureError(() => service.restoreBackup(parsed));
 
-      expect(normalizeExport((await service.createBackup()).envelope)).toEqual(
-        normalizeExport(original.envelope)
-      );
+      expect(await exportData(service)).toEqual(original);
       expect(error.stage).toBe('write');
       expect(fakes.log.filter((entry) => entry === store)).toHaveLength(1);
     }
@@ -572,8 +585,7 @@ describe('backupService restore safety', () => {
     const fakes = makeFakes(seededState());
     const service = createBackupService(fakes.repositories);
 
-    const backup = await service.createBackup();
-    const parsed = service.parseBackupText(backup.json);
+    const parsed = service.parseBackupText(await exportText(service));
     expect(fakes.log).toEqual([]);
 
     await service.restoreBackup(parsed);
@@ -610,6 +622,41 @@ describe('backupService restore safety', () => {
 
     const error = await captureError(() => service.restoreBackup(parsed));
     expect(error.stage).toBe('verify');
+  });
+
+  it.each<[string, (data: HrvStorageSnapshot) => void]>([
+    ['a changed value', ({ measurements }) => (measurements[0].analysis.timeDomain.rmssd += 1)],
+    ['an extra beat', ({ measurements }) => measurements[0].analysis.raw.rrIntervals.push(800)],
+    ['a shifted time', ({ assessments }) => assessments[0].completedAt.setMilliseconds(1)],
+    ['a missing field', ({ assessments }) => delete (assessments[0] as { config?: object }).config],
+    ['an extra field', ({ measurements }) => (measurements[0].notes = 'Not in the backup')],
+    ['a swapped type', ({ assessments }) => ((assessments[0] as { trials: object }).trials = {})],
+  ])('notices %s when it reads the restored data back', async (_name, change) => {
+    const parsed = await buildParsed(seededState());
+    const { repositories } = makeFakes(seededState());
+    const read = repositories.hrv.exportState;
+    vi.spyOn(repositories.hrv, 'exportState')
+      .mockImplementationOnce(read)
+      .mockImplementationOnce(async () => {
+        const data = await read();
+        change(data);
+        return data;
+      });
+
+    const error = await captureError(() => createBackupService(repositories).restoreBackup(parsed));
+    expect(error.stage).toBe('verify');
+  });
+
+  it('accepts an empty field in a store that the file leaves out', async () => {
+    const parsed = await buildParsed(seededState());
+    const { repositories } = makeFakes(seededState());
+    const read = repositories.hrv.exportState;
+    vi.spyOn(repositories.hrv, 'exportState').mockImplementation(async () => {
+      const data = await read();
+      data.measurements[0].tags = undefined;
+      return data;
+    });
+    await createBackupService(repositories).restoreBackup(parsed);
   });
 
   it('rolls back and throws stage "verify" when read-back export throws', async () => {

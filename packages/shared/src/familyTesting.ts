@@ -2,7 +2,8 @@ import { z } from 'zod';
 import { SoundThemeSchema, UserPreferencesSchema } from './schemas.js';
 
 export const BACKUP_FORMAT_VERSION = 1 as const;
-export const MAX_BACKUP_BYTES = 25 * 1024 * 1024;
+// Over four years of daily five-minute pulse readings, which are nearly all of a backup.
+export const MAX_BACKUP_BYTES = 100 * 1024 * 1024;
 
 export const BackupEnvelopeShapeSchema = z
   .object({

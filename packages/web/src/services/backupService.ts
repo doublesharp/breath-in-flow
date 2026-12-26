@@ -1,6 +1,5 @@
 import type {
   AssessmentResult,
-  BackupEnvelopeShape,
   BreathingConfig,
   Session,
   SoundTheme,
@@ -17,7 +16,7 @@ import {
 } from '@breath-in-flow/shared';
 import type { HrvMeasurement, HrvStorageSnapshot } from '@/composables/useHrvStorage';
 import type { PracticeStorageSnapshot } from '@/composables/useStorage';
-import { assertUniqueRecordIds } from '@/utils/storedRecordValidation';
+import { assertUniqueRecordIds, type SafeParseSchema } from '@/utils/storedRecordValidation';
 
 // ---------------------------------------------------------------------------
 // Dependency-injection surface
@@ -55,34 +54,13 @@ export interface BackupRepositories {
 // Public value types
 // ---------------------------------------------------------------------------
 
-export interface BackupSummary {
-  formatVersion: number;
-  appVersion: string;
-  exportedAt: string;
-  soundTheme: SoundTheme;
-  counts: {
-    preferences: number;
-    configs: number;
-    sessions: number;
-    lastConfig: number;
-    measurements: number;
-    assessments: number;
-  };
-}
-
-export interface CreatedBackup {
-  envelope: BackupEnvelopeShape;
-  json: string;
-  summary: BackupSummary;
-}
-
 // The fully validated, Date-restored payload ready to be written by restoreBackup.
 export interface ParsedBackup {
-  envelope: BackupEnvelopeShape;
-  data: EnvelopeData;
+  exportedAt: string;
+  data: BackupData;
 }
 
-interface EnvelopeData {
+interface BackupData {
   preferences: UserPreferences | null;
   configs: BreathingConfig[];
   sessions: Session[];
@@ -109,8 +87,18 @@ export class BackupRestoreError extends Error {
   }
 }
 
+/** Thrown in place of a file that could not be restored later. */
+export class BackupTooLargeError extends Error {
+  constructor() {
+    super(
+      'This backup is over 100 MB, more than the app can restore. Delete some older pulse results, then export again.'
+    );
+    this.name = 'BackupTooLargeError';
+  }
+}
+
 // ---------------------------------------------------------------------------
-// Normalization helpers (pure)
+// Data helpers (pure)
 // ---------------------------------------------------------------------------
 
 // Date fields that live inside practice/config/session/assessment records and
@@ -132,32 +120,29 @@ function restoreDates(value: unknown): unknown {
   );
 }
 
-// Produces a canonical form for comparison: object keys are sorted and Date
-// instances become ISO strings, but ARRAY ORDER IS PRESERVED. Preserving order
-// is deliberate — session/measurement ordering is meaningful, so a reordering
-// bug must surface as a mismatch rather than be normalized away. No fields are
-// dropped, so silent data loss cannot hide behind normalization either.
-function canonicalize(value: unknown): unknown {
-  if (value instanceof Date) return value.toISOString();
-  if (Array.isArray(value)) return value.map(canonicalize);
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(
-      Object.keys(value)
-        .sort()
-        .map((key) => [key, canonicalize((value as Record<string, unknown>)[key])])
+// Compares data in place, because a phone may not have room for copies of years of pulse readings.
+// Array order counts, so a reordering bug surfaces as a mismatch. Fields match in any order, and an
+// undefined field equals a missing one, as it does in a JSON file.
+function isSameData(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (a instanceof Date || b instanceof Date) {
+    return a instanceof Date && b instanceof Date && a.getTime() === b.getTime();
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((item, index) => isSameData(item, b[index]))
     );
   }
-  return value;
-}
-
-// Exposes only the data payload (not the volatile metadata timestamp) so two
-// backups of identical state compare equal.
-export function normalizeExport(envelope: BackupEnvelopeShape): unknown {
-  return canonicalize(envelope.data);
-}
-
-function canonicalEqual(a: unknown, b: unknown): boolean {
-  return JSON.stringify(canonicalize(a)) === JSON.stringify(canonicalize(b));
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  return (
+    Object.keys(left).every((key) => isSameData(left[key], right[key])) &&
+    Object.keys(right).every((key) => key in left || right[key] === undefined)
+  );
 }
 
 function byteLength(text: string): number {
@@ -165,38 +150,24 @@ function byteLength(text: string): number {
 }
 
 // ---------------------------------------------------------------------------
-// Nested record validation (pure) — each rejection is a 'validate' failure.
+// Validation (pure). The person restoring sees these messages.
 // ---------------------------------------------------------------------------
 
-function validateConfig(raw: unknown): BreathingConfig {
-  const parsed = BreathingConfigSchema.safeParse(restoreDates(raw));
-  if (!parsed.success) {
-    throw new BackupRestoreError(
-      'validate',
-      'Backup contains an invalid breathing config.',
-      parsed.error
-    );
-  }
-  return parsed.data;
+const NOT_A_BACKUP = 'This file isn’t a Breath in Flow backup. Your data was not changed.';
+const TOO_LARGE_TO_RESTORE =
+  'This file is too large to be a Breath in Flow backup. Your data was not changed.';
+
+function damagedRecord(kind: string, reason?: unknown): BackupRestoreError {
+  return new BackupRestoreError(
+    'validate',
+    `This backup has a damaged ${kind}, so nothing was restored. Try an earlier backup.`,
+    reason
+  );
 }
 
-function validateSession(raw: unknown): Session {
-  const parsed = SessionSchema.safeParse(restoreDates(raw));
-  if (!parsed.success) {
-    throw new BackupRestoreError('validate', 'Backup contains an invalid session.', parsed.error);
-  }
-  return parsed.data;
-}
-
-function validateAssessment(raw: unknown): AssessmentResult {
-  const parsed = AssessmentResultSchema.safeParse(restoreDates(raw));
-  if (!parsed.success) {
-    throw new BackupRestoreError(
-      'validate',
-      'Backup contains an invalid assessment.',
-      parsed.error
-    );
-  }
+function validateRecord<T>(schema: SafeParseSchema<T>, raw: unknown, kind: string): T {
+  const parsed = schema.safeParse(restoreDates(raw));
+  if (!parsed.success) throw damagedRecord(kind, parsed.error);
   return parsed.data;
 }
 
@@ -205,16 +176,16 @@ function validateAssessment(raw: unknown): AssessmentResult {
 // ---------------------------------------------------------------------------
 
 export interface BackupService {
-  createBackup(): Promise<CreatedBackup>;
+  /** The JSON text of the backup file, in parts. Joining years of pulse readings could take more memory than a phone has. */
+  createBackup(): Promise<string[]>;
   parseBackupText(text: string, sizeBytes?: number): ParsedBackup;
   parseBackupFile(file: Blob): Promise<ParsedBackup>;
   restoreBackup(parsed: ParsedBackup): Promise<void>;
 }
 
 export function createBackupService(repositories: BackupRepositories): BackupService {
-  // Reads every store and assembles the current data payload. Used for the
-  // post-write read-back check and the post-rollback confirmation.
-  async function currentData(): Promise<EnvelopeData> {
+  // Reads every store.
+  async function currentData(): Promise<BackupData> {
     const practice = repositories.practice.exportState();
     const preferences = repositories.preferences.exportState();
     const lastConfig = repositories.lastConfig.read();
@@ -230,52 +201,27 @@ export function createBackupService(repositories: BackupRepositories): BackupSer
     };
   }
 
-  async function createBackup(): Promise<CreatedBackup> {
-    const practice = repositories.practice.exportState();
-    const preferences = repositories.preferences.exportState();
-    const lastConfig = repositories.lastConfig.read();
-    const hrv = await repositories.hrv.exportState();
-
-    // Field order is the canonical export order and must stay stable so exports
-    // are deterministic for identical state.
-    const rawEnvelope: BackupEnvelopeShape = {
+  async function createBackup(): Promise<string[]> {
+    const { measurements, ...data } = await currentData();
+    const envelope = {
       formatVersion: BACKUP_FORMAT_VERSION,
       metadata: {
         appVersion: AppConfig.version,
         exportedAt: new Date().toISOString(),
       },
-      data: {
-        preferences,
-        configs: practice.configs,
-        sessions: practice.sessions,
-        soundTheme: practice.soundTheme,
-        lastConfig,
-        measurements: hrv.measurements,
-        assessments: hrv.assessments,
-      },
+      data,
     };
-
-    // The JSON round-trip serializes Date instances to ISO strings so the
-    // in-memory envelope, the JSON string, and a re-import all agree exactly.
-    const json = JSON.stringify(rawEnvelope);
-    const envelope = JSON.parse(json) as BackupEnvelopeShape;
-
-    const summary: BackupSummary = {
-      formatVersion: BACKUP_FORMAT_VERSION,
-      appVersion: AppConfig.version,
-      exportedAt: envelope.metadata.exportedAt,
-      soundTheme: practice.soundTheme,
-      counts: {
-        preferences: preferences ? 1 : 0,
-        configs: practice.configs.length,
-        sessions: practice.sessions.length,
-        lastConfig: lastConfig ? 1 : 0,
-        measurements: hrv.measurements.length,
-        assessments: hrv.assessments.length,
-      },
-    };
-
-    return { envelope, json, summary };
+    // Reopens the two closing braces to add the readings, which are nearly all of a backup, one by one.
+    const parts = [
+      `${JSON.stringify(envelope).slice(0, -2)},"measurements":[`,
+      ...measurements.map(
+        (measurement, index) => `${index ? ',' : ''}${JSON.stringify(measurement)}`
+      ),
+      ']}}',
+    ];
+    const bytes = parts.reduce((total, part) => total + byteLength(part), 0);
+    if (bytes > MAX_BACKUP_BYTES) throw new BackupTooLargeError();
+    return parts;
   }
 
   function parseBackupText(text: string, sizeBytes?: number): ParsedBackup {
@@ -283,43 +229,43 @@ export function createBackupService(repositories: BackupRepositories): BackupSer
     // any further work (parseBackupFile guarantees the same before it reads).
     const bytes = sizeBytes ?? byteLength(text);
     if (bytes > MAX_BACKUP_BYTES) {
-      throw new BackupRestoreError('validate', 'Backup exceeds the maximum allowed size.');
+      throw new BackupRestoreError('validate', TOO_LARGE_TO_RESTORE);
     }
 
     let raw: unknown;
     try {
       raw = JSON.parse(text);
     } catch (error) {
-      throw new BackupRestoreError('validate', 'Backup is not valid JSON.', error);
+      throw new BackupRestoreError('validate', NOT_A_BACKUP, error);
     }
 
     // Strict envelope shape first: rejects unknown top-level/data fields and any
     // unsupported formatVersion, and validates preferences + soundTheme inline.
     const envelopeResult = BackupEnvelopeShapeSchema.safeParse(raw);
     if (!envelopeResult.success) {
-      throw new BackupRestoreError(
-        'validate',
-        'Backup envelope failed schema validation.',
-        envelopeResult.error
-      );
+      throw new BackupRestoreError('validate', NOT_A_BACKUP, envelopeResult.error);
     }
-    const envelope = envelopeResult.data;
+    const { metadata, data } = envelopeResult.data;
 
     // Then nested validation of the opaque (z.unknown) collections.
-    const configs = envelope.data.configs.map((config) => validateConfig(config));
-    const sessions = envelope.data.sessions.map((session) => validateSession(session));
-    const assessments = envelope.data.assessments.map((assessment) =>
-      validateAssessment(assessment)
+    const configs = data.configs.map((config) =>
+      validateRecord(BreathingConfigSchema, config, 'routine')
     );
-    const measurements = envelope.data.measurements.map((measurement) => {
+    const sessions = data.sessions.map((session) =>
+      validateRecord(SessionSchema, session, 'session')
+    );
+    const assessments = data.assessments.map((assessment) =>
+      validateRecord(AssessmentResultSchema, assessment, 'assessment')
+    );
+    const measurements = data.measurements.map((measurement) => {
       const parsedMeasurement = repositories.hrv.parseMeasurement(measurement);
-      if (!parsedMeasurement) {
-        throw new BackupRestoreError('validate', 'Backup contains an invalid measurement.');
-      }
+      if (!parsedMeasurement) throw damagedRecord('pulse reading');
       return parsedMeasurement;
     });
     const lastConfig =
-      envelope.data.lastConfig === null ? null : validateConfig(envelope.data.lastConfig);
+      data.lastConfig === null
+        ? null
+        : validateRecord(BreathingConfigSchema, data.lastConfig, 'routine');
 
     try {
       assertUniqueRecordIds(configs, 'Breathing configs');
@@ -327,20 +273,16 @@ export function createBackupService(repositories: BackupRepositories): BackupSer
       assertUniqueRecordIds(measurements, 'Measurements');
       assertUniqueRecordIds(assessments, 'Assessments');
     } catch (error) {
-      throw new BackupRestoreError(
-        'validate',
-        'Backup contains missing or duplicate record IDs.',
-        error
-      );
+      throw damagedRecord('record', error);
     }
 
     return {
-      envelope,
+      exportedAt: metadata.exportedAt,
       data: {
-        preferences: envelope.data.preferences,
+        preferences: data.preferences,
         configs,
         sessions,
-        soundTheme: envelope.data.soundTheme,
+        soundTheme: data.soundTheme,
         lastConfig,
         measurements,
         assessments,
@@ -351,7 +293,7 @@ export function createBackupService(repositories: BackupRepositories): BackupSer
   async function parseBackupFile(file: Blob): Promise<ParsedBackup> {
     // Reject on declared size BEFORE reading a single byte of the file.
     if (file.size > MAX_BACKUP_BYTES) {
-      throw new BackupRestoreError('validate', 'Backup file exceeds the maximum allowed size.');
+      throw new BackupRestoreError('validate', TOO_LARGE_TO_RESTORE);
     }
     const text = await file.text();
     return parseBackupText(text, file.size);
@@ -362,15 +304,9 @@ export function createBackupService(repositories: BackupRepositories): BackupSer
 
     // --- SNAPSHOT: capture every store BEFORE any write. No writes have
     // happened yet, so a snapshot failure needs no rollback. ---
-    let practiceSnapshot!: PracticeStorageSnapshot;
-    let prefsSnapshot!: UserPreferences | null;
-    let lastConfigSnapshot!: BreathingConfig | null;
-    let hrvSnapshot!: HrvStorageSnapshot;
+    let original: BackupData;
     try {
-      practiceSnapshot = repositories.practice.exportState();
-      prefsSnapshot = repositories.preferences.exportState();
-      lastConfigSnapshot = repositories.lastConfig.read();
-      hrvSnapshot = await repositories.hrv.exportState();
+      original = await currentData();
     } catch (error) {
       throw new BackupRestoreError(
         'snapshot',
@@ -379,15 +315,10 @@ export function createBackupService(repositories: BackupRepositories): BackupSer
       );
     }
 
-    const originalData: EnvelopeData = {
-      preferences: prefsSnapshot,
-      configs: practiceSnapshot.configs,
-      sessions: practiceSnapshot.sessions,
-      soundTheme: practiceSnapshot.soundTheme,
-      lastConfig: lastConfigSnapshot,
-      measurements: hrvSnapshot.measurements,
-      assessments: hrvSnapshot.assessments,
-    };
+    const replacePractice = ({ configs, sessions, soundTheme }: BackupData) =>
+      repositories.practice.replaceState({ configs, sessions, soundTheme });
+    const replaceHrv = ({ measurements, assessments }: BackupData) =>
+      repositories.hrv.replaceState({ measurements, assessments });
 
     // Register atomic stores only after they commit. Retrying a failed atomic
     // write can fail again and prevent undoing stores that actually changed.
@@ -411,8 +342,7 @@ export function createBackupService(repositories: BackupRepositories): BackupSer
     const rollbackAndThrow = async (stage: BackupRestoreStage, reason: unknown): Promise<never> => {
       try {
         await rollback();
-        const afterRollback = await currentData();
-        if (!canonicalEqual(afterRollback, originalData)) {
+        if (!isSameData(await currentData(), original)) {
           throw new BackupRestoreError(
             'rollback',
             'Rollback did not restore the original state.',
@@ -438,33 +368,26 @@ export function createBackupService(repositories: BackupRepositories): BackupSer
     try {
       // Practice spans separate localStorage keys and may need compensation even
       // when the call throws. The remaining repositories guarantee atomic failure.
-      undoWrites.push(() => repositories.practice.replaceState(practiceSnapshot));
-      repositories.practice.replaceState({
-        configs: expected.configs,
-        sessions: expected.sessions,
-        soundTheme: expected.soundTheme,
-      });
+      undoWrites.push(() => replacePractice(original));
+      replacePractice(expected);
       repositories.preferences.replaceState(expected.preferences);
-      undoWrites.push(() => repositories.preferences.replaceState(prefsSnapshot));
+      undoWrites.push(() => repositories.preferences.replaceState(original.preferences));
       repositories.lastConfig.replace(expected.lastConfig);
-      undoWrites.push(() => repositories.lastConfig.replace(lastConfigSnapshot));
-      await repositories.hrv.replaceState({
-        measurements: expected.measurements,
-        assessments: expected.assessments,
-      });
-      undoWrites.push(() => repositories.hrv.replaceState(hrvSnapshot));
+      undoWrites.push(() => repositories.lastConfig.replace(original.lastConfig));
+      await replaceHrv(expected);
+      undoWrites.push(() => replaceHrv(original));
     } catch (error) {
       return rollbackAndThrow('write', error);
     }
 
     // --- VERIFY: read every store back and require it to match what we wrote. ---
-    let readBack: EnvelopeData;
+    let readBack: BackupData;
     try {
       readBack = await currentData();
     } catch (error) {
       return rollbackAndThrow('verify', error);
     }
-    if (!canonicalEqual(readBack, expected)) {
+    if (!isSameData(readBack, expected)) {
       return rollbackAndThrow(
         'verify',
         new Error('Read-back verification did not match the restored backup.')

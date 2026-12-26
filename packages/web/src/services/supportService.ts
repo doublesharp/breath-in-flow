@@ -11,6 +11,7 @@ import { AppConfig } from '@breath-in-flow/shared';
 const SUPPORT_EMAIL = 'hello@breathinflow.app';
 const SUPPORT_TITLE = 'Breath in Flow feedback';
 const DOWNLOAD_GRACE_MS = 60_000;
+const WRITE_LENGTH = 1_000_000;
 
 export type SupportSendMethod = 'share' | 'email' | 'clipboard' | 'cancel';
 
@@ -94,16 +95,28 @@ export async function sendSupportMessage(): Promise<SupportSendResult> {
   return { method: 'clipboard', message };
 }
 
-async function shareBackupFileNative(json: string, filename: string): Promise<BackupShareResult> {
-  const { uri } = await Filesystem.writeFile({
-    path: filename,
-    data: json,
-    directory: Directory.Cache,
-    encoding: Encoding.UTF8,
-  });
+// Every call to native code copies its text several times over, so a long backup crosses about
+// a megabyte at a time.
+async function writeToCache(path: string, parts: string[]): Promise<string> {
+  const file = { path, directory: Directory.Cache, encoding: Encoding.UTF8 };
+  const { uri } = await Filesystem.writeFile({ ...file, data: '' });
+  let data = '';
+  for (const [index, part] of parts.entries()) {
+    data += part;
+    if (data.length < WRITE_LENGTH && index < parts.length - 1) continue;
+    await Filesystem.appendFile({ ...file, data });
+    data = '';
+  }
+  return uri;
+}
 
+async function shareBackupFileNative(
+  parts: string[],
+  filename: string
+): Promise<BackupShareResult> {
   try {
-    await Share.share({ title: SUPPORT_TITLE, url: uri, dialogTitle: 'Share your backup' });
+    const url = await writeToCache(filename, parts);
+    await Share.share({ title: SUPPORT_TITLE, url, dialogTitle: 'Share your backup' });
     return { method: 'share' };
   } catch (error) {
     // Cancel is a quiet no-op; anything else is a genuine failure and rethrows.
@@ -116,8 +129,8 @@ async function shareBackupFileNative(json: string, filename: string): Promise<Ba
   }
 }
 
-async function shareBackupFileWeb(json: string, filename: string): Promise<BackupShareResult> {
-  const file = new File([json], filename, { type: 'application/json' });
+async function shareBackupFileWeb(parts: string[], filename: string): Promise<BackupShareResult> {
+  const file = new File(parts, filename, { type: 'application/json' });
   const nav = navigator as Navigator & { canShare?: (data: ShareData) => boolean };
 
   if (typeof nav.share === 'function' && (!nav.canShare || nav.canShare({ files: [file] }))) {
@@ -144,12 +157,15 @@ async function shareBackupFileWeb(json: string, filename: string): Promise<Backu
   return { method: 'download' };
 }
 
-// Shares a backup JSON payload. On native it round-trips through a temporary
+// Shares a backup file made of the given parts. On native it round-trips through a temporary
 // cache file (required by the share sheet's URI contract); on web it prefers the
 // Web Share API and otherwise triggers a download.
-export async function shareBackupFile(json: string, filename: string): Promise<BackupShareResult> {
+export async function shareBackupFile(
+  parts: string[],
+  filename: string
+): Promise<BackupShareResult> {
   if (Capacitor.isNativePlatform()) {
-    return shareBackupFileNative(json, filename);
+    return shareBackupFileNative(parts, filename);
   }
-  return shareBackupFileWeb(json, filename);
+  return shareBackupFileWeb(parts, filename);
 }

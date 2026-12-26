@@ -61,7 +61,7 @@ describe('BackupEnvelopeShapeSchema', () => {
 
 describe('backup constants', () => {
   it('caps backups at 25 MiB', () => {
-    expect(MAX_BACKUP_BYTES).toBe(25 * 1024 * 1024);
+    expect(MAX_BACKUP_BYTES).toBe(100 * 1024 * 1024);
   });
 
   it('pins the backup format version to 1', () => {

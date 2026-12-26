@@ -21,6 +21,7 @@
 - A session now pauses where the guide stopped when your computer or phone sleeps, instead of finishing on its own and recording the sleep as a breath hold. A guided assessment trial goes back to its setup step.
 - With the app open in two windows, notes you type in one never replace newer notes from the other, a practice still saves in full after the Journal is cleared elsewhere, and each setting keeps its latest choice.
 - Practice time now includes the breath you take between two holds.
+- A backup can hold over four years of daily pulse readings, four times as much as before, and needs less memory to export and restore. If a file can't be restored, the message says why.
 - The iPhone app needs iOS 16.4 or later. An Android phone whose WebView is too old now explains how to update it.
 - The Android launch logo keeps its shape, the app icon fits inside round launcher icons, and Android 13 and later can tint it to match your wallpaper.
 - The Journal lists each session in a short row with its time, longest hold, how it felt, and your words. Tap one to see it in full, write notes that save when you close it, practice it again, or delete it.

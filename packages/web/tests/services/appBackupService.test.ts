@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { flushPromises, mount } from '@vue/test-utils';
 import App from '../../src/App.vue';
 import { createDefaultBackupService } from '../../src/services/appBackupService';
+import type { BackupService } from '../../src/services/backupService';
 import { ttsService } from '../../src/services/ttsService';
 import { useStorage, resetStorageForTesting } from '../../src/composables/useStorage';
 import { usePreferences } from '../../src/composables/usePreferences';
@@ -43,6 +44,10 @@ function deleteHrvDatabase(): Promise<void> {
   });
 }
 
+/** The text of the file an export makes, and the data in it. */
+const exportText = async (service: BackupService) => (await service.createBackup()).join('');
+const exportData = async (service: BackupService) => JSON.parse(await exportText(service)).data;
+
 describe('appBackupService integration (real repositories)', () => {
   beforeEach(async () => {
     localStorage.clear();
@@ -58,16 +63,15 @@ describe('appBackupService integration (real repositories)', () => {
 
   it('exports legacy assessments before the Lab has initialized', async () => {
     const legacy = storeLegacyAssessment();
-    const created = await createDefaultBackupService().createBackup();
+    const { assessments } = await exportData(createDefaultBackupService());
 
-    expect(created.summary.counts.assessments).toBe(1);
-    expect(created.envelope.data.assessments[0]).toMatchObject({ id: legacy.id });
+    expect(assessments).toEqual([expect.objectContaining({ id: legacy.id })]);
     expect(localStorage.getItem('breath-in-flow-assessments')).toBeNull();
   });
 
   it('does not resurrect legacy assessments after restoring before visiting the Lab', async () => {
     const service = createDefaultBackupService();
-    const emptyBackup = service.parseBackupText((await service.createBackup()).json);
+    const emptyBackup = service.parseBackupText(await exportText(service));
     storeLegacyAssessment();
 
     await service.restoreBackup(emptyBackup);
@@ -78,7 +82,7 @@ describe('appBackupService integration (real repositories)', () => {
 
   it('rejects export and restore snapshot if legacy migration cannot finish', async () => {
     const service = createDefaultBackupService();
-    const emptyBackup = service.parseBackupText((await service.createBackup()).json);
+    const emptyBackup = service.parseBackupText(await exportText(service));
     const storage = useStorage();
     storage.createConfig({ ...DEFAULT_BREATHING_CONFIG, name: 'Keep preset' });
     usePreferences().setGoal('RELAX');
@@ -96,7 +100,7 @@ describe('appBackupService integration (real repositories)', () => {
     expect(JSON.parse(localStorage.getItem('breath-in-flow-assessments')!)[0].id).toBe(legacy.id);
 
     put.mockRestore();
-    expect((await service.createBackup()).summary.counts.assessments).toBe(1);
+    expect((await exportData(service)).assessments).toHaveLength(1);
   });
 
   it('round-trips a backup through the real stores and verifies cleanly', async () => {
@@ -113,12 +117,10 @@ describe('appBackupService integration (real repositories)', () => {
     );
 
     const service = createDefaultBackupService();
-    const created = await service.createBackup();
+    const parsed = service.parseBackupText(await exportText(service));
 
-    expect(created.summary.counts.configs).toBe(1);
-    expect(created.summary.counts.lastConfig).toBe(1);
-
-    const parsed = service.parseBackupText(created.json);
+    expect(parsed.data.configs).toHaveLength(1);
+    expect(parsed.data.lastConfig?.name).toBe('Last Used');
 
     // restoreBackup throws (stage 'verify') if the read-back does not match what
     // was written; a clean resolve is the symmetry guarantee we care about.
@@ -140,7 +142,7 @@ describe('appBackupService integration (real repositories)', () => {
     saveLastConfig('From the backup', 7);
     storage.setSoundTheme('water');
     const service = createDefaultBackupService();
-    const backup = service.parseBackupText((await service.createBackup()).json);
+    const backup = service.parseBackupText(await exportText(service));
 
     saveLastConfig('On this device', 3);
     storage.setSoundTheme('wood');
@@ -161,7 +163,7 @@ describe('appBackupService integration (real repositories)', () => {
 
   it('preserves all real stores when the atomic HRV replacement keeps failing', async () => {
     const service = createDefaultBackupService();
-    const emptyBackup = service.parseBackupText((await service.createBackup()).json);
+    const emptyBackup = service.parseBackupText(await exportText(service));
     const storage = useStorage();
     const config = storage.createConfig({ ...DEFAULT_BREATHING_CONFIG, name: 'Original preset' });
     const session = storage.createSession(config);
@@ -209,37 +211,28 @@ describe('appBackupService integration (real repositories)', () => {
     });
     onTestFinished(() => getItem.mockRestore());
 
-    const created = await createDefaultBackupService().createBackup();
-
-    expect(created.summary.counts.lastConfig).toBe(0);
-    expect(created.envelope.data.lastConfig).toBeNull();
+    expect((await exportData(createDefaultBackupService())).lastConfig).toBeNull();
     expect(getItem).toHaveBeenCalledWith(LAST_CONFIG_STORAGE_KEY);
   });
 
   it('reads no last config when the stored value is not valid JSON', async () => {
     localStorage.setItem(LAST_CONFIG_STORAGE_KEY, '{ not json');
 
-    const created = await createDefaultBackupService().createBackup();
-
-    expect(created.summary.counts.lastConfig).toBe(0);
-    expect(created.envelope.data.lastConfig).toBeNull();
+    expect((await exportData(createDefaultBackupService())).lastConfig).toBeNull();
   });
 
   it('reads no last config when the stored value fails schema validation', async () => {
     localStorage.setItem(LAST_CONFIG_STORAGE_KEY, JSON.stringify({ not: 'a config' }));
 
-    const created = await createDefaultBackupService().createBackup();
-
-    expect(created.summary.counts.lastConfig).toBe(0);
-    expect(created.envelope.data.lastConfig).toBeNull();
+    expect((await exportData(createDefaultBackupService())).lastConfig).toBeNull();
   });
 
   it('removes the stored last config when a restore carries none', async () => {
     // Build a backup while no last config exists, so the parsed payload's
     // lastConfig is null and restoring it exercises the removal branch.
     const service = createDefaultBackupService();
-    const created = await service.createBackup();
-    expect(created.summary.counts.lastConfig).toBe(0);
+    const parsed = service.parseBackupText(await exportText(service));
+    expect(parsed.data.lastConfig).toBeNull();
 
     // A stale last config is present at restore time and must be cleared.
     localStorage.setItem(
@@ -247,7 +240,6 @@ describe('appBackupService integration (real repositories)', () => {
       JSON.stringify({ ...DEFAULT_BREATHING_CONFIG, name: 'Stale' })
     );
 
-    const parsed = service.parseBackupText(created.json);
     await expect(service.restoreBackup(parsed)).resolves.toBeUndefined();
 
     expect(localStorage.getItem(LAST_CONFIG_STORAGE_KEY)).toBeNull();

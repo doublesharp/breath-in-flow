@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   share: vi.fn(),
   isNativePlatform: vi.fn(() => false),
   writeFile: vi.fn(),
+  appendFile: vi.fn(),
   deleteFile: vi.fn(),
 }));
 
@@ -20,7 +21,11 @@ vi.mock('@capacitor/core', () => ({
   Capacitor: { isNativePlatform: mocks.isNativePlatform },
 }));
 vi.mock('@capacitor/filesystem', () => ({
-  Filesystem: { writeFile: mocks.writeFile, deleteFile: mocks.deleteFile },
+  Filesystem: {
+    writeFile: mocks.writeFile,
+    appendFile: mocks.appendFile,
+    deleteFile: mocks.deleteFile,
+  },
   Directory: { Cache: 'CACHE' },
   Encoding: { UTF8: 'utf8' },
 }));
@@ -199,8 +204,13 @@ describe('supportService', () => {
   });
 
   describe('shareBackupFile', () => {
-    const JSON_PAYLOAD = '{"formatVersion":1}';
+    const JSON_PAYLOAD = ['{"formatVersion":1', '}'];
     const FILENAME = 'breath-in-flow-backup.json';
+    const CACHE_FILE = { path: FILENAME, directory: 'CACHE', encoding: 'utf8' };
+
+    beforeEach(() => {
+      mocks.appendFile.mockReset().mockResolvedValue(undefined);
+    });
 
     it('writes to the cache, shares the URI, and deletes the temp file on native', async () => {
       mocks.isNativePlatform.mockReturnValue(true);
@@ -210,20 +220,39 @@ describe('supportService', () => {
       const result = await shareBackupFile(JSON_PAYLOAD, FILENAME);
 
       expect(result.method).toBe('share');
-      expect(mocks.writeFile).toHaveBeenCalledWith(
-        expect.objectContaining({
-          path: FILENAME,
-          data: JSON_PAYLOAD,
-          directory: 'CACHE',
-          encoding: 'utf8',
-        })
-      );
+      expect(mocks.writeFile).toHaveBeenCalledExactlyOnceWith({ ...CACHE_FILE, data: '' });
+      expect(mocks.appendFile).toHaveBeenCalledExactlyOnceWith({
+        ...CACHE_FILE,
+        data: '{"formatVersion":1}',
+      });
       expect(mocks.share).toHaveBeenCalledWith(
         expect.objectContaining({ url: 'file:///cache/backup.json' })
       );
       expect(mocks.deleteFile).toHaveBeenCalledWith(
         expect.objectContaining({ path: FILENAME, directory: 'CACHE' })
       );
+    });
+
+    it('hands a long backup to native code in parts, and deletes it if one cannot be written', async () => {
+      mocks.isNativePlatform.mockReturnValue(true);
+      mocks.writeFile.mockResolvedValue({ uri: 'file:///cache/backup.json' });
+      mocks.share.mockResolvedValue(undefined);
+      const parts = ['a', 'b', 'c', 'd'].map((letter) => letter.repeat(600_000));
+
+      await shareBackupFile([...parts, 'e'], FILENAME);
+      expect(mocks.appendFile.mock.calls.map(([{ data }]) => data.length)).toEqual([
+        1_200_000, 1_200_000, 1,
+      ]);
+      expect(mocks.appendFile.mock.calls.map(([{ data }]) => data).join('')).toBe(
+        `${parts.join('')}e`
+      );
+
+      mocks.share.mockClear();
+      mocks.deleteFile.mockClear();
+      mocks.appendFile.mockRejectedValue(new Error('No space left'));
+      await expect(shareBackupFile(parts, FILENAME)).rejects.toThrow('No space left');
+      expect(mocks.share).not.toHaveBeenCalled();
+      expect(mocks.deleteFile).toHaveBeenCalledOnce();
     });
 
     it('deletes the temp file even when the native share fails', async () => {
