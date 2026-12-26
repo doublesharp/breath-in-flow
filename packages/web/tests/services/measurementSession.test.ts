@@ -169,6 +169,8 @@ describe('MeasurementSession', () => {
     vi.advanceTimersByTime(1);
 
     expect(session.getResult().state).toBe('no-data');
+    // Nothing failed, so each screen says for itself what to do about it.
+    expect(session.getResult().errorMessage).toBeUndefined();
     expect(camera.stop).toHaveBeenCalledOnce();
   });
 

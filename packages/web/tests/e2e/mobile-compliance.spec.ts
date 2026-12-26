@@ -555,25 +555,49 @@ test('session controls fit beside the practice name at every width', async ({ pa
 
 test('a breathing trial held sideways shows its whole guide beside its name', async ({ page }) => {
   test.skip(test.info().project.name !== 'android-phone', 'Phone-only landscape audit');
+  // A camera that sees no pulse shows the longest advice under the signal.
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const canvas = document.createElement('canvas');
+      canvas.getContext('2d')!.fillRect(0, 0, canvas.width, canvas.height);
+      return canvas.captureStream(30);
+    };
+  });
+  await page.clock.install();
   await completeOnboarding(page);
   await page.getByRole('button', { name: 'Pulse', exact: true }).click();
   await page.getByRole('button', { name: 'Estimate my breathing response' }).click();
-  await page.getByTestId('assessment-sensor-none').click();
+  await page.getByTestId('assessment-sensor-camera').click();
+  // The shortest warm-up, because every simulated second takes real time.
+  await page.getByLabel('Warm-up', { exact: true }).selectOption({ index: 0 });
   await page.getByRole('button', { name: 'Start assessment' }).click();
-  await expect(page.getByRole('heading', { name: 'Warm-up' })).toBeVisible();
 
-  for (const [width, height] of [
-    [844, 390],
-    [667, 375],
+  for (const [step, guidePart] of [
+    ['Warm-up', '.breath-orbit'],
+    ['Trial 1 of 5', '.trial-guide > *'],
   ]) {
-    await page.setViewportSize({ width, height });
-    await waitForLayout(page);
-    const name = (await page.getByRole('heading', { name: 'Warm-up' }).boundingBox())!;
-    const guide = (await page.locator('.breath-orbit').boundingBox())!;
-    const actions = (await page.locator('.task-actions').boundingBox())!;
-    expect(guide.y, `${width}: top of the guide`).toBeGreaterThanOrEqual(0);
-    expect(guide.y + guide.height, `${width}: end of the guide`).toBeLessThanOrEqual(actions.y);
-    expect(name.x + name.width, `${width}: the name`).toBeLessThanOrEqual(guide.x);
+    const heading = page.getByRole('heading', { name: step });
+    await expect(async () => {
+      await page.clock.runFor(5_000);
+      await expect(heading).toBeVisible({ timeout: 100 });
+    }).toPass();
+    for (const [width, height] of [
+      [844, 390],
+      [667, 375],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await waitForLayout(page);
+      const name = (await heading.boundingBox())!;
+      const actions = (await page.locator('.task-actions').boundingBox())!;
+      for (const part of await page.locator(guidePart).all()) {
+        const guide = (await part.boundingBox())!;
+        expect(guide.y, `${step}, ${width}: top of the guide`).toBeGreaterThanOrEqual(0);
+        expect(guide.y + guide.height, `${step}, ${width}: end of the guide`).toBeLessThanOrEqual(
+          actions.y
+        );
+        expect(name.x + name.width, `${step}, ${width}: the name`).toBeLessThanOrEqual(guide.x);
+      }
+    }
   }
 });
 

@@ -714,7 +714,7 @@ async function startSensor(protocol: MeasurementProtocol): Promise<MeasurementSt
         if (selectedSensor.value === 'dual') sensorFusionService.reset();
         permissionError.value =
           measurementSession?.getResult().errorMessage ??
-          'No detected heart beats were received. Reposition the sensor and try again.';
+          'No heartbeat was detected. Reposition the sensor and try again.';
         isMeasuring.value = false;
         showRecoveryActions.value = true;
         void setScreenAwake(false);

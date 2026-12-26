@@ -684,6 +684,8 @@ const trialAnalyses = ref<(HRVAnalysis | null)[]>([null, null, null, null, null]
 const sensorQuality = ref(0);
 const sensorStatusMessage = ref('');
 const isFinishingTrialData = ref(false);
+// This trial's sensor never started or has stopped, so the trial goes on without it.
+const sensorIsOff = ref(false);
 let measurementSession: MeasurementSession | null = null;
 let sensorTrialCompletionStarted = false;
 let finishingDataTimeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -708,7 +710,9 @@ const currentTrial = computed(() => trials.value[currentTrialIndex.value]);
 
 const isBreathingPhase = computed(() => phase.value === 'WARMUP' || phase.value === 'TRIAL_BREATHING');
 const isPacedPhase = computed(() => isBreathingPhase.value || phase.value === 'TRIAL_REST');
-const isSensorTrial = computed(() => phase.value === 'TRIAL_BREATHING' && selectedSensorMode.value !== 'none');
+const isSensorTrial = computed(
+  () => phase.value === 'TRIAL_BREATHING' && selectedSensorMode.value !== 'none' && !sensorIsOff.value
+);
 
 const finishedTrials = computed(() => currentTrialIndex.value + (phase.value === 'TRIAL_REST' ? 1 : 0));
 
@@ -813,6 +817,13 @@ function autoPopulateScoring() {
 
 // ======================== Sensor Start/Stop ========================
 
+function continueWithoutSensor(reason: string) {
+  sensorIsOff.value = true;
+  clearFinishingDataTimeout();
+  timerConfig.repetitions = currentTrial.value.repetitions;
+  sensorStatusMessage.value = `${reason} Keep breathing with the guide, and rate this trial by how it felt.`;
+}
+
 async function startSensor(): Promise<MeasurementStartOutcome> {
   if (selectedSensorMode.value === 'none') return { ok: true };
 
@@ -843,9 +854,7 @@ async function startSensor(): Promise<MeasurementStartOutcome> {
     },
     onStateChange: (state) => {
       if (state === 'no-data') {
-        sensorStatusMessage.value =
-          measurementSession?.getResult().errorMessage ??
-          'No detected heart beats were received. Continue with manual scoring or retry the sensor.';
+        continueWithoutSensor(measurementSession?.getResult().errorMessage ?? 'No heartbeat was detected.');
         if (selectedSensorMode.value === 'dual') sensorFusionService.reset();
       }
     },
@@ -934,7 +943,7 @@ function stopSensorAndAnalyze() {
       },
       trial.rate
     );
-  } else if (sessionResult?.eligibility && !sessionResult.eligibility.eligible) {
+  } else if (sensorIsOff.value || sessionResult?.eligibility?.eligible === false) {
     sensorStatusMessage.value =
       'That trial did not produce enough clean beats to score for you. Check the sensor before the next one, and rate it by how it felt.';
   }
@@ -1026,6 +1035,7 @@ async function startTrial(index: number) {
   const trial = trials.value[index];
   sensorTrialCompletionStarted = false;
   isFinishingTrialData.value = false;
+  sensorIsOff.value = false;
   isPaused.value = false;
   timerConfig.inhaleTime = trial.inhaleTime;
   timerConfig.exhaleTime = trial.exhaleTime;
@@ -1040,13 +1050,13 @@ async function startTrial(index: number) {
   if (!appIsActive || phase.value !== 'TRIAL_BREATHING') return;
 
   if (!outcome.ok) {
-    sensorStatusMessage.value = `${outcome.message ?? 'The sensor could not start.'} Continue with manual scoring for this trial.`;
+    continueWithoutSensor(outcome.message ?? 'The sensor could not start.');
   } else if (outcome.degradedSources?.length) {
     sensorStatusMessage.value = oneSensorNotice(outcome.degradedSources);
   }
 
   clearFinishingDataTimeout();
-  if (selectedSensorMode.value !== 'none') {
+  if (isSensorTrial.value) {
     finishingDataTimeoutId = setTimeout(() => {
       if (phase.value === 'TRIAL_BREATHING') isFinishingTrialData.value = true;
     }, RESONANCE_TRIAL_DURATION_SECONDS * 1_000);

@@ -15,7 +15,7 @@ import { resetStorageForTesting, useStorage } from '../../src/composables/useSto
 import { CONFIGS_STORAGE_KEY } from '../../src/constants/storageKeys';
 import { soundService } from '../../src/services/soundService';
 import { ttsService } from '../../src/services/ttsService';
-import { ppgService } from '../../src/services/ppgService';
+import { ppgService, type PPGCallbacks } from '../../src/services/ppgService';
 import type { IBISample } from '@breath-in-flow/shared';
 
 enableAutoUnmount(afterEach);
@@ -152,6 +152,7 @@ const phaseHeading = (wrapper: Assessment) =>
   wrapper.get<HTMLElement>('[data-assessment-phase-heading]');
 const chooseSensor = (wrapper: Assessment, sensor: 'camera' | 'accelerometer' | 'dual' | 'none') =>
   wrapper.get(`[data-testid="assessment-sensor-${sensor}"]`).trigger('click');
+const TRIAL_GOES_ON = 'Keep breathing with the guide, and rate this trial by how it felt.';
 const buttonNamed = (wrapper: Assessment, name: string) =>
   wrapper.findAll('button').find((button) => button.text() === name)!;
 const trialCards = (wrapper: Assessment) => wrapper.findAll('[data-testid="trial-card"]');
@@ -435,7 +436,7 @@ describe('ResonanceAssessment', () => {
 
     expect(wrapper.text()).toContain('Start assessment');
     expect(wrapper.text()).toContain('Camera permission denied');
-    expect(wrapper.text()).not.toContain('Continue with manual scoring for this trial.');
+    expect(wrapper.text()).not.toContain(TRIAL_GOES_ON);
     expect(wrapper.find('[data-testid="breathing-visualizer"]').exists()).toBe(false);
     expect(ppgService.start).not.toHaveBeenCalled();
   });
@@ -533,7 +534,7 @@ describe('ResonanceAssessment', () => {
     expect(wrapper.text()).toContain(
       'Assessment interrupted when the app became inactive. Return to setup and restart when ready.'
     );
-    expect(wrapper.text()).not.toContain('Continue with manual scoring for this trial.');
+    expect(wrapper.text()).not.toContain(TRIAL_GOES_ON);
   });
 
   it('offers the four ways to follow a pulse and explains the chosen one', async () => {
@@ -714,6 +715,51 @@ describe('ResonanceAssessment', () => {
       ]);
       expect(wrapper.get('[data-testid="selected-rate"]').text()).toContain('6.5');
     });
+  });
+
+  it.each([
+    ['cannot start', 'The camera is busy.'],
+    ['finds no pulse', 'No heartbeat was detected.'],
+    ['stops partway', 'The camera stopped. Another app may be using it.'],
+  ])('goes on with a trial without its sensor when it %s', async (when, reason) => {
+    if (when === 'cannot start')
+      vi.mocked(ppgService.start).mockResolvedValueOnce({
+        ok: false,
+        reason: 'start-failed',
+        message: reason,
+      });
+    const wrapper = mount(ResonanceAssessment);
+    const state = stateOf(wrapper);
+    await state.startTrial(1);
+    await flushPromises();
+    if (when === 'finds no pulse') {
+      expect(wrapper.text()).toContain('Keep your fingertip over the rear camera');
+      await vi.advanceTimersByTimeAsync(10_000);
+    }
+    if (when === 'stops partway') {
+      const { onError } = vi.mocked(ppgService.start).mock.calls.at(-1)![0] as PPGCallbacks;
+      onError!(new Error(reason));
+    }
+    await wrapper.vm.$nextTick();
+
+    // The finger can leave the camera, so the trial looks and pauses like one without a sensor.
+    expect(wrapper.get('[role="status"]').text()).toBe(`${reason} ${TRIAL_GOES_ON}`);
+    expect(wrapper.find('[data-testid="breathing-visualizer"]').exists()).toBe(true);
+    expect(wrapper.text()).not.toContain('Keep your fingertip over the rear camera');
+    expect(buttonNamed(wrapper, 'Pause')).toBeDefined();
+
+    await vi.advanceTimersByTimeAsync((when === 'finds no pulse' ? 110 : 120) * 1_000 - 500);
+    expect(state.phase).toBe('TRIAL_BREATHING');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(state.phase).toBe('TRIAL_REST');
+    expect(wrapper.text()).toContain('That trial did not produce enough clean beats');
+
+    // The next trial tries the sensor again.
+    await state.startTrial(2);
+    await flushPromises();
+    expect(ppgService.start).toHaveBeenCalledTimes(2);
+    expect(wrapper.text()).toContain('Keep your fingertip over the rear camera');
+    expect(wrapper.text()).not.toContain(TRIAL_GOES_ON);
   });
 
   it('says why a sensor trial has no pause, and pauses manual trials and rests', async () => {

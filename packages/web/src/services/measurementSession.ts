@@ -31,6 +31,7 @@ export interface MeasurementSessionResult {
   estimates: HeartRateEstimate[];
   activeSources: MeasurementSensorSource[];
   eligibility?: MeasurementEligibility;
+  /** What failed. Left out when the sensor worked but no beats arrived. */
   errorMessage?: string;
 }
 
@@ -245,7 +246,7 @@ export class MeasurementSession {
     };
   }
 
-  private endWithoutResult(message: string): void {
+  private endWithoutResult(message?: string): void {
     if (this.state !== 'acquiring' && this.state !== 'measuring') return;
     this.clearTimers();
     this.snapshotActiveSources();
@@ -287,10 +288,7 @@ export class MeasurementSession {
     this.clearNoDataTimeout();
     const settlingMs = this.state === 'acquiring' ? FIRST_BEAT_SETTLING_MS : 0;
     this.noDataTimeoutId = setTimeout(
-      () =>
-        this.endWithoutResult(
-          'No detected heart beats were received. Reposition the sensor and try again.'
-        ),
+      () => this.endWithoutResult(),
       settlingMs + this.noDataTimeoutMs
     );
   }

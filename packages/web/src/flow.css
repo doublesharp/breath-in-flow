@@ -2094,6 +2094,10 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
     justify-content: center;
     gap: 0.75rem 2rem;
   }
+  /* Narrow enough for the breathing words and the signal to share a row. */
+  .trial-guide:has(.trial-cue) > div {
+    max-width: 8.5rem;
+  }
   /* A message shares the row with its buttons. */
   .task-dialog .task-actions {
     align-items: center;
