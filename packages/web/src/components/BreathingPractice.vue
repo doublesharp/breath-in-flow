@@ -639,7 +639,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, watch, nextTick, inject, onMounted, onUnmounted, computed } from 'vue';
+import { ref, reactive, watch, nextTick, inject, onMounted, onUnmounted, computed, type Ref } from 'vue';
 import BreathingVisualizer from './BreathingVisualizer.vue';
 import RhythmCurve from './RhythmCurve.vue';
 import StartCountdown from './StartCountdown.vue';
@@ -928,19 +928,6 @@ const usingRecommendation = computed(() => {
     preset.targetSets === config.targetSets
   );
 });
-// Onboarding may finish after mount. An explicit choice or saved setup always wins.
-if (!savedConfig && !selectedConfig?.value && !props.openSettings) {
-  watch(
-    suggested,
-    (preset) => {
-      if (!preset || config.name !== 'Quick Practice') return;
-      replaceConfig(withCurrentAudio(presetConfig(preset)));
-      configName.value = config.name;
-    },
-    { immediate: true }
-  );
-}
-
 const timingFields = [
   { id: 'practice-inhale', key: 'inhaleTime', label: 'Inhale (sec)', min: 1, max: 60 },
   { id: 'practice-inhale-hold', key: 'inhaleHoldTime', label: 'Inhale hold (sec)', min: 0, max: 60 },
@@ -1049,6 +1036,7 @@ const completedSets = computed(() => currentSession.value?.completedSets ?? 0);
 
 // Notes save themselves shortly after typing stops, and at once when leaving.
 const sessionNotes = ref('');
+let savedNotes = '';
 const notesError = ref('');
 let saveNotesTimeout: ReturnType<typeof setTimeout> | undefined;
 watch(sessionNotes, () => {
@@ -1084,6 +1072,24 @@ const showAfterCheckIn = ref(false);
 const completedSessionId = ref<string | null>(null);
 const completionSaveFailed = ref(false);
 const afterCheckInError = ref('');
+
+// Onboarding may finish after mount, and the goal can change in another window. Saved settings, an
+// explicit choice, an edit, or a practice already begun always wins.
+if (!savedConfig && !selectedConfig?.value && !props.openSettings) {
+  const startingConfig = { ...config };
+  watch(
+    suggested,
+    (preset) => {
+      const isEdited = Object.entries(withCurrentAudio(startingConfig)).some(
+        ([key, value]) => config[key as keyof BreathingConfig] !== value
+      );
+      if (!preset || isEdited || pendingStartConfig.value || currentSession.value) return;
+      replaceConfig(withCurrentAudio(presetConfig(preset)));
+      configName.value = config.name;
+    },
+    { immediate: true }
+  );
+}
 
 // Register browser lifecycle and refresh voice availability on mount
 onMounted(async () => {
@@ -1239,12 +1245,29 @@ const guide = computed({
 const prepare = ref(preferences.value?.prepare ?? false);
 const ambience = ref<NonNullable<UserPreferences['soundscape']>>(preferences.value?.soundscape ?? 'off');
 const volume = ref(preferences.value?.ambienceVolume ?? 35);
-watch(
-  [horizon, focusMode, landscape, prepare, ambience, volume],
-  ([horizon, hideCountdown, landscape, prepare, soundscape, ambienceVolume]) => {
-    updatePractice({ horizon, hideCountdown, landscape, prepare, soundscape, ambienceVolume });
+const savedChoices = {
+  horizon,
+  hideCountdown: focusMode,
+  landscape,
+  prepare,
+  soundscape: ambience,
+  ambienceVolume: volume,
+};
+type SavedChoice = keyof typeof savedChoices;
+const choiceEntries = Object.entries(savedChoices) as Array<[SavedChoice, Ref]>;
+// Saves only what changed here. Writing every choice would undo one just made in another window.
+for (const [key, choice] of choiceEntries) {
+  watch(choice, (value) => {
+    if (preferences.value?.[key] !== value) updatePractice({ [key]: value });
+  });
+}
+// Follows a choice made in another window, except during a practice.
+watch(preferences, (saved, previous) => {
+  if (!saved || isSessionVisible.value) return;
+  for (const [key, choice] of choiceEntries) {
+    if (saved[key] !== undefined && saved[key] !== previous?.[key]) choice.value = saved[key];
   }
-);
+});
 const muted = ref(false);
 watch(
   () => timer.isRunning.value,
@@ -1502,8 +1525,7 @@ function startValidatedExercise(candidate: BreathingConfig, before?: FeelingScor
   currentSession.value = session;
   completionSaveFailed.value = false;
   pendingCompletedSets.clear();
-
-  sessionNotes.value = '';
+  clearNotes();
 
   // Create first set
   currentSetData.value = {
@@ -1604,6 +1626,8 @@ function persistSetProgress(id: string, set: SessionSet) {
 }
 
 function persistCompletedSets(id: string) {
+  // Clearing the Journal in another window takes the record of a running practice with it.
+  if (currentSession.value) storage.restoreSession(currentSession.value);
   for (const [setNumber, set] of pendingCompletedSets) {
     persistSetProgress(id, set);
     pendingCompletedSets.delete(setNumber);
@@ -1703,7 +1727,7 @@ function stopExercise() {
   timer.stop();
   currentSession.value = null;
   currentSetData.value = null;
-  sessionNotes.value = '';
+  clearNotes();
   pendingCompletedSets.clear();
 }
 
@@ -1815,7 +1839,7 @@ function resetExercise() {
   timer.stop();
   currentSession.value = null;
   currentSetData.value = null;
-  sessionNotes.value = '';
+  clearNotes();
 }
 
 function applyConfigAndClose() {
@@ -1893,14 +1917,28 @@ function savePreset(validatedConfig: BreathingConfig, existingId?: string) {
   }
 }
 
+function clearNotes() {
+  sessionNotes.value = '';
+  savedNotes = '';
+}
+
 // Shows a failed write next to the notes and returns false, so the typed text stays on screen.
 function persistSessionNotes(): boolean {
   clearTimeout(saveNotesTimeout);
   notesError.value = '';
   const id = currentSession.value?.id;
-  if (!id || sessionNotes.value === (storage.getSession(id)?.notes ?? '')) return true;
+  const notes = sessionNotes.value;
+  if (!id || notes === savedNotes) return true;
+  const stored = storage.getSession(id);
+  if (!stored || (stored.notes ?? '') !== savedNotes) {
+    // Another window deleted this session or wrote its own note. Leave that alone.
+    if (!notes) return true;
+    notesError.value = 'This session changed in another window. Copy your notes, then clear them to leave.';
+    return false;
+  }
   try {
-    storage.updateSession(id, { notes: sessionNotes.value });
+    storage.updateSession(id, { notes });
+    savedNotes = notes;
     return true;
   } catch {
     notesError.value = 'Your notes could not be saved. Try again, or clear them to leave without saving.';

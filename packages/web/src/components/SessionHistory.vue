@@ -35,7 +35,7 @@
     </Teleport>
     <SessionDetails
       :session="openSession"
-      @close="openId = null"
+      @close="openSession = null"
       @deleted="continueAfterDelete"
       @repeat="emit('repeat', $event)"
     />
@@ -126,7 +126,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, ref, shallowRef, watch } from 'vue';
 import type { BreathingConfig, Session } from '@breath-in-flow/shared';
 import FlowIcon from './FlowIcon.vue';
 import SessionDetails from './SessionDetails.vue';
@@ -211,16 +211,16 @@ async function focusSession(index: number) {
   (row ?? titleRef.value)?.focus({ preventScroll: true });
 }
 
-const openId = ref<string | null>(null);
-const openSession = computed(() => sessions.value.find(({ id }) => id === openId.value) ?? null);
+// Held as it was when opened, so deleting it in another window can't close it over unsaved notes.
+const openSession = shallowRef<Session | null>(null);
 let openIndex = 0;
 function open(session: Session, index: number) {
   openIndex = index;
-  openId.value = session.id ?? null;
+  openSession.value = session;
 }
 
 async function continueAfterDelete() {
-  openId.value = null;
+  openSession.value = null;
   await focusSession(Math.min(openIndex, visibleSessions.value.length - 1));
 }
 

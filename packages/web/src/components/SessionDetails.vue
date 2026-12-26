@@ -138,7 +138,12 @@ function saveNotes(): boolean {
   const id = props.session?.id;
   const notes = draft.value.trim();
   if (!id || notes === openedNotes.trim()) return true;
-  if ((storage.getSession(id)?.notes ?? '') !== openedNotes) {
+  const stored = storage.getSession(id);
+  if (!stored) {
+    noteError.value = 'This session was deleted in another window. Copy your text before you close it.';
+    return false;
+  }
+  if ((stored.notes ?? '') !== openedNotes) {
     noteError.value = 'These notes changed in another window. Copy your text, then open the session again.';
     return false;
   }

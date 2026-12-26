@@ -53,6 +53,7 @@ vi.mock('@/composables/useStorage', async (importOriginal) => {
         ? actual.useStorage()
         : {
             createSession: createSessionMock,
+            restoreSession: vi.fn(),
             addSetToSession: addSetMock,
             addExtendedHoldToSet: addExtendedHoldMock,
             completeSession: completeSessionMock,
@@ -1083,6 +1084,20 @@ describe('BreathingPractice with real timer and storage', () => {
     return JSON.parse(localStorage.getItem(SESSIONS_STORAGE_KEY)!)[0];
   }
 
+  // Another window saves a value, and this one hears about it.
+  async function saveElsewhere(key: string, value: unknown) {
+    localStorage.setItem(key, JSON.stringify(value));
+    window.dispatchEvent(new StorageEvent('storage', { key }));
+    await nextTick();
+  }
+
+  async function typeNotes(text: string) {
+    const notes = document.body.querySelector<HTMLTextAreaElement>('#session-notes')!;
+    notes.value = text;
+    notes.dispatchEvent(new Event('input'));
+    await nextTick();
+  }
+
   // The totals on the completion screen, by label.
   function summary() {
     return Object.fromEntries(
@@ -1097,9 +1112,7 @@ describe('BreathingPractice with real timer and storage', () => {
     await startRealPractice({ repetitions: 2, targetSets: 2, restBetweenSetsSeconds: 1 });
     await vi.advanceTimersByTimeAsync(9100);
     expect(summary()).toEqual({ Time: '8s', Breaths: '4', Sets: '2' });
-    const notes = document.body.querySelector<HTMLTextAreaElement>('#session-notes')!;
-    notes.value = 'Quiet room';
-    notes.dispatchEvent(new Event('input'));
+    await typeNotes('Quiet room');
     wrapper!.unmount();
     wrapper = undefined;
     expect(persistedSession()).toMatchObject({ status: 'COMPLETED', notes: 'Quiet room' });
@@ -1424,8 +1437,7 @@ describe('BreathingPractice with real timer and storage', () => {
     await startRealPractice({ targetSets: 1 });
     await vi.advanceTimersByTimeAsync(2000);
     const notes = () => document.body.querySelector<HTMLTextAreaElement>('#session-notes');
-    notes()!.value = 'Calmer after the second breath';
-    notes()!.dispatchEvent(new Event('input'));
+    await typeNotes('Calmer after the second breath');
 
     const write = rejectSessionWrites(() => true);
     await clickCheckInControl('back-to-practice');
@@ -1441,6 +1453,93 @@ describe('BreathingPractice with real timer and storage', () => {
       status: 'COMPLETED',
       notes: 'Calmer after the second breath',
     });
+  });
+
+  it.each([
+    ['wrote its own note', (session: Session) => [{ ...session, notes: 'Written elsewhere' }]],
+    ['deleted the session', () => []],
+  ])('keeps a typed note on screen when another window %s', async (_change, change) => {
+    await startRealPractice({ targetSets: 1 });
+    await vi.advanceTimersByTimeAsync(2000);
+    await saveElsewhere(SESSIONS_STORAGE_KEY, change(persistedSession()));
+    const stored = localStorage.getItem(SESSIONS_STORAGE_KEY);
+
+    await typeNotes('Typed here');
+    await clickCheckInControl('back-to-practice');
+    expect(document.body.querySelector('[role="alert"]')?.textContent).toContain(
+      'changed in another window'
+    );
+    expect(localStorage.getItem(SESSIONS_STORAGE_KEY)).toBe(stored);
+
+    // With nothing left to save here, leaving is safe and changes nothing.
+    await typeNotes('');
+    await clickCheckInControl('back-to-practice');
+    expect(document.body.querySelector('[data-testid="session-dialog"]')).toBeNull();
+    expect(localStorage.getItem(SESSIONS_STORAGE_KEY)).toBe(stored);
+  });
+
+  it('saves a whole practice even when another window cleared the Journal partway', async () => {
+    const vm = await startRealPractice({ targetSets: 2 });
+    await vi.advanceTimersByTimeAsync(2000);
+    await saveElsewhere(SESSIONS_STORAGE_KEY, []);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(vm.timer.phase.value).toBe('SESSION_COMPLETE');
+    expect(document.body.textContent).toContain('Saved to your Journal');
+    expect(persistedSession()).toMatchObject({
+      status: 'COMPLETED',
+      completedSets: 2,
+      sets: [{ setNumber: 1 }, { setNumber: 2 }],
+    });
+  });
+
+  it('follows a new goal only until the rhythm is edited or in use', async () => {
+    const mountFresh = async () => {
+      localStorage.removeItem(LAST_CONFIG_STORAGE_KEY);
+      wrapper = mount(BreathingPractice, {
+        props: { goal: 'EXPLORE_PULSE_VARIABILITY' },
+        global: { stubs: ['BreathingVisualizer'] },
+      });
+      await flushPromises();
+      return (wrapper.vm as unknown as { config: BreathingConfig }).config;
+    };
+
+    let config = await mountFresh();
+    await findByText(wrapper!, 'start practice')!.trigger('click');
+    await wrapper!.setProps({ goal: 'RELAX' });
+    expect(config.name).toBe('Quick Practice');
+    await clickCheckInControl('session-header-exit');
+    await clickBodyButton('Discard practice');
+    await wrapper!.setProps({ goal: 'TRAIN_DIAPHRAGM' });
+    expect(config.name).not.toBe('Quick Practice');
+    wrapper!.unmount();
+
+    config = await mountFresh();
+    config.inhaleTime = 6;
+    await wrapper!.setProps({ goal: 'RELAX' });
+    expect(config).toMatchObject({ name: 'Quick Practice', inhaleTime: 6 });
+  });
+
+  it('saves one view choice without undoing those made in another window', async () => {
+    savePreferences({ horizon: false, prepare: false, ambienceVolume: 35 });
+    const vm = (await startRealPractice()) as unknown as {
+      horizon: boolean;
+      prepare: boolean;
+      volume: number;
+    };
+    const saved = () => JSON.parse(localStorage.getItem(PREFERENCES_STORAGE_KEY)!);
+
+    // A practice under way keeps its own view.
+    await saveElsewhere(PREFERENCES_STORAGE_KEY, { ...saved(), horizon: true });
+    expect(vm.horizon).toBe(false);
+    vm.volume = 60;
+    await nextTick();
+    expect(saved()).toMatchObject({ horizon: true, ambienceVolume: 60 });
+
+    await clickCheckInControl('session-header-exit');
+    await clickBodyButton('Discard practice');
+    await saveElsewhere(PREFERENCES_STORAGE_KEY, { ...saved(), prepare: true });
+    expect(vm.prepare).toBe(true);
+    expect(saved()).toMatchObject({ horizon: true, prepare: true, ambienceVolume: 60 });
   });
 
   it.each([0, 1])(

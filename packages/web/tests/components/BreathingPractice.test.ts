@@ -82,6 +82,7 @@ vi.mock('@/composables/useStorage', () => ({
   useStorage: () => ({
     sessions: ref([]),
     createSession: createSessionMock,
+    restoreSession: vi.fn(),
     addSetToSession: addSetMock,
     addExtendedHoldToSet: addExtendedHoldMock,
     completeSession: completeSessionMock,

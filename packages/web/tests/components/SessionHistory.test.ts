@@ -241,6 +241,21 @@ describe('SessionHistory.vue', () => {
     expect(storage.getAllSessions()[0].notes).toBe('Typed elsewhere');
   });
 
+  it('keeps an open session, and what is being typed, when another window deletes it', async () => {
+    const { id } = addSession('Evening');
+    mountJournal();
+    await rows()[0].trigger('click');
+    await notes().setValue('Typed here');
+    storage.deleteSession(id!);
+    await flushPromises();
+    expect(notes().element.value).toBe('Typed here');
+    await button('Done').trigger('click');
+    expect(page.get('[role="alert"]').text()).toContain('deleted in another window');
+    await button('Close without saving').trigger('click');
+    expect(sheet().exists()).toBe(false);
+    expect(storage.getAllSessions()).toEqual([]);
+  });
+
   it('asks before deleting a session, then continues from the next one', async () => {
     addSession('Third');
     addSession('Second');

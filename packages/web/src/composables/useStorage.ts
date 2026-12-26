@@ -293,6 +293,13 @@ export function useStorage() {
     return session;
   }
 
+  // Puts back the record of a practice still under way when another window has removed it.
+  function restoreSession(session: Session): void {
+    if (sessions.value.some(({ id }) => id === session.id)) return;
+    const restored = parseStorable(SessionSchema, toRaw(session), 'Your session');
+    commitSessions([restored, ...toRaw(sessions.value)]);
+  }
+
   function getSession(id: string): Session | undefined {
     return sessions.value.find((s) => s.id === id);
   }
@@ -497,6 +504,7 @@ export function useStorage() {
 
     // Session operations
     createSession,
+    restoreSession,
     getSession,
     getAllSessions,
     getRecentSessions,
