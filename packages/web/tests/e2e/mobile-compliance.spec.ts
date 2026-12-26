@@ -203,7 +203,7 @@ test('preset editing and local data erasure stay usable on a narrow phone', asyn
   await page.getByRole('button', { name: 'Configure practice' }).click();
   await name.fill('Evening reset');
   await configuration.getByRole('button', { name: 'Save Preset' }).click();
-  await page.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(configuration.getByRole('status')).toHaveText('Saved to Routines');
   await configuration.getByRole('button', { name: 'Close practice settings' }).click();
 
   const checkTarget = async (target: ReturnType<Page['locator']>) => {
@@ -410,8 +410,7 @@ test('an engine too old for the styles says how to update instead of opening a b
   await page.addInitScript(() => {
     const { supports } = CSS;
     CSS.supports = (...condition: string[]) =>
-      !condition.join(' ').includes('color-mix') &&
-      supports.apply(CSS, condition as [string, string]);
+      !condition.join(' ').includes('color-mix') && Reflect.apply(supports, CSS, condition);
   });
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Update to start breathing' })).toBeVisible();

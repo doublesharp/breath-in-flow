@@ -1,9 +1,11 @@
 import {
   BreathingConfigSchema,
   calculateSetTime,
+  calculateTotalCycleTime,
   formatTime,
   type BreathingPhase,
   type BreathingConfig,
+  type SessionSet,
 } from '@breath-in-flow/shared';
 
 export interface PracticeSummary {
@@ -80,6 +82,30 @@ export function formatSessionPattern({
   phases.push(exhaleTime);
   if (exhaleHoldTime > 0) phases.push(exhaleHoldTime);
   return phases.map((seconds) => `${seconds}s`).join(' · ');
+}
+
+// What a practice added up to. The time covers breathing and holds, not rests or pauses.
+export function sessionTotals(sets: SessionSet[], config: BreathingConfig) {
+  const breaths = sets.reduce((sum, set) => sum + set.completedRepetitions, 0);
+  const holds = sets.flatMap((set) => set.extendedHolds.map((hold) => hold.actualDuration));
+  const seconds = holds.reduce(
+    (sum, hold) => sum + hold,
+    breaths * calculateTotalCycleTime(config)
+  );
+  const totals = [
+    { label: 'Time', value: formatSeconds(Math.round(seconds)) },
+    { label: breaths === 1 ? 'Breath' : 'Breaths', value: String(breaths) },
+  ];
+  if (config.targetSets !== 1) {
+    totals.push({ label: sets.length === 1 ? 'Set' : 'Sets', value: String(sets.length) });
+  }
+  if (holds.length) {
+    totals.push({
+      label: holds.length === 1 ? 'Breath hold' : 'Longest hold',
+      value: formatSeconds(Math.round(Math.max(...holds))),
+    });
+  }
+  return totals;
 }
 
 export function formatSessionDate(date: Date): string {

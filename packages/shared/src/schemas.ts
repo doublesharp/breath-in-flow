@@ -395,13 +395,13 @@ export function getPhaseInfo(phase: BreathingPhase, config?: BreathingConfig): P
     },
     EXTENDED_INHALE_HOLD: {
       phase: 'EXTENDED_INHALE_HOLD',
-      label: 'Extended Hold',
+      label: 'Hold',
       instruction: 'Hold as long as comfortable',
       color: 'red',
     },
     EXTENDED_EXHALE_HOLD: {
       phase: 'EXTENDED_EXHALE_HOLD',
-      label: 'Extended Hold',
+      label: 'Hold',
       instruction: 'Hold as long as comfortable',
       color: 'red',
     },
@@ -413,13 +413,13 @@ export function getPhaseInfo(phase: BreathingPhase, config?: BreathingConfig): P
     },
     SET_COMPLETE: {
       phase: 'SET_COMPLETE',
-      label: 'Set Complete',
+      label: 'Set complete',
       instruction: 'Rest before next set',
       color: 'emerald',
     },
     SESSION_COMPLETE: {
       phase: 'SESSION_COMPLETE',
-      label: 'Complete!',
+      label: 'Well done',
       instruction: 'Great job!',
       color: 'emerald',
     },

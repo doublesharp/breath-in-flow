@@ -98,6 +98,9 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   font-size: 0.9375rem;
   line-height: 1.5;
 }
+.flow-confirm h3 + p {
+  margin-top: 0.5rem;
+}
 .flow-actions {
   margin-top: 1.35rem;
   display: flex;
@@ -114,6 +117,53 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
 }
 .stop-actions > button {
   flex: auto;
+}
+.flow-paper .discard-action {
+  color: var(--text-danger);
+}
+
+/* A confirmation that needs no answer sits above the tab bar and leaves by itself. */
+.toast-region {
+  position: fixed;
+  inset: auto 0 calc(5.25rem + env(safe-area-inset-bottom, 0px));
+  z-index: 70;
+  display: grid;
+  justify-items: center;
+  padding-inline: 1rem;
+  pointer-events: none;
+}
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.7rem 1.25rem 0.7rem 1rem;
+  border-radius: 99px;
+  background: var(--fir);
+  box-shadow: 0 0.5rem 2rem rgb(0 19 14 / 28%);
+  color: var(--paper);
+  font-size: 0.9375rem;
+  font-weight: 550;
+  animation: toast-in 0.25s ease-out;
+}
+.toast .flow-icon {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.75rem);
+  }
+}
+@media (min-width: 1024px) {
+  .toast-region {
+    bottom: 1.75rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
+  }
 }
 .help-modal .help-card {
   background: var(--surface-card);
@@ -865,12 +915,35 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
 }
 .release-controls {
   margin-top: 0.55rem;
-  font-size: 0.88rem;
+  font-size: 0.9rem;
 }
 .release-controls button {
-  margin-top: 0.4rem;
+  margin-top: 0.6rem;
   width: 100%;
   border-radius: 99px;
+}
+:is(.release-controls, .set-break) .btn-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+}
+.set-break .btn-success .flow-icon {
+  width: 1.1rem;
+  height: 1.1rem;
+  fill: currentColor;
+}
+/* Only where a keyboard is likely; touch screens release with the button. */
+.key-hint {
+  display: none;
+  margin-top: 0.5rem;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+@media (hover: hover) and (pointer: fine) {
+  .key-hint {
+    display: block;
+  }
 }
 .guided-session:has(.release-controls) {
   --guide-size: min(94vw, 48dvh, 31rem);
@@ -879,21 +952,68 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   --guide-size: min(80vw, 39dvh, 20rem);
 }
 .is-summary .breath-cue .phase-pill {
+  max-width: 4.6em;
   font-size: clamp(1.55rem, 5vw, 2.1rem);
 }
-.session-actions .glass,
-.completion-notes {
+/* Without the view controls, the name stays in the middle beside Stop or on its own. */
+.is-summary .session-bar {
+  display: grid;
+  grid-template-columns: 1fr minmax(0, auto) 1fr;
+  min-height: 2.75rem;
+}
+.is-summary .session-bar h1 {
+  grid-column: 2;
+}
+.is-summary .session-bar button {
+  grid-row: 1;
+  justify-self: start;
+}
+.set-break,
+.session-summary {
+  display: grid;
+  gap: 0.75rem;
   margin-top: 0.85rem;
-  padding: 1rem;
-  background: #0b2425bf;
-  border: 1px solid #ddffe11f;
-  border-radius: 1.35rem;
 }
-.completion-notes .btn-action {
-  width: 100%;
+.set-break p,
+.session-summary > p {
+  color: var(--text-secondary);
+  font-size: 0.9rem;
 }
-.completion-notes textarea {
+.session-summary dl {
+  display: flex;
+  justify-content: space-evenly;
+  gap: 0.5rem;
+}
+.session-summary dl > div {
+  display: flex;
+  flex-direction: column-reverse;
+}
+.session-summary dt {
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+.session-summary dd {
+  font-size: 1.85rem;
+  font-weight: 400;
+  line-height: 1.2;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
+.session-notes {
+  text-align: left;
+}
+.session-notes textarea {
   min-height: 4rem;
+  border-color: #a2c0ad75;
+  background: #153434;
+}
+.session-notes [role='alert'] {
+  margin-top: 0.35rem;
+  color: var(--text-danger);
+  font-size: 0.875rem;
+}
+.session-summary .btn-action {
+  margin-top: 0.5rem;
 }
 .guided-session.with-horizon {
   background:
@@ -979,8 +1099,10 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   .horizon-guide .breath-cue {
     padding-top: 0;
   }
-  .session-actions .glass {
-    padding: 0.55rem;
+  .set-break,
+  .session-summary {
+    gap: 0.5rem;
+    margin-top: 0.35rem;
   }
 }
 @media (max-height: 500px) and (orientation: landscape) {
@@ -1334,10 +1456,6 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
 .session-actions .btn-primary {
   background: var(--mint);
   color: var(--fir);
-}
-.completion-notes textarea {
-  background: #153434;
-  border-color: #a2c0ad75;
 }
 .journal-pattern {
   display: flex;

@@ -96,7 +96,7 @@ test('first recommended session completes, saves its check-in, and returns to Pr
   await reviewScreenshot(page, testInfo, '04-after-check-in');
   await afterCheckIn.getByTestId('checkin-submit').click();
 
-  await expect(session).toContainText('Session Complete!');
+  await expect(session).toContainText('Practice complete');
   await expect(session.getByTestId('completion-mark')).toBeVisible();
   await expect(session.getByTestId('back-to-practice')).toBeVisible();
   await reviewScreenshot(page, testInfo, '05-session-complete');
@@ -409,7 +409,7 @@ test('shortcuts respect onboarding, persistent guide choices, and the cancellabl
   await page.getByTestId('checkin-skip').click();
   await expect(page.getByTestId('session-dialog')).toContainText('18 reps');
   await page.getByTestId('session-header-exit').click();
-  await page.getByRole('button', { name: 'Exit', exact: true }).click();
+  await page.getByRole('button', { name: 'Discard practice' }).click();
   await page.getByRole('button', { name: 'Configure practice' }).click();
   await page.getByLabel('Breathing guide', { exact: true }).selectOption('forest');
   await page.getByLabel('Soundscape', { exact: true }).selectOption('ocean');

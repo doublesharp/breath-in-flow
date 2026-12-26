@@ -16,21 +16,21 @@
       >
         <div class="flow-confirm flow-paper animate-scale-in">
           <FlowIcon name="pause" class="confirm-icon text-sage" />
-          <h3 id="stop-session-title" class="text-xl font-bold text-primary mb-2">Stop Session?</h3>
-          <p id="stop-session-description" class="text-secondary mb-6">
-            Your practice is paused. Save your progress to the journal, or exit without saving.
+          <h3 id="stop-session-title">End this practice?</h3>
+          <p id="stop-session-description" class="text-secondary">
+            It’s paused. Save what you’ve done so far to your Journal, or discard it.
           </p>
           <div class="flow-actions stop-actions">
+            <button @click="saveIncompleteSession" class="btn-primary">Save and finish</button>
             <button
               ref="cancelStopButtonRef"
               data-testid="cancel-stop"
               @click="dismissStopConfirmation"
               class="btn-secondary"
             >
-              Cancel
+              Keep practicing
             </button>
-            <button @click="saveIncompleteSession" class="btn-primary">Save Session</button>
-            <button @click="exitWithoutSavingSession" class="btn-danger">Exit</button>
+            <button @click="exitWithoutSavingSession" class="btn-ghost discard-action">Discard practice</button>
           </div>
         </div>
       </div>
@@ -38,18 +38,22 @@
       <div
         v-if="showNotification"
         ref="notificationRef"
-        :role="notificationTone === 'success' ? 'status' : 'alert'"
+        role="alert"
         class="flow-overlay z-[70]"
         @click.self="showNotification = false"
       >
         <div class="flow-confirm flow-paper animate-scale-in">
           <FlowIcon
-            :name="notificationTone === 'success' ? 'check' : 'alert'"
-            :class="['confirm-icon', notificationStyle.icon]"
+            name="alert"
+            :class="['confirm-icon', notificationTone === 'error' ? 'text-danger' : 'text-clay']"
           />
           <h3>{{ notificationMessage }}</h3>
           <div class="flow-actions"><button @click="showNotification = false" class="btn-primary">OK</button></div>
         </div>
+      </div>
+
+      <div class="toast-region" role="status">
+        <span v-if="confirmation && !showConfigModal" class="toast"> <FlowIcon name="check" />{{ confirmation }} </span>
       </div>
 
       <!-- Overwrite Confirmation Modal -->
@@ -93,14 +97,8 @@
       >
         <div class="session-frame">
           <header class="session-bar">
-            <button
-              data-testid="session-header-exit"
-              @click="timer.phase.value === 'SESSION_COMPLETE' ? resetExercise() : confirmExit()"
-              :aria-label="timer.phase.value === 'SESSION_COMPLETE' ? 'Back to Practice' : 'Exit breathing session'"
-              :title="timer.phase.value === 'SESSION_COMPLETE' ? 'Back to Practice' : 'Exit session'"
-            >
-              <FlowIcon v-if="timer.phase.value === 'SESSION_COMPLETE'" name="arrow-left" />
-              {{ timer.phase.value === 'SESSION_COMPLETE' ? 'Back to Practice' : 'Stop' }}
+            <button v-if="!isComplete" data-testid="session-header-exit" title="Stop practice" @click="confirmExit">
+              Stop
             </button>
             <h1 id="session-dialog-title" aria-label="Guided breathing session">{{ config.name }}</h1>
             <div v-if="inBreath" class="view-controls">
@@ -146,20 +144,19 @@
 
           <div class="session-actions">
             <p v-if="inBreath && !focusMode && !config.extendedHoldEnabled" class="next-cue">{{ nextCue }}</p>
-            <div class="session-info">
+            <div v-if="!isComplete" class="session-info">
               <span class="sr-only">{{ formatSessionPattern(config) }} × {{ config.repetitions }} reps</span>
-              <div class="session-counts">
+              <div v-if="inBreath" class="session-counts">
                 <span>Breath {{ timer.currentRepetition.value }} of {{ config.repetitions }}</span>
                 <span v-if="config.targetSets !== 1">
-                  Set {{ timer.currentSet.value }} /
-                  <span :aria-label="config.targetSets ? undefined : 'unlimited'">{{ config.targetSets || '∞' }}</span>
+                  Set {{ timer.currentSet.value }}{{ config.targetSets ? ` of ${config.targetSets}` : '' }}
                 </span>
                 <span v-if="remaining && !focusMode">{{ remaining }} left</span>
-                <span :class="{ 'sr-only': config.targetSets === 1 || inBreath }">
-                  <span data-testid="completed-set-count">{{ currentSession?.completedSets || 0 }}</span>
-                  {{ currentSession?.completedSets === 1 ? 'set' : 'sets' }} complete
-                </span>
               </div>
+              <p v-else data-testid="completed-set-count">
+                {{ completedSets }}{{ config.targetSets ? ` of ${config.targetSets}` : '' }}
+                {{ (config.targetSets || completedSets) === 1 ? 'set' : 'sets' }} complete
+              </p>
               <div
                 v-if="inBreath"
                 class="breath-meter"
@@ -170,151 +167,66 @@
               </div>
             </div>
 
-            <!-- Extended Hold Controls -->
             <div
               v-if="timer.phase.value === 'EXTENDED_INHALE_HOLD' || timer.phase.value === 'EXTENDED_EXHALE_HOLD'"
               class="release-controls"
             >
-              <p>{{ isToleranceExtendedHold ? 'Hold as long as comfortable' : 'Hold for the timer' }}</p>
+              <p>
+                {{ isToleranceExtendedHold ? 'Hold as long as it’s comfortable' : 'Hold until the countdown ends' }}
+              </p>
               <button
                 @click="endExtendedHold"
                 class="btn-warning btn-action"
-                :aria-label="isToleranceExtendedHold ? 'Release hold (Press Space or Enter)' : 'Release hold'"
+                :aria-keyshortcuts="isToleranceExtendedHold ? 'Space Enter' : undefined"
               >
-                <span class="flex items-center gap-2 justify-center">
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    class="w-6 h-6"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    stroke="currentColor"
-                  >
-                    <path
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      stroke-width="2"
-                      d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z"
-                    />
-                  </svg>
-                  Release Hold
-                </span>
-                <span v-if="isToleranceExtendedHold" class="mt-2 block text-xs text-surface-page"
-                  >Press Space or Enter</span
-                >
+                <FlowIcon name="wind" />Release hold
               </button>
+              <p v-if="isToleranceExtendedHold" class="key-hint" aria-hidden="true">or press Space</p>
             </div>
 
-            <!-- Set Complete Controls -->
-            <div v-if="timer.phase.value === 'SET_REST'" class="text-center glass rounded-2xl animate-scale-in">
-              <p class="text-xl font-semibold text-primary">Rest between sets</p>
-              <p class="mt-2 text-5xl font-mono font-bold text-sage tabular-nums">
-                {{ formatTime(timer.currentTime.value) }}
-              </p>
-              <p class="mt-2 text-sm text-muted">The next set starts automatically.</p>
-              <div class="mt-6 flex flex-col sm:flex-row justify-center gap-4">
-                <button @click="startNextSet" class="btn-success btn-action">Start next set now</button>
-                <button @click="finishSession" class="btn-secondary btn-action">Finish session</button>
-              </div>
-            </div>
-
-            <!-- Set Complete Controls -->
-            <div v-if="timer.phase.value === 'SET_COMPLETE'" class="text-center glass rounded-2xl animate-scale-in">
-              <div class="flex flex-col sm:flex-row justify-center gap-4">
-                <button @click="startNextSet" class="btn-success btn-action">
-                  <span class="flex items-center gap-2 justify-center">
-                    <svg
-                      xmlns="http://www.w3.org/2000/svg"
-                      class="w-6 h-6"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                    >
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"
-                      />
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-                      />
-                    </svg>
-                    Start Next Set
-                  </span>
-                </button>
-                <button @click="finishSession" class="btn-secondary btn-action">
-                  <span class="flex items-center gap-2 justify-center">
-                    <svg
-                      xmlns="http://www.w3.org/2000/svg"
-                      class="w-6 h-6"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                    >
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
-                      />
-                    </svg>
-                    Finish Session
-                  </span>
-                </button>
-              </div>
-            </div>
-
-            <div v-if="completionSaveFailed" class="mt-8 text-center p-8 glass rounded-2xl">
-              <p class="text-secondary mb-6">
-                Your session has ended but could not be saved. Try again, or leave without saving it.
-              </p>
-              <div class="flex flex-col sm:flex-row justify-center gap-4">
-                <button @click="finishSession" class="btn-primary btn-action">Retry saving session</button>
-                <button @click="exitWithoutSavingSession" class="btn-secondary btn-action">Leave without saving</button>
-              </div>
-            </div>
-
-            <div v-if="timer.phase.value === 'SESSION_COMPLETE' && !completionSaveFailed" class="completion-notes">
-              <h2 class="sr-only">Session Complete!</h2>
-              <!-- Session Notes -->
-              <div v-if="currentSession" class="mb-6 text-left">
-                <label for="session-notes" class="form-label text-left block mb-2">Session Notes</label>
-                <textarea
-                  id="session-notes"
-                  v-model="sessionNotes"
-                  rows="3"
-                  :maxlength="MAX_SESSION_NOTES_LENGTH"
-                  class="form-input resize-none w-full"
-                  placeholder="Anything else to remember?"
-                ></textarea>
-                <button @click="saveSessionNotes" class="mt-3 btn-secondary">Save Notes</button>
-              </div>
-
-              <button data-testid="back-to-practice" @click="resetExercise" class="btn-primary btn-action">
-                <span class="flex items-center gap-2 justify-center">
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    class="w-6 h-6"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    stroke="currentColor"
-                  >
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
-                  </svg>
-                  Back to Practice
-                </span>
+            <div v-if="isBetweenSets" class="set-break">
+              <p v-if="timer.phase.value === 'SET_REST'">Set {{ timer.currentSet.value + 1 }} starts by itself.</p>
+              <button @click="startNextSet" class="btn-success btn-action">
+                <FlowIcon name="play" />Start set {{ timer.currentSet.value + 1 }}
               </button>
+              <button @click="finishSession" class="btn-secondary btn-action">Finish practice</button>
             </div>
 
-            <div
-              v-if="timer.isRunning.value && !completionSaveFailed"
-              class="transport"
-              role="group"
-              aria-label="Session audio"
-            >
+            <div v-if="completionSaveFailed" class="set-break">
+              <p>Your practice has ended but could not be saved. Try again, or leave without saving it.</p>
+              <button @click="finishSession" class="btn-primary btn-action">Try saving again</button>
+              <button @click="exitWithoutSavingSession" class="btn-secondary btn-action">Leave without saving</button>
+            </div>
+
+            <div v-if="isComplete && !completionSaveFailed" class="session-summary">
+              <h2 class="sr-only">Practice complete</h2>
+              <template v-if="currentSession">
+                <dl>
+                  <div v-for="{ label, value } in sessionTotals(currentSession.sets, config)" :key="label">
+                    <dt>{{ label }}</dt>
+                    <dd>{{ value }}</dd>
+                  </div>
+                </dl>
+                <p>Saved to your Journal</p>
+                <!-- A note written in the check-in is enough; the Journal can add more later. -->
+                <div v-if="!currentSession.checkIn?.comment" class="session-notes">
+                  <label for="session-notes" class="form-label">Notes</label>
+                  <textarea
+                    id="session-notes"
+                    v-model="sessionNotes"
+                    rows="2"
+                    :maxlength="MAX_SESSION_NOTES_LENGTH"
+                    class="form-input resize-none w-full"
+                    placeholder="Anything to remember?"
+                    :aria-describedby="notesError ? 'session-notes-error' : undefined"
+                  ></textarea>
+                  <p v-if="notesError" id="session-notes-error" role="alert">{{ notesError }}</p>
+                </div>
+              </template>
+              <button data-testid="back-to-practice" @click="resetExercise" class="btn-primary btn-action">Done</button>
+            </div>
+
+            <div v-if="timer.isRunning.value" class="transport" role="group" aria-label="Session audio">
               <button
                 v-for="control in sessionAudioControls"
                 :key="control.label"
@@ -327,7 +239,12 @@
                 <FlowIcon :name="control.icon" />
                 {{ control.short }} <span class="sr-only">{{ control.enabled ? 'On' : 'Off' }}</span>
               </button>
-              <button v-if="inBreath" class="play-key" @click="timer.isPaused.value ? resumeSession() : pauseSession()">
+              <button
+                v-if="inBreath"
+                class="play-key"
+                aria-keyshortcuts="Space"
+                @click="timer.isPaused.value ? resumeSession() : pauseSession()"
+              >
                 <FlowIcon :name="timer.isPaused.value ? 'play' : 'pause'" />
                 <span class="sr-only">{{ timer.isPaused.value ? 'Resume' : 'Pause' }}</span>
               </button>
@@ -819,7 +736,10 @@
             <!-- Save Preset Section -->
             <div class="flex flex-wrap items-end gap-2">
               <div class="w-full sm:min-w-40 sm:flex-1">
-                <label for="preset-name-input" class="mb-1 block text-xs font-medium text-muted"> Preset name </label>
+                <div class="mb-1 flex justify-between gap-3 text-xs font-medium">
+                  <label for="preset-name-input" class="text-muted">Preset name</label>
+                  <span role="status" class="text-sage">{{ confirmation }}</span>
+                </div>
                 <input
                   id="preset-name-input"
                   v-model="configName"
@@ -1008,7 +928,7 @@ import RhythmCurve from './RhythmCurve.vue';
 import StartCountdown from './StartCountdown.vue';
 import BreathPreview from './BreathPreview.vue';
 import FlowIcon from './FlowIcon.vue';
-import { formatSessionPattern, practiceLengths, remainingPracticeTime } from '@/utils/practiceSummary';
+import { formatSessionPattern, practiceLengths, remainingPracticeTime, sessionTotals } from '@/utils/practiceSummary';
 import { resolveRecommendation } from '@/services/recommendationService';
 import { guidedPresets, presetConfig } from '@/data/guidedPresets';
 import PatternSummary from './PatternSummary.vue';
@@ -1034,7 +954,6 @@ import {
   MAX_SESSION_NOTES_LENGTH,
   BreathingConfigSchema,
   CreateBreathingConfigSchema,
-  formatTime,
   type BreathingConfig,
   type FeelingScore,
   type Session,
@@ -1088,21 +1007,25 @@ const showStopConfirmation = ref(false);
 let resumeAfterStopConfirmation = false;
 const showNotification = ref(false);
 const notificationMessage = ref('');
-type NotificationTone = 'success' | 'error' | 'warning';
-const notificationTone = ref<NotificationTone>('success');
-const notificationStyles = {
-  success: { icon: 'text-sage' },
-  error: { icon: 'text-danger' },
-  warning: { icon: 'text-clay' },
-};
-const notificationStyle = computed(() => notificationStyles[notificationTone.value]);
-let notificationTimeout: ReturnType<typeof setTimeout> | undefined;
+type NotificationTone = 'error' | 'warning';
+const notificationTone = ref<NotificationTone>('error');
 
-function notify(message: string, tone: NotificationTone = 'success') {
-  clearTimeout(notificationTimeout);
+function notify(message: string, tone: NotificationTone) {
   notificationMessage.value = message;
   notificationTone.value = tone;
   showNotification.value = true;
+}
+
+// A short confirmation that closes by itself and never takes focus.
+const confirmation = ref('');
+let confirmationTimeout: ReturnType<typeof setTimeout> | undefined;
+
+function confirmSaved(message: string) {
+  clearTimeout(confirmationTimeout);
+  confirmation.value = message;
+  confirmationTimeout = setTimeout(() => {
+    confirmation.value = '';
+  }, 4000);
 }
 const showOverwriteConfirmation = ref(false);
 const loadingVoices = ref(false);
@@ -1375,7 +1298,16 @@ const sessionAudioControls = computed(() => [
 ]);
 const currentSetData = ref<SessionSet | null>(null);
 const pendingCompletedSets = new Map<number, SessionSet>();
+const completedSets = computed(() => currentSession.value?.completedSets ?? 0);
+
+// Notes save themselves shortly after typing stops, and at once when leaving.
 const sessionNotes = ref('');
+const notesError = ref('');
+let saveNotesTimeout: ReturnType<typeof setTimeout> | undefined;
+watch(sessionNotes, () => {
+  clearTimeout(saveNotesTimeout);
+  saveNotesTimeout = setTimeout(persistSessionNotes, 600);
+});
 
 const skipEveryTime = ref(false);
 const checkInPreferenceError = ref('');
@@ -1542,6 +1474,10 @@ const timer = useBreathingTimer(config, {
   },
 });
 
+const isBetweenSets = computed(() => timer.phase.value === 'SET_REST' || timer.phase.value === 'SET_COMPLETE');
+const isComplete = computed(() => timer.phase.value === 'SESSION_COMPLETE');
+const inBreath = computed(() => !isBetweenSets.value && !isComplete.value);
+
 // Keep the guide usable for this session even if persistence is unavailable.
 const horizon = ref(preferences.value?.horizon ?? false);
 const focusMode = ref(preferences.value?.hideCountdown ?? false);
@@ -1573,11 +1509,7 @@ let music: ReturnType<typeof soundService.startAmbience>;
 watch(
   () =>
     previewing.value ||
-    (timer.isRunning.value &&
-      !muted.value &&
-      !timer.isPaused.value &&
-      !showStopConfirmation.value &&
-      timer.phase.value !== 'SESSION_COMPLETE')
+    (timer.isRunning.value && !muted.value && !timer.isPaused.value && !showStopConfirmation.value && !isComplete.value)
       ? ambience.value
       : 'off',
   (kind, _, onCleanup) => {
@@ -1590,9 +1522,6 @@ watch(
   }
 );
 watch(volume, (value) => music?.setVolume(value));
-const inBreath = computed(
-  () => !completionSaveFailed.value && !['SET_REST', 'SET_COMPLETE', 'SESSION_COMPLETE'].includes(timer.phase.value)
-);
 const showHorizon = computed(() => horizon.value && inBreath.value);
 const nextCue = computed(() => {
   if (!inBreath.value || timer.isPaused.value || config.extendedHoldEnabled) return '';
@@ -1633,6 +1562,7 @@ useAppLifecycle({
   onInactive: () => {
     previewing.value = false;
     resumeAfterStopConfirmation = false;
+    persistSessionNotes();
     if (timer.isRunning.value && !timer.isPaused.value) {
       pauseSession();
     }
@@ -1643,7 +1573,8 @@ useAppLifecycle({
 // Cleanup watchers and services on unmount
 onUnmounted(() => {
   window.removeEventListener('keydown', handleKeydown);
-  clearTimeout(notificationTimeout);
+  clearTimeout(confirmationTimeout);
+  persistSessionNotes();
   document.body.style.overflow = bodyOverflowBeforeSession;
   void setScreenAwake(false);
   // Stop all TTS watchers
@@ -1690,7 +1621,7 @@ watch(
   { immediate: true }
 );
 
-const isSessionVisible = computed(() => isRunning.value || timer.phase.value === 'SESSION_COMPLETE');
+const isSessionVisible = computed(() => isRunning.value || isComplete.value);
 useSurfaceTone(() => {
   if (!isSessionVisible.value) return undefined;
   return showHorizon.value && landscape.value !== 'moon' ? 'light' : 'dark';
@@ -1717,7 +1648,7 @@ watch(
 
 // Escape must not drop the notes field on the completion screen.
 function handleSessionEscape() {
-  if (timer.phase.value !== 'SESSION_COMPLETE') confirmExit();
+  if (!isComplete.value) confirmExit();
 }
 
 function handleKeydown(event: KeyboardEvent) {
@@ -1736,8 +1667,10 @@ function handleKeydown(event: KeyboardEvent) {
     return;
   }
 
+  // Space or Enter releases a hold that has no countdown. Otherwise Space pauses and resumes.
   if (event.defaultPrevented || event.repeat || (event.key !== ' ' && event.key !== 'Enter')) return;
-  if (!isRunning.value || !isToleranceExtendedHold.value || timer.isPaused.value) return;
+  const releasesHold = isToleranceExtendedHold.value;
+  if (!isRunning.value || !(releasesHold || (event.key === ' ' && inBreath.value))) return;
   if (
     showStopConfirmation.value ||
     showOverwriteConfirmation.value ||
@@ -1752,7 +1685,9 @@ function handleKeydown(event: KeyboardEvent) {
   if (target?.closest('input, textarea, select, button, a[href], [role="button"], [contenteditable="true"]')) return;
 
   event.preventDefault();
-  endExtendedHold();
+  if (releasesHold) endExtendedHold();
+  else if (timer.isPaused.value) resumeSession();
+  else pauseSession();
 }
 
 function handleSystemBack(): boolean {
@@ -1784,7 +1719,7 @@ function handleSystemBack(): boolean {
     cancelSessionStart();
     return true;
   }
-  if (timer.phase.value === 'SESSION_COMPLETE') {
+  if (isComplete.value) {
     resetExercise();
     return true;
   }
@@ -1966,6 +1901,7 @@ function saveAfterCheckIn(payload: { score: FeelingScore; comment?: string }) {
       error instanceof Error ? error.message : 'Your check-in could not be saved. Please try again.';
     return;
   }
+  refreshCurrentSession(id);
   showAfterCheckIn.value = false;
   completedSessionId.value = null;
   afterCheckInError.value = '';
@@ -2049,10 +1985,6 @@ function toggleSessionVoice() {
 }
 
 function confirmExit() {
-  if (completionSaveFailed.value) {
-    finishSession();
-    return;
-  }
   resumeAfterStopConfirmation = timer.isRunning.value && !timer.isPaused.value && timer.phase.value !== 'SET_COMPLETE';
   if (resumeAfterStopConfirmation) pauseSession();
   showStopConfirmation.value = true;
@@ -2102,11 +2034,7 @@ function saveIncompleteSession() {
       refreshCurrentSession(id);
     }
 
-    const setsCompleted = currentSession.value.completedSets || 0;
-    notify(`Session saved with ${setsCompleted} set${setsCompleted !== 1 ? 's' : ''} completed`);
-    notificationTimeout = setTimeout(() => {
-      showNotification.value = false;
-    }, 3000);
+    confirmSaved('Saved to your Journal');
   }
 
   stopExercise();
@@ -2128,24 +2056,17 @@ function startNextSet() {
   timer.nextSet();
 }
 
+// Ends an open or unfinished routine between sets, or retries a completion that could not be saved.
 function finishSession() {
-  // Automatic target-set completion is persisted by onSessionComplete. Manual
-  // finishes from SET_COMPLETE/SET_REST still need to finalize the session and
-  // then offer the optional post-session check-in.
-  if (currentSession.value && (timer.phase.value !== 'SESSION_COMPLETE' || completionSaveFailed.value)) {
-    // End active timing before attempting persistence, retaining the set and
-    // session until a failed write can be retried.
-    timer.pause();
-    if (!finalizeCompletedSession(currentSession.value.id!)) return;
-  }
-  timer.stop();
-  currentSession.value = null;
-  currentSetData.value = null;
+  const id = currentSession.value?.id;
+  if (id && completionSaveFailed.value) finalizeCompletedSession(id);
+  else timer.finish();
 }
 
 function resetExercise() {
-  if (completionSaveFailed.value && currentSession.value?.id) {
-    if (!finalizeCompletedSession(currentSession.value.id)) return;
+  if (completionSaveFailed.value) {
+    finishSession();
+    return;
   }
   if (!persistSessionNotes()) return;
   timer.stop();
@@ -2225,27 +2146,25 @@ function savePreset(validatedConfig: BreathingConfig, existingId?: string) {
       const { id, name, createdAt, updatedAt } = saved;
       Object.assign(config, { id, name, createdAt, updatedAt });
     }
-    notify('Configuration saved!');
+    confirmSaved('Saved to Routines');
   } catch {
     notify('Your preset could not be saved. Please try again.', 'error');
   }
 }
 
-// Reports a failed write and returns false, so the typed notes stay on screen.
+// Shows a failed write next to the notes and returns false, so the typed text stays on screen.
 function persistSessionNotes(): boolean {
+  clearTimeout(saveNotesTimeout);
+  notesError.value = '';
   const id = currentSession.value?.id;
   if (!id || sessionNotes.value === (storage.getSession(id)?.notes ?? '')) return true;
   try {
     storage.updateSession(id, { notes: sessionNotes.value });
     return true;
   } catch {
-    notify('Your session notes could not be saved. Try again, or clear them to leave without saving.', 'error');
+    notesError.value = 'Your notes could not be saved. Try again, or clear them to leave without saving.';
     return false;
   }
-}
-
-function saveSessionNotes() {
-  if (currentSession.value?.id && persistSessionNotes()) notify('Notes saved!');
 }
 
 async function refreshVoices() {

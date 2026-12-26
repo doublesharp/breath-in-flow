@@ -424,6 +424,12 @@ export function useBreathingTimer(config: BreathingConfig, options: UseBreathing
     startNextSet();
   }
 
+  /** Ends the session by hand between sets. */
+  function finish() {
+    if (state.value.phase !== 'SET_COMPLETE' && state.value.phase !== 'SET_REST') return;
+    completeSession();
+  }
+
   function skipPhase() {
     if (!state.value.isRunning || state.value.isPaused) return;
     if (isToleranceExtendedHold(state.value.phase, state.value.isFirstExtendedHold)) {
@@ -471,6 +477,7 @@ export function useBreathingTimer(config: BreathingConfig, options: UseBreathing
     stop,
     endExtendedHold,
     nextSet,
+    finish,
     skipPhase,
   };
 }

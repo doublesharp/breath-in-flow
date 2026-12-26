@@ -6,6 +6,7 @@ import {
   practiceCaution,
   practiceLengths,
   remainingPracticeTime,
+  sessionTotals,
 } from '../../src/utils/practiceSummary';
 
 function config(overrides: Partial<BreathingConfig> = {}): BreathingConfig {
@@ -268,6 +269,36 @@ describe('getPracticeSummary', () => {
         })
       )
     ).toBeNull();
+  });
+});
+
+describe('sessionTotals', () => {
+  const set = (completedRepetitions: number, ...holds: number[]) => ({
+    setNumber: 1,
+    completedRepetitions,
+    startedAt: new Date(),
+    extendedHolds: holds.map((actualDuration) => ({
+      type: 'EXHALE' as const,
+      mode: 'TOLERANCE' as const,
+      actualDuration,
+      completedAt: new Date(),
+    })),
+  });
+  const totals = (sets: ReturnType<typeof set>[], overrides: Partial<BreathingConfig> = {}) =>
+    sessionTotals(sets, config({ inhaleTime: 4, exhaleTime: 6, targetSets: 1, ...overrides })).map(
+      ({ label, value }) => `${label} ${value}`
+    );
+
+  it('counts breathing and holds, and names sets and holds only when a practice has them', () => {
+    expect(totals([set(8)])).toEqual(['Time 1m 20s', 'Breaths 8']);
+    expect(totals([set(1)], { targetSets: 0 })).toEqual(['Time 10s', 'Breath 1', 'Set 1']);
+    expect(totals([set(3, 20.4)])).toEqual(['Time 50s', 'Breaths 3', 'Breath hold 20s']);
+    expect(totals([set(3, 21, 40), set(3, 62.6)], { targetSets: 2 })).toEqual([
+      'Time 3m 4s',
+      'Breaths 6',
+      'Sets 2',
+      'Longest hold 1m 3s',
+    ]);
   });
 });
 

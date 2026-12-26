@@ -242,6 +242,34 @@ describe('useBreathingTimer', () => {
       expect(timer.phase.value).toBe('INHALE');
       expect(timer.currentSet.value).toBe(2);
     });
+
+    it.each([0, 30])('finishes by hand between sets with a %i s rest', (rest) => {
+      const onSessionComplete = vi.fn();
+      const timer = useBreathingTimer(
+        {
+          ...DEFAULT_BREATHING_CONFIG,
+          inhaleTime: 1,
+          exhaleTime: 1,
+          repetitions: 1,
+          targetSets: 0,
+          restBetweenSetsSeconds: rest,
+        },
+        { onSessionComplete }
+      );
+
+      timer.start();
+      timer.finish();
+      expect(timer.phase.value).toBe('INHALE');
+      vi.advanceTimersByTime(2300);
+      timer.finish();
+
+      expect(timer.phase.value).toBe('SESSION_COMPLETE');
+      expect(timer.isRunning.value).toBe(false);
+      expect(onSessionComplete).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(60_000);
+      expect(timer.phase.value).toBe('SESSION_COMPLETE');
+    });
   });
 
   describe('Clock accuracy and scheduling', () => {

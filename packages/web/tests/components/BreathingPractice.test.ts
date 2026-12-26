@@ -39,6 +39,7 @@ const pauseMock = vi.fn();
 const resumeMock = vi.fn();
 const stopMock = vi.fn();
 const nextSetMock = vi.fn();
+const finishMock = vi.fn();
 const endExtendedHoldMock = vi.fn();
 const isRunning = ref(false);
 const timerIsPaused = ref(false);
@@ -130,6 +131,7 @@ vi.mock('@/composables/useBreathingTimer', () => {
         pause: pauseMock,
         resume: resumeMock,
         nextSet: nextSetMock,
+        finish: finishMock,
         endExtendedHold: endExtendedHoldMock,
         stop: stopMock,
         isPaused: timerIsPaused,
@@ -746,7 +748,7 @@ describe('BreathingPractice.vue', () => {
 
     const sessionDialog = document.body.querySelector('[data-testid="session-dialog"]');
     expect(sessionDialog).toBeTruthy();
-    expect(sessionDialog?.textContent).toContain('Session Complete!');
+    expect(sessionDialog?.textContent).toContain('Practice complete');
 
     wrapper.unmount();
   });
@@ -889,7 +891,6 @@ describe('BreathingPractice.vue', () => {
         completedRepetitions: number;
         extendedHolds: Array<Record<string, unknown>>;
       };
-      finishSession: () => void;
       startExercise: () => void;
       continueSessionStart: () => void;
     };
@@ -911,7 +912,6 @@ describe('BreathingPractice.vue', () => {
     timerPhase.value = 'SESSION_COMPLETE';
     onSessionComplete();
     const completedSet = vm.currentSetData;
-    vm.finishSession();
 
     expect(completedSet.completedRepetitions).toBe(4);
     expect(completedSet.extendedHolds[0]).toMatchObject({
@@ -1037,13 +1037,13 @@ describe('BreathingPractice.vue', () => {
     expect(deleteSessionMock).not.toHaveBeenCalled();
   });
 
-  it('Start Next Set button calls timer.nextSet when in SET_COMPLETE', async () => {
+  it('starts the next set by hand between sets', async () => {
     const wrapper = mount(BreathingPractice, { global: { stubs: ['BreathingVisualizer'] } });
     timerPhase.value = 'SET_COMPLETE';
     isRunning.value = true;
     await nextTick();
     const button = Array.from(document.body.querySelectorAll('button')).find((element) =>
-      element.textContent?.includes('Start Next Set')
+      element.textContent?.includes('Start set 2')
     );
     expect(button).toBeDefined();
     button!.click();
@@ -1054,11 +1054,8 @@ describe('BreathingPractice.vue', () => {
     ).toMatchObject({ setNumber: 2, completedRepetitions: 0, extendedHolds: [] });
   });
 
-  it('shows configured rest countdown with an early next-set action', async () => {
-    const wrapper = mount(BreathingPractice, {
-      attachTo: document.body,
-      global: { stubs: ['BreathingVisualizer'] },
-    });
+  it('counts down the rest once and lets the next set start early', async () => {
+    const wrapper = mount(BreathingPractice, { attachTo: document.body });
     timerPhase.value = 'SET_REST';
     timerCurrentTime.value = 42;
     timerTotalPhaseTime.value = 60;
@@ -1066,14 +1063,11 @@ describe('BreathingPractice.vue', () => {
 
     await nextTick();
 
-    expect(document.body.textContent).toContain('Rest between sets');
-    expect(document.body.textContent).toContain('42');
-    const nextButton = Array.from(document.body.querySelectorAll('button')).find((button) =>
-      button.textContent?.includes('Start next set now')
-    );
-    expect(nextButton).toBeDefined();
-    nextButton!.click();
-    await nextTick();
+    const session = page.get('[data-testid="session-dialog"]');
+    expect(session.get('.phase-pill').text()).toBe('Rest');
+    expect(session.text().match(/42/g)).toHaveLength(1);
+    expect(session.text()).toContain('Set 2 starts by itself.');
+    await buttonWithText(session, 'Start set 2').trigger('click');
     expect(nextSetMock).toHaveBeenCalledOnce();
     isRunning.value = false;
     wrapper.unmount();
@@ -1134,7 +1128,7 @@ describe('BreathingPractice.vue', () => {
       const alert = page.get('[role="alert"]');
       expect(alert.text()).toContain('Your preset could not be saved.');
       expect(alert.get('svg').classes()).toContain('text-danger');
-      expect(page.find('[role="status"]').exists()).toBe(false);
+      expect(settings.get('[role="status"]').text()).toBe('');
 
       await buttonWithText(alert, 'OK').trigger('click');
       await nextTick();
@@ -1223,8 +1217,9 @@ describe('BreathingPractice.vue', () => {
     mount(BreathingPractice, { attachTo: document.body });
     await flushPromises();
 
-    const release = page.get('button[aria-label^="Release hold"]');
-    expect(release.text().includes('Press Space or Enter')).toBe(offered);
+    const release = buttonWithText(page, 'Release hold');
+    expect(release.attributes('aria-keyshortcuts')).toBe(offered ? 'Space Enter' : undefined);
+    expect(page.find('.key-hint').exists()).toBe(offered);
     await page.get('[data-testid="session-dialog"]').trigger('keydown', { key: ' ' });
     expect(endExtendedHoldMock).toHaveBeenCalledTimes(offered ? 1 : 0);
   });
@@ -1293,7 +1288,9 @@ describe('BreathingPractice.vue', () => {
     await flushPromises();
     const dialog = page.get('[data-testid="session-dialog"]');
     expect(document.activeElement).toBe(dialog.element);
-    expect(dialog.get('button[aria-label^="Release hold"]').text()).toContain('Release Hold');
+    expect(buttonWithText(dialog, 'Release hold').attributes('aria-keyshortcuts')).toBe(
+      'Space Enter'
+    );
 
     const keyboard = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
     dialog.element.dispatchEvent(keyboard);
@@ -1312,14 +1309,17 @@ describe('BreathingPractice.vue', () => {
     mount(BreathingPractice, { attachTo: document.body });
     await flushPromises();
     const dialog = page.get('[data-testid="session-dialog"]');
-    const release = dialog.get('button[aria-label^="Release hold"]');
+    const release = buttonWithText(dialog, 'Release hold');
     const exit = dialog.get('[data-testid="session-header-exit"]');
 
     await release.trigger('keydown', { key: 'Enter' });
     await exit.trigger('keydown', { key: ' ' });
     timerIsPaused.value = true;
+    timerPhase.value = 'PAUSED';
     await dialog.trigger('keydown', { key: 'Enter' });
+    timerPhase.value = 'EXTENDED_EXHALE_HOLD';
     timerIsPaused.value = false;
+    await nextTick();
 
     await exit.trigger('click');
     await nextTick();
@@ -1330,7 +1330,7 @@ describe('BreathingPractice.vue', () => {
     await stop.get('[data-testid="cancel-stop"]').trigger('keydown', { key: 'Escape' });
     expect(page.find('[data-testid="stop-confirmation"]').exists()).toBe(false);
     expect(dialog.attributes('inert')).toBeUndefined();
-    await release.trigger('click');
+    await buttonWithText(dialog, 'Release hold').trigger('click');
     expect(endExtendedHoldMock).toHaveBeenCalledOnce();
   });
 
@@ -1350,13 +1350,17 @@ describe('BreathingPractice.vue', () => {
     const dialog = page.get('[data-testid="session-dialog"]');
 
     await dialog.get('[data-testid="session-header-exit"]').trigger('click');
-    await buttonWithText(page.get('[data-testid="stop-confirmation"]'), 'Exit').trigger('click');
+    await buttonWithText(page.get('[data-testid="stop-confirmation"]'), 'Discard practice').trigger(
+      'click'
+    );
     const alert = page.get('[role="alert"]');
     expect(alert.text()).toContain('This session could not be deleted.');
     expect(stopMock).not.toHaveBeenCalled();
     await buttonWithText(alert, 'OK').trigger('click');
     await dialog.get('[data-testid="session-header-exit"]').trigger('click');
-    await buttonWithText(page.get('[data-testid="stop-confirmation"]'), 'Exit').trigger('click');
+    await buttonWithText(page.get('[data-testid="stop-confirmation"]'), 'Discard practice').trigger(
+      'click'
+    );
     expect(deleteSessionMock.mock.calls).toEqual([['active'], ['active']]);
     expect(stopMock).toHaveBeenCalledOnce();
   });
@@ -1533,9 +1537,9 @@ describe('BreathingPractice.vue', () => {
           soundTheme: 'water',
         })
       );
-      const status = page.get('[role="status"]');
-      expect(status.text()).toContain('Configuration saved!');
-      expect(status.get('svg').classes()).toContain('text-sage');
+      // The confirmation stays inside the open dialog, where a screen reader can reach it.
+      expect(settings.get('[role="status"]').text()).toBe('Saved to Routines');
+      expect(page.find('.toast').exists()).toBe(false);
 
       wrapper.unmount();
       expect(JSON.parse(localStorage.getItem(LAST_CONFIG_STORAGE_KEY)!)).toMatchObject({
@@ -1544,7 +1548,11 @@ describe('BreathingPractice.vue', () => {
       setTheme.mockRestore();
     });
 
-    it('saves session notes from the completion dialog and supports retry after a write failure', async () => {
+    it('saves notes by itself after typing, and shows a failed write beside them', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
       localStorage.setItem(SKIP_CHECK_INS_STORAGE_KEY, 'true');
       createSessionMock.mockReturnValue({ id: 'with-notes', sets: [] });
       updateSessionMock.mockImplementationOnce(() => {
@@ -1558,18 +1566,22 @@ describe('BreathingPractice.vue', () => {
       await nextTick();
 
       const dialog = page.get('[data-testid="session-dialog"]');
-      expect(page.findAll('#session-notes')).toHaveLength(1);
-      await dialog.get('#session-notes').setValue('The second set felt more comfortable.');
-      const save = buttonWithText(dialog, 'Save Notes');
-      await save.trigger('click');
-      const alert = page.get('[role="alert"]');
-      expect(alert.text()).toContain('Your session notes could not be saved.');
-      await buttonWithText(alert, 'OK').trigger('click');
-      await save.trigger('click');
+      const notes = dialog.get('#session-notes');
+      await notes.setValue('The second set');
+      expect(updateSessionMock).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(600);
+      await nextTick();
+      expect(dialog.get('[role="alert"]').text()).toContain('Your notes could not be saved.');
+      expect(notes.attributes('aria-describedby')).toBe('session-notes-error');
 
-      const write = ['with-notes', { notes: 'The second set felt more comfortable.' }];
-      expect(updateSessionMock.mock.calls).toEqual([write, write]);
-      expect(page.get('[role="status"]').text()).toContain('Notes saved!');
+      await notes.setValue('The second set felt more comfortable.');
+      vi.advanceTimersByTime(600);
+      await nextTick();
+      expect(dialog.find('[role="alert"]').exists()).toBe(false);
+      expect(updateSessionMock.mock.calls).toEqual([
+        ['with-notes', { notes: 'The second set' }],
+        ['with-notes', { notes: 'The second set felt more comfortable.' }],
+      ]);
     });
 
     it('announces phases when TTS enabled', async () => {
