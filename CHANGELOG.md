@@ -14,7 +14,7 @@
 - Settings has its own button at the top for backups, your goal, reminders, privacy, and erasing your data. Every Help topic now fits on screen, with new ones for Routines and the Journal, and both screens give their text more room when you turn a phone sideways.
 - A Sound button under Start practice opens the sound and voice settings, and a crossed-out timer hides the countdown during a practice. On tablets and computers, the buttons at the top of a practice show their names.
 - Buttons and fields have clearer outlines, countdown numbers are bolder, and the words inside the breathing circle stay clear of it on every screen.
-- On iPhone, a page or dialog now ends above the keyboard, so the field you type in and the buttons under it stay in view, upright or sideways. Return closes the keyboard, number fields open a number pad, and searching no longer zooms the page.
+- The field you type in stays in view above the keyboard on phones and tablets, upright or sideways, and the tab bar makes room for it. On iPhone, dialogs end above the keyboard too. Return closes the keyboard, number fields open a number pad, and searching no longer zooms the page.
 - A page keeps its place behind a dialog, however you scroll or drag.
 - The tab bar and dialog buttons stay fully in view on narrow Android phones once you have Morning Readiness results.
 - On iPhone, Practice fits the screen without scrolling, pages scroll behind a clean status bar, and reminder times stay clear of the button beside them.

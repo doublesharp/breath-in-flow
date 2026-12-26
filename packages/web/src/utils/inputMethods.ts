@@ -29,19 +29,30 @@ export function trackPointerUse(page: Window = window): void {
 }
 
 /**
- * Tells the styles how much of an iPhone or iPad the keyboard covers, so the page and its dialogs end
- * above it. iOS would slide them up instead, under the clock. Android resizes the page by itself.
+ * Tells the styles that an on-screen keyboard is open, and keeps the field above it.
+ *
+ * Android makes the page smaller by itself. An iPhone or iPad would slide it up instead, under the
+ * clock, so there the styles also learn how much the keyboard covers and end the page above it.
  */
 export function makeRoomForKeyboard(): void {
-  if (Capacitor.getPlatform() !== 'ios') return;
+  const platform = Capacitor.getPlatform();
+  if (platform === 'web') return;
   const root = document.documentElement;
+  const showField = () => {
+    if (!root.hasAttribute('data-keyboard')) return;
+    document.activeElement?.scrollIntoView({ block: 'nearest' });
+  };
   const cover = (height: number) => {
     root.toggleAttribute('data-keyboard', height > 0);
-    root.style.setProperty('--keyboard', `${height}px`);
-    if (height) document.activeElement?.scrollIntoView({ block: 'nearest' });
+    if (platform === 'ios') root.style.setProperty('--keyboard', `${height}px`);
+    showField();
   };
-  // A number pad has no Return key, so this bar's check mark is the way to close it.
-  void Keyboard.setAccessoryBarVisible({ isVisible: true });
+  if (platform === 'ios') {
+    // A number pad has no Return key, so this bar's check mark is the way to close it.
+    void Keyboard.setAccessoryBarVisible({ isVisible: true });
+  } else {
+    window.addEventListener('resize', showField);
+  }
   void Keyboard.addListener('keyboardWillShow', ({ keyboardHeight }) => cover(keyboardHeight));
   void Keyboard.addListener('keyboardWillHide', () => cover(0));
 }

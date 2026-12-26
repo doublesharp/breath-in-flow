@@ -177,7 +177,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
     inset: auto 0 1.75rem;
   }
 }
-@media (max-height: 500px) and (orientation: landscape) {
+@media (max-height: 500px) and (min-width: 540px) {
   .toast-region {
     inset: 0.5rem 0 auto;
   }
@@ -1189,7 +1189,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
     margin-top: 0.35rem;
   }
 }
-@media (max-height: 500px) and (orientation: landscape) {
+@media (max-height: 500px) and (min-width: 540px) {
   .guided-session,
   .guided-session.is-summary,
   .guided-session:has(.release-controls) {
@@ -2070,7 +2070,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   font-variant-numeric: tabular-nums;
   line-height: 1.1;
 }
-@media (max-height: 500px) and (orientation: landscape) {
+@media (max-height: 500px) and (min-width: 540px) {
   .trial-step {
     --guide-size: min(45vw, 62dvh);
     flex-direction: row;
@@ -2095,7 +2095,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
 }
 
 /* Sideways, a keyboard leaves room for little more than a field, so the whole dialog scrolls. */
-@media (max-height: 500px) and (orientation: landscape) {
+@media (max-height: 500px) and (min-width: 540px) {
   html[data-keyboard] :is(.flow-overlay > :first-child, .task-dialog) {
     display: block;
     overflow-y: auto;

@@ -371,6 +371,10 @@ button:disabled {
 .mobile-nav svg {
   stroke-width: 1.5;
 }
+/* An on-screen keyboard needs the room. On an iPhone it covers the tab bar anyway. */
+html[data-keyboard] .mobile-nav {
+  display: none;
+}
 .muted-copy {
   color: var(--text-muted);
 }

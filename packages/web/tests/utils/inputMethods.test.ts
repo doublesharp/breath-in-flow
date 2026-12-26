@@ -52,24 +52,39 @@ it('shows focus rings only to a keyboard, and closes an on-screen one with Retur
   expect(root.hasAttribute('data-pointer')).toBe(false);
 });
 
-it('ends the page above an iPhone keyboard, with the field in view', () => {
-  makeRoomForKeyboard();
-  expect(keyboard.listeners).toEqual({});
-
-  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
-  makeRoomForKeyboard();
-  expect(keyboard.setAccessoryBarVisible).toHaveBeenCalledWith({ isVisible: true });
+it('makes room for an on-screen keyboard, with the field in view', () => {
+  const open = () => keyboard.listeners.keyboardWillShow?.({ keyboardHeight: 386 });
+  const platform = vi.spyOn(Capacitor, 'getPlatform');
   const field = document.body.appendChild(document.createElement('textarea'));
   const reveal = vi.spyOn(field, 'scrollIntoView');
   field.focus();
+  makeRoomForKeyboard();
+  expect(keyboard.listeners).toEqual({});
 
-  keyboard.listeners.keyboardWillShow?.({ keyboardHeight: 386 });
+  // An iPhone needs to know how much the keyboard covers.
+  platform.mockReturnValue('ios');
+  makeRoomForKeyboard();
+  expect(keyboard.setAccessoryBarVisible).toHaveBeenCalledWith({ isVisible: true });
+  open();
   expect(root.style.getPropertyValue('--keyboard')).toBe('386px');
   expect(root.hasAttribute('data-keyboard')).toBe(true);
   expect(reveal).toHaveBeenCalledWith({ block: 'nearest' });
-
   keyboard.listeners.keyboardWillHide?.();
   expect(root.style.getPropertyValue('--keyboard')).toBe('0px');
   expect(root.hasAttribute('data-keyboard')).toBe(false);
   expect(reveal).toHaveBeenCalledOnce();
+
+  // Android makes the page smaller by itself, also when the phone turns with the keyboard open.
+  platform.mockReturnValue('android');
+  makeRoomForKeyboard();
+  window.dispatchEvent(new Event('resize'));
+  expect(reveal).toHaveBeenCalledOnce();
+  open();
+  expect(root.hasAttribute('data-keyboard')).toBe(true);
+  expect(root.style.getPropertyValue('--keyboard')).toBe('0px');
+  window.dispatchEvent(new Event('resize'));
+  expect(reveal).toHaveBeenCalledTimes(3);
+  keyboard.listeners.keyboardWillHide?.();
+  expect(root.hasAttribute('data-keyboard')).toBe(false);
+  expect(keyboard.setAccessoryBarVisible).toHaveBeenCalledOnce();
 });
