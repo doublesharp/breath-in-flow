@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_BREATHING_CONFIG, type SessionStatus } from '@breath-in-flow/shared';
 import AnalyticsDashboard from '@/components/AnalyticsDashboard.vue';
 import PracticeTotals from '@/components/PracticeTotals.vue';
-import SessionStatusBadge from '@/components/SessionStatusBadge.vue';
 import WearableInsights from '@/components/WearableInsights.vue';
 import HoldTimeChart from '@/components/charts/HoldTimeChart.vue';
 import SessionsPerWeekChart from '@/components/charts/SessionsPerWeekChart.vue';
@@ -42,9 +41,7 @@ function addSession(name: string, status: SessionStatus, holds: number[] = [], s
 }
 
 const mountAnalytics = () =>
-  shallowMount(AnalyticsDashboard, {
-    global: { stubs: { PracticeTotals: false, SessionStatusBadge: false } },
-  });
+  shallowMount(AnalyticsDashboard, { global: { stubs: { PracticeTotals: false } } });
 type Analytics = ReturnType<typeof mountAnalytics>;
 
 const totals = (wrapper: Analytics) =>
@@ -65,7 +62,7 @@ describe('AnalyticsDashboard.vue', () => {
     vi.useRealTimers();
   });
 
-  it('limits charts and totals to completed sessions while listing every recent one', () => {
+  it('limits charts and totals to completed sessions', () => {
     const completed = addSession('Completed routine', 'COMPLETED', [30, 90]);
     addSession('Cancelled routine', 'CANCELLED', [250]);
     addSession('Current routine', 'IN_PROGRESS');
@@ -80,18 +77,6 @@ describe('AnalyticsDashboard.vue', () => {
       ['Average hold', '1m 0s'],
       ['Longest hold', '1m 30s'],
     ]);
-
-    const recent = wrapper.findAll('.recent-sessions li');
-    expect(recent.map((row) => row.get('p').text())).toEqual([
-      'Current routine',
-      'Cancelled routine',
-      'Completed routine',
-    ]);
-    expect(recent[2].text()).toContain('4s · 4s');
-    // A finished session is the normal case, so only the others carry a label.
-    expect(
-      wrapper.findAllComponents(SessionStatusBadge).map((badge) => badge.props('status'))
-    ).toEqual(['IN_PROGRESS', 'CANCELLED']);
   });
 
   it('offers a new user a practice instead of empty charts', async () => {
@@ -99,7 +84,6 @@ describe('AnalyticsDashboard.vue', () => {
     expect(wrapper.text()).toContain('Your charts start with one practice');
     expect(wrapper.findComponent(PracticeTotals).exists()).toBe(false);
     expect(wrapper.findComponent(SessionsPerWeekChart).exists()).toBe(false);
-    expect(wrapper.text()).not.toContain('Recent sessions');
 
     await wrapper.get('.empty-state button').trigger('click');
     expect(wrapper.emitted('practice')).toHaveLength(1);

@@ -14,6 +14,8 @@
 - A session now pauses where the guide stopped when your computer or phone sleeps, instead of finishing on its own and recording the sleep as a breath hold. A guided assessment trial goes back to its setup step.
 - The iPhone app needs iOS 16.4 or later. An Android phone whose WebView is too old now explains how to update it.
 - The Android launch logo keeps its shape, the app icon fits inside round launcher icons, and Android 13 and later can tint it to match your wallpaper.
+- The Journal lists each session in a short row with its time, longest hold, how it felt, and your words. Tap one to see it in full, write notes that save when you close it, practice it again, or delete it.
+- A new Journal starts with a button to your first practice, and search appears once there are enough sessions to need it.
 - Analytics matches the Journal's light design. Choose 4, 8, or 12 weeks or a year for both charts, read each week's count on its bar, and follow inhale and exhale holds on separate lines.
 - Weekly averages in Analytics start from your first session, and the hold chart counts only the sessions that include a hold.
 - A routine starred or a setting changed in one browser tab carries over to your other open tabs.

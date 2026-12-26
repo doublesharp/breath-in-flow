@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_BREATHING_CONFIG, type BreathingConfig } from '@breath-in-flow/shared';
 import {
+  formatSessionDate,
   formatSessionPattern,
   getPracticeSummary,
   practiceCaution,
@@ -13,12 +14,25 @@ function config(overrides: Partial<BreathingConfig> = {}): BreathingConfig {
   return { ...DEFAULT_BREATHING_CONFIG, ...overrides } as BreathingConfig;
 }
 
+describe('formatSessionDate', () => {
+  const now = new Date(2026, 0, 2, 9, 0);
+
+  it.each([
+    [new Date(2026, 0, 2, 0, 5), 'Today, 12:05 AM'],
+    [new Date(2026, 0, 1, 23, 55), 'Yesterday, 11:55 PM'],
+    [new Date(2026, 0, 5, 18, 0), 'Mon, Jan 5, 6:00 PM'],
+    [new Date(2025, 11, 31, 18, 0), 'Dec 31, 2025, 6:00 PM'],
+  ])('names a day by how near it is: %s', (date, expected) => {
+    expect(formatSessionDate(date, now).replace(/\s/g, ' ')).toBe(expected);
+  });
+});
+
 describe('formatSessionPattern', () => {
   it.each([
-    [5, 0, 5, 0, '5s · 5s'],
-    [3, 5, 7, 0, '3s · 5s · 7s'],
-    [4, 4, 4, 4, '4s · 4s · 4s · 4s'],
-    [4, 0, 4, 2, '4s · 0s · 4s · 2s'],
+    [5, 0, 5, 0, '5s in · 5s out'],
+    [3, 5, 7, 0, '3s in · 5s hold · 7s out'],
+    [4, 4, 4, 4, '4s in · 4s hold · 4s out · 4s hold'],
+    [4, 0, 4, 2, '4s in · 4s out · 2s hold'],
   ])(
     'formats %ss / %ss / %ss / %ss as %s',
     (inhaleTime, inhaleHoldTime, exhaleTime, exhaleHoldTime, expected) => {

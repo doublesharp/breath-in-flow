@@ -201,12 +201,7 @@
             <div v-if="isComplete && !completionSaveFailed" class="session-summary">
               <h2 class="sr-only">Practice complete</h2>
               <template v-if="currentSession">
-                <dl>
-                  <div v-for="{ label, value } in sessionTotals(currentSession.sets, config)" :key="label">
-                    <dt>{{ label }}</dt>
-                    <dd>{{ value }}</dd>
-                  </div>
-                </dl>
+                <SessionTotals :sets="currentSession.sets" :config="config" />
                 <p>Saved to your Journal</p>
                 <!-- A note written in the check-in is enough; the Journal can add more later. -->
                 <div v-if="!currentSession.checkIn?.comment" class="session-notes">
@@ -928,10 +923,11 @@ import RhythmCurve from './RhythmCurve.vue';
 import StartCountdown from './StartCountdown.vue';
 import BreathPreview from './BreathPreview.vue';
 import FlowIcon from './FlowIcon.vue';
-import { formatSessionPattern, practiceLengths, remainingPracticeTime, sessionTotals } from '@/utils/practiceSummary';
+import { formatSessionPattern, practiceLengths, remainingPracticeTime } from '@/utils/practiceSummary';
 import { resolveRecommendation } from '@/services/recommendationService';
 import { guidedPresets, presetConfig } from '@/data/guidedPresets';
 import PatternSummary from './PatternSummary.vue';
+import SessionTotals from './SessionTotals.vue';
 import SoundThemeSelector from './SoundThemeSelector.vue';
 import RecommendedActions from './RecommendedActions.vue';
 import FeelingCheckIn from './FeelingCheckIn.vue';

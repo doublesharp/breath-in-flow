@@ -1,0 +1,185 @@
+<template>
+  <Teleport to="body">
+    <div
+      v-if="session"
+      ref="dialogRef"
+      data-testid="session-details"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="session-details-title"
+      class="flow-overlay z-[100]"
+      @click.self="close"
+    >
+      <div class="flow-paper session-details animate-scale-in">
+        <div class="session-details-body">
+          <div class="feeling-art" :class="{ dusk: isEvening(session.startedAt) }" aria-hidden="true"></div>
+          <h2 id="session-details-title" ref="titleRef" class="flow-heading wrap-anywhere" tabindex="-1">
+            {{ session.configSnapshot.name }}
+          </h2>
+          <p class="mt-1 text-muted">{{ sessionMoment(session) }}</p>
+
+          <SessionTotals v-if="session.sets.length" :sets="session.sets" :config="session.configSnapshot" />
+          <dl class="metric-rows">
+            <div v-for="{ label, value, icon } in details" :key="label">
+              <dt>{{ label }}</dt>
+              <dd><FlowIcon v-if="icon" :name="icon" /> {{ value }}</dd>
+            </div>
+          </dl>
+          <blockquote v-if="session.checkIn?.comment">“{{ session.checkIn.comment }}”</blockquote>
+
+          <label for="journal-note" class="form-label">Notes</label>
+          <textarea
+            id="journal-note"
+            v-model="draft"
+            class="form-input resize-none"
+            rows="3"
+            :maxlength="MAX_SESSION_NOTES_LENGTH"
+            placeholder="Anything to remember?"
+          ></textarea>
+          <button
+            type="button"
+            class="btn-ghost discard-action"
+            :class="{ invisible: confirmingDelete }"
+            @click="askToDelete"
+          >
+            Delete session
+          </button>
+        </div>
+
+        <div class="task-actions">
+          <template v-if="confirmingDelete">
+            <p id="delete-session-question">Delete this session and its notes? This can’t be undone.</p>
+            <p v-if="deleteError" role="alert" class="!text-danger">{{ deleteError }}</p>
+            <button ref="keepRef" type="button" class="btn-secondary" @click="keepSession">Keep</button>
+            <button type="button" class="btn-danger" aria-describedby="delete-session-question" @click="deleteSession">
+              Delete
+            </button>
+          </template>
+          <template v-else-if="noteError">
+            <p role="alert" class="!text-danger">{{ noteError }}</p>
+            <button type="button" class="btn-secondary" @click="emit('close')">Close without saving</button>
+            <button type="button" class="btn-primary" @click="close">Try again</button>
+          </template>
+          <template v-else>
+            <button type="button" class="btn-secondary" @click="repeat">Practice again</button>
+            <button type="button" class="btn-primary" @click="close">Done</button>
+          </template>
+        </div>
+      </div>
+    </div>
+  </Teleport>
+</template>
+
+<script setup lang="ts">
+import { computed, nextTick, ref, watch } from 'vue';
+import { MAX_SESSION_NOTES_LENGTH, formatDuration, type BreathingConfig, type Session } from '@breath-in-flow/shared';
+import FlowIcon from './FlowIcon.vue';
+import SessionTotals from './SessionTotals.vue';
+import { useStorage } from '../composables';
+import { useModalIsolation } from '../composables/useModalIsolation';
+import { feelings } from '../utils/feelings';
+import { formatSessionPattern, isEvening, sessionMoment } from '../utils/practiceSummary';
+
+const props = defineProps<{ session: Session | null }>();
+const emit = defineEmits<{ close: []; deleted: []; repeat: [config: BreathingConfig] }>();
+const storage = useStorage();
+
+const details = computed(() => {
+  if (!props.session) return [];
+  const { configSnapshot, sets, checkIn } = props.session;
+  const rows: Array<{ label: string; value: string; icon?: string }> = [
+    { label: 'Rhythm', value: formatSessionPattern(configSnapshot) },
+  ];
+  for (const [type, name] of [
+    ['INHALE', 'Inhale hold'],
+    ['EXHALE', 'Exhale hold'],
+  ]) {
+    const holds = sets.flatMap((set) => set.extendedHolds.filter((hold) => hold.type === type));
+    if (!holds.length) continue;
+    rows.push({
+      label: holds.length === 1 ? name : `${name}s`,
+      value: holds.map((hold) => formatDuration(hold.actualDuration)).join(' · '),
+    });
+  }
+  for (const moment of ['before', 'after'] as const) {
+    const feeling = checkIn?.[moment] && feelings[checkIn[moment]];
+    if (feeling) rows.push({ label: `Felt ${moment}`, value: feeling.label, icon: feeling.icon });
+  }
+  return rows;
+});
+
+const dialogRef = ref<HTMLElement | null>(null);
+const titleRef = ref<HTMLElement | null>(null);
+const keepRef = ref<HTMLButtonElement | null>(null);
+useModalIsolation(
+  dialogRef,
+  computed(() => props.session !== null),
+  { initialFocus: () => titleRef.value, onEscape: () => (confirmingDelete.value ? keepSession() : close()) }
+);
+
+const draft = ref('');
+const noteError = ref('');
+const confirmingDelete = ref(false);
+const deleteError = ref('');
+let openedNotes = '';
+watch(
+  () => props.session?.id,
+  () => {
+    openedNotes = props.session?.notes ?? '';
+    draft.value = openedNotes;
+    noteError.value = '';
+    confirmingDelete.value = false;
+  },
+  { immediate: true }
+);
+
+// Leaving saves the notes. A failed write keeps the text on screen.
+function saveNotes(): boolean {
+  const id = props.session?.id;
+  const notes = draft.value.trim();
+  if (!id || notes === openedNotes.trim()) return true;
+  if ((storage.getSession(id)?.notes ?? '') !== openedNotes) {
+    noteError.value = 'These notes changed in another window. Copy your text, then open the session again.';
+    return false;
+  }
+  try {
+    storage.updateSession(id, { notes: notes || undefined });
+    return true;
+  } catch {
+    noteError.value = 'Your notes could not be saved. Free some device storage, then try again.';
+    return false;
+  }
+}
+
+function close() {
+  if (saveNotes()) emit('close');
+}
+
+function repeat() {
+  if (props.session && saveNotes()) emit('repeat', props.session.configSnapshot);
+}
+
+async function askToDelete() {
+  deleteError.value = '';
+  confirmingDelete.value = true;
+  await nextTick();
+  keepRef.value?.focus();
+}
+
+async function keepSession() {
+  confirmingDelete.value = false;
+  await nextTick();
+  titleRef.value?.focus({ preventScroll: true });
+}
+
+function deleteSession() {
+  if (!props.session?.id) return;
+  try {
+    storage.deleteSession(props.session.id);
+  } catch {
+    deleteError.value = 'This session could not be deleted. Please try again.';
+    return;
+  }
+  emit('deleted');
+}
+</script>

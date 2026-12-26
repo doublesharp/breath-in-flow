@@ -5,7 +5,9 @@ import {
   formatTime,
   type BreathingPhase,
   type BreathingConfig,
+  type Session,
   type SessionSet,
+  type SessionStatus,
 } from '@breath-in-flow/shared';
 
 export interface PracticeSummary {
@@ -77,45 +79,91 @@ export function formatSessionPattern({
   exhaleTime,
   exhaleHoldTime = 0,
 }: BreathingConfig): string {
-  const phases = [inhaleTime];
-  if (inhaleHoldTime > 0 || exhaleHoldTime > 0) phases.push(inhaleHoldTime);
-  phases.push(exhaleTime);
-  if (exhaleHoldTime > 0) phases.push(exhaleHoldTime);
-  return phases.map((seconds) => `${seconds}s`).join(' · ');
+  return [
+    `${inhaleTime}s in`,
+    ...(inhaleHoldTime > 0 ? [`${inhaleHoldTime}s hold`] : []),
+    `${exhaleTime}s out`,
+    ...(exhaleHoldTime > 0 ? [`${exhaleHoldTime}s hold`] : []),
+  ].join(' · ');
 }
 
-// What a practice added up to. The time covers breathing and holds, not rests or pauses.
-export function sessionTotals(sets: SessionSet[], config: BreathingConfig) {
+// The time covers breathing and holds, not rests or pauses.
+function addUpSets(sets: SessionSet[], config: BreathingConfig) {
   const breaths = sets.reduce((sum, set) => sum + set.completedRepetitions, 0);
   const holds = sets.flatMap((set) => set.extendedHolds.map((hold) => hold.actualDuration));
-  const seconds = holds.reduce(
-    (sum, hold) => sum + hold,
-    breaths * calculateTotalCycleTime(config)
-  );
+  const breathing = breaths * calculateTotalCycleTime(config);
+  const seconds = holds.reduce((sum, hold) => sum + hold, breathing);
+  return {
+    breaths,
+    holds: holds.length,
+    time: formatSeconds(Math.round(seconds)),
+    longestHold: formatSeconds(Math.round(Math.max(0, ...holds))),
+  };
+}
+
+// What a practice added up to.
+export function sessionTotals(sets: SessionSet[], config: BreathingConfig) {
+  const { breaths, holds, time, longestHold } = addUpSets(sets, config);
   const totals = [
-    { label: 'Time', value: formatSeconds(Math.round(seconds)) },
+    { label: 'Time', value: time },
     { label: breaths === 1 ? 'Breath' : 'Breaths', value: String(breaths) },
   ];
   if (config.targetSets !== 1) {
     totals.push({ label: sets.length === 1 ? 'Set' : 'Sets', value: String(sets.length) });
   }
-  if (holds.length) {
-    totals.push({
-      label: holds.length === 1 ? 'Breath hold' : 'Longest hold',
-      value: formatSeconds(Math.round(Math.max(...holds))),
-    });
+  if (holds) {
+    totals.push({ label: holds === 1 ? 'Breath hold' : 'Longest hold', value: longestHold });
   }
   return totals;
 }
 
-export function formatSessionDate(date: Date): string {
-  return new Date(date).toLocaleString(undefined, {
+const unfinished: Partial<Record<SessionStatus, string>> = {
+  CANCELLED: 'Ended early',
+  IN_PROGRESS: 'In progress',
+};
+
+// When a session took place, and whether it stopped before its end.
+export function sessionMoment({ startedAt, status }: Session): string {
+  return [formatSessionDate(startedAt), unfinished[status]].filter(Boolean).join(' · ');
+}
+
+// The same with what it added up to, for a list: "Today, 6:12 PM · 3m 28s · 46s hold".
+export function sessionLine(session: Session): string {
+  const { breaths, holds, time, longestHold } = addUpSets(session.sets, session.configSnapshot);
+  const parts = [
+    formatSessionDate(session.startedAt),
+    breaths || holds ? time : '',
+    holds ? `${longestHold} hold` : '',
+    unfinished[session.status],
+  ];
+  // A narrow row may only break between the parts.
+  return parts
+    .filter(Boolean)
+    .map((part) => part?.replaceAll(' ', '\u00a0'))
+    .join(' · ');
+}
+
+// "Today, 6:12 PM", then "Tue, Dec 22, 6:12 PM", and the year instead of the weekday once it has passed.
+export function formatSessionDate(date: Date, now = new Date()): string {
+  const day = new Date(date);
+  const time = { hour: 'numeric', minute: '2-digit' } as const;
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (day.toDateString() === now.toDateString()) {
+    return `Today, ${day.toLocaleTimeString(undefined, time)}`;
+  }
+  if (day.toDateString() === yesterday.toDateString()) {
+    return `Yesterday, ${day.toLocaleTimeString(undefined, time)}`;
+  }
+  return day.toLocaleString(undefined, {
+    ...(day.getFullYear() === now.getFullYear() ? { weekday: 'short' } : { year: 'numeric' }),
     month: 'short',
     day: 'numeric',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
+    ...time,
   });
+}
+
+export function isEvening(date: Date): boolean {
+  return new Date(date).getHours() >= 17;
 }
 
 // Only offer lengths achievable with whole repetitions. Don't silently change a

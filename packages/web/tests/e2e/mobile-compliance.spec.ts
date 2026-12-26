@@ -17,6 +17,36 @@ async function completeOnboarding(page: Page) {
   await expect(page.getByTestId('recommended-actions')).toBeVisible();
 }
 
+// Saves a finished practice the way a second window would.
+async function addFinishedSession(page: Page) {
+  await page.evaluate(() => {
+    const at = new Date().toISOString();
+    const configSnapshot = {
+      name: 'Evening reset',
+      inhaleTime: 4,
+      exhaleTime: 6,
+      repetitions: 6,
+      targetSets: 1,
+      extendedHoldEnabled: true,
+    };
+    const hold = { type: 'EXHALE', mode: 'TOLERANCE', actualDuration: 32, completedAt: at };
+    const set = { setNumber: 1, completedRepetitions: 6, startedAt: at, completedAt: at };
+    const session = {
+      id: crypto.randomUUID(),
+      configSnapshot,
+      status: 'COMPLETED',
+      targetSets: 1,
+      completedSets: 1,
+      startedAt: at,
+      completedAt: at,
+      checkIn: { before: 2, after: 4, comment: 'Shoulders let go by the end' },
+      sets: [{ ...set, extendedHolds: [hold] }],
+    };
+    localStorage.setItem('breath-in-flow-sessions', JSON.stringify([session]));
+    dispatchEvent(new StorageEvent('storage', { key: 'breath-in-flow-sessions' }));
+  });
+}
+
 async function assertMobileCompliance(page: Page, surface: string) {
   await waitForLayout(page);
   const result = await page.evaluate(() => {
@@ -341,15 +371,22 @@ test('primary phone surfaces meet the mobile interaction contract', async ({ pag
   await preparation.getByRole('button', { name: 'Cancel' }).click();
 
   await page.getByRole('button', { name: 'View session history' }).click();
-  await expect(page.getByRole('heading', { name: 'Session History' })).toBeVisible();
-  await assertMobileCompliance(page, 'History');
+  await expect(page.getByRole('heading', { name: 'Journal', exact: true })).toBeVisible();
+  await assertMobileCompliance(page, 'Empty journal');
+  await addFinishedSession(page);
+  await page.getByTestId('session-card').click();
+  const details = page.getByRole('dialog', { name: 'Evening reset' });
+  await expect(details).toContainText('Shoulders let go by the end');
+  await assertMobileCompliance(page, 'Journal session');
+  await details.getByRole('button', { name: 'Done' }).click();
+  await assertMobileCompliance(page, 'Journal');
 
   await page.getByRole('button', { name: 'Manage breathing presets' }).click();
   await expect(page.getByRole('heading', { name: 'Saved Presets' })).toBeVisible();
   await assertMobileCompliance(page, 'Presets');
 
   await page.getByRole('button', { name: 'View session history' }).click();
-  await page.getByRole('button', { name: 'View analytics and insights' }).click();
+  await page.getByRole('button', { name: 'Analytics', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Analytics', exact: true })).toBeVisible();
   await assertMobileCompliance(page, 'Analytics');
 

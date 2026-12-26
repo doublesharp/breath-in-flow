@@ -1,431 +1,386 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
-import { ref } from 'vue';
-import { DEFAULT_BREATHING_CONFIG, type Session } from '@breath-in-flow/shared';
-import SessionHistory from '../../src/components/SessionHistory.vue';
+import {
+  DEFAULT_BREATHING_CONFIG,
+  type BreathingConfig,
+  type ExtendedHoldRecord,
+  type Session,
+} from '@breath-in-flow/shared';
+import SessionHistory from '@/components/SessionHistory.vue';
+import { resetStorageForTesting, useStorage } from '@/composables/useStorage';
 
-const { useStorageMock } = vi.hoisted(() => ({ useStorageMock: vi.fn() }));
-vi.mock('../../src/composables', () => ({ useStorage: useStorageMock }));
 enableAutoUnmount(afterEach);
 
-const mockSession: Session = {
-  targetSets: 1,
-  id: 'session-1',
-  configSnapshot: {
-    ...DEFAULT_BREATHING_CONFIG,
-    name: 'Quick Practice',
-    inhaleTime: 4,
-    exhaleTime: 4,
-    repetitions: 4,
-  },
-  status: 'COMPLETED',
-  sets: [],
-  startedAt: new Date(),
-  completedSets: 1,
-};
+const storage = useStorage();
+const now = new Date(2026, 6, 22, 18, 30);
 
-const mockSessionWithHolds: Session = {
-  targetSets: 1,
-  id: 'session-2',
-  configSnapshot: {
-    ...DEFAULT_BREATHING_CONFIG,
-    name: 'Extended Hold Practice',
-    inhaleTime: 4,
-    inhaleHoldTime: 3,
-    exhaleTime: 4,
-    exhaleHoldTime: 2,
-    repetitions: 4,
-  },
-  status: 'COMPLETED',
-  sets: [
-    {
-      setNumber: 1,
-      completedRepetitions: 4,
-      extendedHolds: [
-        { type: 'EXHALE', mode: 'TOLERANCE', actualDuration: 67.6, completedAt: new Date() },
-        { type: 'INHALE', mode: 'TIMED', actualDuration: 25, completedAt: new Date() },
-      ],
-      startedAt: new Date(),
-      completedAt: new Date(),
-    },
-  ],
-  completedSets: 1,
-  notes: 'Great session with improved tolerance',
-  startedAt: new Date(),
-  completedAt: new Date(),
-};
+const hold = (type: ExtendedHoldRecord['type'], actualDuration: number): ExtendedHoldRecord => ({
+  type,
+  mode: 'TOLERANCE',
+  actualDuration,
+  completedAt: now,
+});
 
-const mockSessionWithoutHolds: Session = {
-  targetSets: 1,
-  id: 'session-3',
-  configSnapshot: {
+// Sessions are listed newest first, so the last one added is the first row.
+function addSession(
+  name: string,
+  updates: Partial<Session> = {},
+  { holds = [], ...config }: Partial<BreathingConfig> & { holds?: ExtendedHoldRecord[] } = {}
+): Session {
+  const { id } = storage.createSession({
     ...DEFAULT_BREATHING_CONFIG,
-    name: 'Simple Practice',
-    inhaleTime: 3,
-    exhaleTime: 3,
-    repetitions: 5,
-  },
-  status: 'COMPLETED',
-  sets: [
-    {
-      setNumber: 1,
-      completedRepetitions: 5,
-      extendedHolds: [],
-      startedAt: new Date(),
-      completedAt: new Date(),
-    },
-  ],
-  completedSets: 1,
-  startedAt: new Date(),
-  completedAt: new Date(),
-};
+    targetSets: 1,
+    ...config,
+    name,
+  });
+  return storage.updateSession(id!, {
+    status: 'COMPLETED',
+    startedAt: now,
+    completedAt: now,
+    completedSets: 1,
+    sets: [
+      {
+        setNumber: 1,
+        completedRepetitions: 4,
+        extendedHolds: holds,
+        startedAt: now,
+        completedAt: now,
+      },
+    ],
+    ...updates,
+  })!;
+}
 
-const mockSessionWithCheckIn: Session = {
-  targetSets: 1,
-  id: 'session-4',
-  configSnapshot: {
-    ...DEFAULT_BREATHING_CONFIG,
-    name: 'Reflected Practice',
-    inhaleTime: 4,
-    exhaleTime: 4,
-    repetitions: 4,
-  },
-  status: 'COMPLETED',
-  sets: [],
-  completedSets: 1,
-  startedAt: new Date(),
-  completedAt: new Date(),
-  checkIn: { before: 2, after: 4, comment: 'Felt easier by the end' },
-};
+const page = new DOMWrapper(document.body);
+const mountJournal = () => mount(SessionHistory, { attachTo: document.body });
+const rows = () => page.findAll('[data-testid="session-card"]');
+const rowNames = () => rows().map((row) => row.get('b').text());
+const sheet = () => page.find('[data-testid="session-details"]');
+const button = (label: string) =>
+  page.findAll('button').find((candidate) => candidate.text() === label)!;
+const notes = () => page.get<HTMLTextAreaElement>('#journal-note');
+// Reads neighbouring elements as separate words, the way they are laid out and announced.
+const text = ({ element }: { element: Element }) =>
+  element.innerHTML
+    .replace(/<[^>]*>|&nbsp;|\s/g, ' ')
+    .replace(/ +/g, ' ')
+    .trim();
+const details = () =>
+  page
+    .findAll('.metric-rows > div')
+    .map((row) => [row.get('dt').text(), row.get('dd').text().trim()]);
+
+function failWrites() {
+  const setItem = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+    throw new DOMException('Full', 'QuotaExceededError');
+  });
+  return () => setItem.mockRestore();
+}
 
 describe('SessionHistory.vue', () => {
   beforeEach(() => {
-    useStorageMock.mockReset();
+    vi.useFakeTimers({ now, toFake: ['Date'] });
+    localStorage.clear();
+    resetStorageForTesting();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
-  it('combines text and routine filters and retains an edited note when a write fails', async () => {
-    const updateSession = vi
-      .fn()
-      .mockImplementationOnce(() => {
-        throw new Error('storage full');
-      })
-      .mockReturnValue(true);
-    useStorageMock.mockReturnValue({
-      getAllSessions: () => [mockSession, mockSessionWithHolds],
-      stats: { value: { totalSessions: 2, totalSets: 2, avgHoldTime: 40, maxHoldTime: 68 } },
-      updateSession,
-    });
-    const wrapper = mount(SessionHistory, { attachTo: document.body });
-    const page = new DOMWrapper(document.body);
-    await wrapper.get('[aria-label="Search journal"]').setValue('IMPROVED');
-    expect(wrapper.findAll('[data-testid="session-card"]')).toHaveLength(1);
-    await wrapper.get('[aria-label="Filter by routine"]').setValue('Quick Practice');
-    expect(wrapper.text()).toContain('No matching sessions');
-    expect(wrapper.text()).not.toContain('Clear All');
-    await wrapper.get('[aria-label="Filter by routine"]').setValue('');
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Edit notes')!
-      .trigger('click');
-    await page.get('#journal-note').setValue('  Morning  ');
-    await page.get('form').trigger('submit');
-    expect(page.get('[role="alert"]').text()).toContain('try again');
-    expect((page.get('#journal-note').element as HTMLTextAreaElement).value).toContain('Morning');
-    await page.get('form').trigger('submit');
-    expect(updateSession).toHaveBeenLastCalledWith(mockSessionWithHolds.id, { notes: 'Morning' });
-    expect(page.find('#journal-note').exists()).toBe(false);
+  it('sums up a session in its row and opens it in full', async () => {
+    addSession(
+      'Extended practice',
+      {
+        checkIn: { before: 2, after: 4, comment: 'Felt easier by the end' },
+        notes: 'Window open',
+      },
+      {
+        inhaleHoldTime: 3,
+        exhaleHoldTime: 2,
+        holds: [hold('EXHALE', 67.6), hold('INHALE', 25), hold('EXHALE', 46)],
+      }
+    );
+    mountJournal();
+    expect(text(rows()[0])).toBe(
+      'Extended practice Today, 6:30 PM · 3m 11s · 1m 8s hold ' +
+        'Felt uncomfortable before. Felt comfortable after. Felt easier by the end Window open'
+    );
+
+    (rows()[0].element as HTMLElement).focus();
+    await rows()[0].trigger('click');
+    await flushPromises();
+    expect(sheet().attributes('aria-modal')).toBe('true');
+    expect(document.activeElement).toBe(page.get('#session-details-title').element);
+    expect(text(page.get('#session-details-title + p'))).toBe('Today, 6:30 PM');
+    expect(text(page.get('.session-totals'))).toBe('Time 3m 11s Breaths 4 Longest hold 1m 8s');
+    expect(details()).toEqual([
+      ['Rhythm', '4s in · 3s hold · 4s out · 2s hold'],
+      ['Inhale hold', '25s'],
+      ['Exhale holds', '1m 8s · 46s'],
+      ['Felt before', 'Uncomfortable'],
+      ['Felt after', 'Comfortable'],
+    ]);
+    expect(page.get('blockquote').text()).toBe('“Felt easier by the end”');
+    expect(notes().element.value).toBe('Window open');
+
+    await button('Done').trigger('click');
+    expect(sheet().exists()).toBe(false);
+    expect(document.activeElement).toBe(rows()[0].element);
   });
 
-  it('counts only completed sessions in the local week and loads the recorded rhythm', async () => {
-    const now = new Date();
-    const earlier = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7);
-    useStorageMock.mockReturnValue({
-      getAllSessions: () => [
-        { ...mockSession, startedAt: now },
-        { ...mockSession, id: 'paused', startedAt: now, status: 'CANCELLED' },
-        { ...mockSession, id: 'older', startedAt: earlier },
-      ],
-      stats: { value: { totalSessions: 2, totalSets: 2, avgHoldTime: 0, maxHoldTime: 0 } },
-    });
-    const wrapper = mount(SessionHistory);
+  it('leaves out holds, feelings and words that a session does not have', async () => {
+    addSession('Simple practice');
+    mountJournal();
+    expect(text(rows()[0])).toBe('Simple practice Today, 6:30 PM · 32s');
+
+    await rows()[0].trigger('click');
+    expect(details()).toEqual([['Rhythm', '4s in · 4s out']]);
+    expect(page.find('blockquote').exists()).toBe(false);
+  });
+
+  it('says when a session did not run to its end', async () => {
+    addSession('Stopped', { status: 'CANCELLED' });
+    addSession('Running', { status: 'IN_PROGRESS', sets: [] });
+    mountJournal();
+    expect(rows().map(text)).toEqual([
+      'Running Today, 6:30 PM · In progress',
+      'Stopped Today, 6:30 PM · 32s · Ended early',
+    ]);
+
+    await rows()[1].trigger('click');
+    expect(text(page.get('#session-details-title + p'))).toBe('Today, 6:30 PM · Ended early');
+  });
+
+  it('counts only completed sessions in the local week', () => {
+    addSession('Older', { startedAt: new Date(2026, 6, 15, 18, 30) });
+    addSession('Stopped', { status: 'CANCELLED' });
+    addSession('Finished');
+    const wrapper = mountJournal();
     expect(wrapper.findAll('.journal-week li')).toHaveLength(7);
     expect(wrapper.findAll('.journal-week li.practiced')).toHaveLength(1);
     expect(wrapper.text()).toContain('1 session completed');
-    await wrapper.get('.journal-repeat').trigger('click');
-    expect(wrapper.emitted('repeat')).toEqual([[mockSession.configSnapshot]]);
   });
 
-  it('shows sessions and opens delete modal', async () => {
-    const deleteSession = vi.fn(() => true);
-    useStorageMock.mockReturnValue({
-      getAllSessions: () => [mockSession],
-      stats: { value: { totalSessions: 1, totalSets: 1, avgHoldTime: 10, maxHoldTime: 20 } },
-      deleteSession,
-    });
-
-    const wrapper = mount(SessionHistory);
-
-    expect(wrapper.text()).toContain('Session History');
-    expect(wrapper.text()).toContain('Quick Practice');
-
-    const deleteBtn = wrapper.get('button[aria-label="Delete session"]');
-
-    await deleteBtn.trigger('click');
-    await wrapper.vm.$nextTick();
-
-    // Modal should appear in document.body
-    expect(document.body.innerHTML).toContain('Delete Session');
-
-    // Confirm delete - find delete button in modal by text
-    const modalDelete = Array.from(document.body.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Delete'
-    );
-    expect(modalDelete).toBeDefined();
-    modalDelete!.click();
-    await wrapper.vm.$nextTick();
-    expect(deleteSession).toHaveBeenCalledExactlyOnceWith('session-1');
-    expect(document.body.innerHTML).not.toContain('Delete Session');
+  it('starts a new user with a practice instead of an empty list', async () => {
+    const wrapper = mountJournal();
+    expect(wrapper.text()).toContain('Your journal starts with one practice');
+    expect(wrapper.find('.journal-week').exists()).toBe(false);
+    expect(wrapper.findAll('button').map((item) => item.text())).toEqual(['Start a practice']);
+    await wrapper.get('button').trigger('click');
+    expect(wrapper.emitted('practice')).toHaveLength(1);
   });
 
-  it('displays extended holds when present', async () => {
-    useStorageMock.mockReturnValue({
-      getAllSessions: () => [mockSessionWithHolds],
-      stats: { value: { totalSessions: 1, totalSets: 1, avgHoldTime: 27.5, maxHoldTime: 30 } },
-      deleteSession: vi.fn(() => true),
-    });
+  it('opens analytics, and practices the recorded rhythm again', async () => {
+    const { configSnapshot } = addSession('Evening', {}, { inhaleTime: 5, exhaleTime: 7 });
+    const wrapper = mountJournal();
+    await button('Analytics').trigger('click');
+    expect(wrapper.emitted('analytics')).toHaveLength(1);
 
-    const wrapper = mount(SessionHistory);
-
-    expect(wrapper.text()).toContain('Extended Hold Practice');
-    expect(wrapper.text()).toContain('4s · 3s · 4s · 2s');
-    expect(wrapper.get('.session-status').get('svg').attributes('aria-hidden')).toBe('true');
-    expect(wrapper.findAll('[data-testid="session-hold"]').map((hold) => hold.text())).toEqual([
-      'Exhale 1m 8s',
-      'Inhale 25s',
-    ]);
-    expect(wrapper.text()).toContain('Extended Holds');
-  });
-
-  it('displays session notes when present', async () => {
-    useStorageMock.mockReturnValue({
-      getAllSessions: () => [mockSessionWithHolds],
-      stats: { value: { totalSessions: 1, totalSets: 1, avgHoldTime: 27.5, maxHoldTime: 30 } },
-      deleteSession: vi.fn(() => true),
-    });
-
-    const wrapper = mount(SessionHistory);
-
-    expect(wrapper.text()).toContain('Great session with improved tolerance');
-    expect(wrapper.text()).toContain('Notes');
-  });
-
-  it('shows empty state when no sessions exist', async () => {
-    useStorageMock.mockReturnValue({
-      getAllSessions: () => [],
-      stats: { value: { totalSessions: 0, totalSets: 0, avgHoldTime: 0, maxHoldTime: 0 } },
-      deleteSession: vi.fn(() => true),
-    });
-
-    const wrapper = mount(SessionHistory);
-
-    expect(wrapper.text()).toContain('No sessions recorded yet');
-  });
-
-  it('displays session details correctly', async () => {
-    useStorageMock.mockReturnValue({
-      getAllSessions: () => [mockSessionWithoutHolds],
-      stats: { value: { totalSessions: 1, totalSets: 1, avgHoldTime: 0, maxHoldTime: 0 } },
-      deleteSession: vi.fn(() => true),
-    });
-
-    const wrapper = mount(SessionHistory);
-
-    // Check session details are displayed
-    expect(wrapper.text()).toContain('Simple Practice');
-    expect(wrapper.text()).toContain('3s · 3s');
-    expect(wrapper.text()).toContain('Completed');
-    expect(wrapper.text()).toContain('5'); // repetitions
-  });
-
-  it('renders submitted check-in values with comfort labels and comment', async () => {
-    useStorageMock.mockReturnValue({
-      getAllSessions: () => [mockSessionWithCheckIn],
-      stats: { value: { totalSessions: 1, totalSets: 1, avgHoldTime: 0, maxHoldTime: 0 } },
-      deleteSession: vi.fn(() => true),
-    });
-
-    const wrapper = mount(SessionHistory);
-
-    expect(wrapper.text()).toContain('Check-In');
-    expect(wrapper.text()).toContain('Uncomfortable');
-    expect(wrapper.text()).toContain('Comfortable');
-    expect(wrapper.text()).toContain('Felt easier by the end');
-  });
-
-  it('renders no check-in section when a session has none', async () => {
-    useStorageMock.mockReturnValue({
-      getAllSessions: () => [mockSessionWithoutHolds],
-      stats: { value: { totalSessions: 1, totalSets: 1, avgHoldTime: 0, maxHoldTime: 0 } },
-      deleteSession: vi.fn(() => true),
-    });
-
-    const wrapper = mount(SessionHistory);
-
-    expect(wrapper.find('[data-testid="session-checkin"]').exists()).toBe(false);
-    expect(wrapper.text()).not.toContain('Check-In');
+    await rows()[0].trigger('click');
+    await notes().setValue('Once more');
+    await button('Practice again').trigger('click');
+    expect(wrapper.emitted('repeat')).toEqual([[configSnapshot]]);
+    expect(storage.getAllSessions()[0].notes).toBe('Once more');
   });
 
   it.each([
-    ['button[aria-label="Delete session"]', 'delete-session-title', 'Delete Session'],
-    ['Clear All', 'clear-sessions-title', 'Clear All Sessions'],
-  ])(
-    'isolates the %s confirmation and restores focus after Escape',
-    async (selector, titleId, title) => {
-      const deleteSession = vi.fn(() => true);
-      const deleteAllSessions = vi.fn();
-      useStorageMock.mockReturnValue({
-        getAllSessions: () => [mockSession],
-        stats: { value: { totalSessions: 1, totalSets: 1, avgHoldTime: 10, maxHoldTime: 20 } },
-        deleteSession,
-        deleteAllSessions,
-      });
-      const wrapper = mount(SessionHistory, { attachTo: document.body });
-      const trigger =
-        selector === 'Clear All'
-          ? wrapper.findAll('button').find((button) => button.text() === selector)
-          : wrapper.get<HTMLButtonElement>(selector);
-      expect(trigger).toBeDefined();
-      trigger!.element.focus();
-      await trigger!.trigger('click');
-      await wrapper.vm.$nextTick();
+    ['Done', () => button('Done').trigger('click')],
+    ['Escape', () => notes().trigger('keydown', { key: 'Escape' })],
+    ['a tap beside it', () => sheet().trigger('click')],
+  ])('saves the notes when %s closes the session', async (_name, close) => {
+    addSession('Evening', { notes: 'First version' });
+    mountJournal();
+    await rows()[0].trigger('click');
+    await notes().setValue('  Slept well  ');
+    await close();
+    expect(sheet().exists()).toBe(false);
+    expect(storage.getAllSessions()[0].notes).toBe('Slept well');
+    expect(rows()[0].text()).toContain('Slept well');
 
-      const page = new DOMWrapper(document.body);
-      const dialogSelector = `[role="alertdialog"][aria-modal="true"][aria-labelledby="${titleId}"]`;
-      const dialog = page.get(dialogSelector);
-      expect(dialog.get(`#${titleId}`).text()).toBe(title);
-      const cancel = dialog.get('button.btn-secondary');
-      expect(cancel.text()).toBe('Cancel');
-      expect(document.activeElement).toBe(cancel.element);
-      expect(trigger!.element.closest('[inert]')).not.toBeNull();
+    await rows()[0].trigger('click');
+    await notes().setValue('');
+    await close();
+    expect(storage.getAllSessions()[0].notes).toBeUndefined();
+    expect(rows()[0].text()).not.toContain('Slept well');
+  });
 
-      await cancel.trigger('keydown', { key: 'Escape' });
-      expect(page.find(dialogSelector).exists()).toBe(false);
-      expect(trigger!.element.closest('[inert]')).toBeNull();
-      expect(document.activeElement).toBe(trigger!.element);
-      expect(deleteSession).not.toHaveBeenCalled();
-      expect(deleteAllSessions).not.toHaveBeenCalled();
-      expect(wrapper.text()).toContain('Quick Practice');
-    }
-  );
+  it('keeps typed notes on screen until they are saved or given up', async () => {
+    addSession('Evening', { notes: 'Before' });
+    mountJournal();
+    await rows()[0].trigger('click');
+    await notes().setValue('After');
+    let allowWrites = failWrites();
+    await button('Done').trigger('click');
+    expect(page.get('.task-actions [role="alert"]').text()).toContain('could not be saved');
+    expect(notes().element.value).toBe('After');
+    allowWrites();
+    await button('Try again').trigger('click');
+    expect(sheet().exists()).toBe(false);
+    expect(storage.getAllSessions()[0].notes).toBe('After');
 
-  it.each([
-    ['Delete session', 'deleteSession', 'Delete', 'could not be deleted'],
-    ['Clear All', 'deleteAllSessions', 'Clear All', 'could not be cleared'],
-  ])(
-    'keeps a failed "%s" open with an explanation until it works',
-    async (opener, operation, confirm, message) => {
-      const remove = vi.fn().mockImplementationOnce(() => {
-        throw new Error('Storage blocked');
-      });
-      useStorageMock.mockReturnValue({
-        getAllSessions: () => [mockSession],
-        stats: { value: { totalSessions: 1, totalSets: 1, avgHoldTime: 0, maxHoldTime: 0 } },
-        [operation]: remove,
-      });
-      const wrapper = mount(SessionHistory, { attachTo: document.body });
-      await wrapper
-        .findAll('button')
-        .find((button) => [button.text(), button.attributes('aria-label')].includes(opener))!
-        .trigger('click');
-      const page = new DOMWrapper(document.body);
-      const confirmButton = () =>
-        page
-          .get('[role="alertdialog"]')
-          .findAll('button')
-          .find((button) => button.text() === confirm)!;
+    await rows()[0].trigger('click');
+    await notes().setValue('Never saved');
+    allowWrites = failWrites();
+    await button('Done').trigger('click');
+    await button('Close without saving').trigger('click');
+    allowWrites();
+    expect(sheet().exists()).toBe(false);
+    expect(storage.getAllSessions()[0].notes).toBe('After');
+  });
 
-      await confirmButton().trigger('click');
-      expect(page.get('[role="alertdialog"] [role="alert"]').text()).toContain(message);
+  it('does not replace notes that changed in another window', async () => {
+    const { id } = addSession('Evening', { notes: 'Before' });
+    mountJournal();
+    await rows()[0].trigger('click');
+    await notes().setValue('Typed here');
+    storage.updateSession(id!, { notes: 'Typed elsewhere' });
+    await button('Done').trigger('click');
+    expect(page.get('[role="alert"]').text()).toContain('changed in another window');
+    expect(notes().element.value).toBe('Typed here');
+    expect(storage.getAllSessions()[0].notes).toBe('Typed elsewhere');
+  });
 
-      await confirmButton().trigger('click');
-      expect(remove).toHaveBeenCalledTimes(2);
-      expect(page.find('[role="alertdialog"]').exists()).toBe(false);
-    }
-  );
-
-  it('continues from the next session after one is deleted', async () => {
-    const sessions = ref(['a', 'b', 'c'].map((id) => ({ ...mockSession, id })));
-    useStorageMock.mockReturnValue({
-      getAllSessions: () => sessions.value,
-      stats: { value: { totalSessions: 3, totalSets: 3, avgHoldTime: 0, maxHoldTime: 0 } },
-      deleteSession: (id: string) => {
-        sessions.value = sessions.value.filter((session) => session.id !== id);
-      },
-    });
-    const wrapper = mount(SessionHistory, { attachTo: document.body });
-    const cards = () => wrapper.findAll('[data-testid="session-card"]');
+  it('asks before deleting a session, then continues from the next one', async () => {
+    addSession('Third');
+    addSession('Second');
+    addSession('First');
+    mountJournal();
     const remove = async (index: number) => {
-      await cards()[index].get('[aria-label="Delete session"]').trigger('click');
-      await new DOMWrapper(document.body).get('[role="alertdialog"] .btn-danger').trigger('click');
+      await rows()[index].trigger('click');
+      await button('Delete session').trigger('click');
+      await button('Delete').trigger('click');
       await flushPromises();
     };
-    const [, second, third] = cards().map((card) => card.element);
+
+    await rows()[0].trigger('click');
+    await flushPromises();
+    await button('Delete session').trigger('click');
+    await flushPromises();
+    expect(document.activeElement).toBe(button('Keep').element);
+    await button('Keep').trigger('keydown', { key: 'Escape' });
+    await flushPromises();
+    expect(button('Done')).toBeDefined();
+    expect(document.activeElement).toBe(page.get('#session-details-title').element);
+    await button('Done').trigger('click');
+    expect(rowNames()).toEqual(['First', 'Second', 'Third']);
 
     await remove(0);
-    expect(document.activeElement).toBe(second);
-
+    expect(rowNames()).toEqual(['Second', 'Third']);
+    expect(document.activeElement).toBe(rows()[0].element);
     await remove(1);
-    expect(third.isConnected).toBe(false);
-    expect(document.activeElement).toBe(second);
+    expect(document.activeElement).toBe(rows()[0].element);
+    await remove(0);
+    expect(storage.getAllSessions()).toEqual([]);
+    expect(document.activeElement).toBe(page.get('h2').element);
+  });
+
+  it('isolates the question before clearing and returns focus when it is cancelled', async () => {
+    addSession('Evening');
+    const wrapper = mountJournal();
+    const trigger = button('Clear journal');
+    trigger.element.focus();
+    await trigger.trigger('click');
+    await flushPromises();
+    const dialog = page.get('[role="alertdialog"][aria-modal="true"]');
+    expect(page.get(`#${dialog.attributes('aria-labelledby')}`).text()).toBe('Clear your journal?');
+    expect(page.get(`#${dialog.attributes('aria-describedby')}`).text()).toContain(
+      'your only session and its notes'
+    );
+    expect(document.activeElement).toBe(button('Cancel').element);
+    expect(trigger.element.closest('[inert]')).not.toBeNull();
+
+    await button('Cancel').trigger('keydown', { key: 'Escape' });
+    expect(page.find('[role="alertdialog"]').exists()).toBe(false);
+    expect(trigger.element.closest('[inert]')).toBeNull();
+    expect(document.activeElement).toBe(trigger.element);
+    expect(wrapper.text()).toContain('Evening');
+  });
+
+  it('explains a failed delete or clear until it works', async () => {
+    addSession('Second');
+    addSession('First');
+    mountJournal();
+    await rows()[0].trigger('click');
+    await button('Delete session').trigger('click');
+    let allowWrites = failWrites();
+    await button('Delete').trigger('click');
+    expect(page.get('[role="alert"]').text()).toContain('could not be deleted');
+    allowWrites();
+    await button('Delete').trigger('click');
+    await flushPromises();
+    expect(rowNames()).toEqual(['Second']);
+
+    addSession('First');
+    await flushPromises();
+    await button('Clear journal').trigger('click');
+    const dialog = page.get('[role="alertdialog"]');
+    expect(text(dialog)).toContain('all 2 sessions and their notes');
+    allowWrites = failWrites();
+    await dialog.get('.btn-danger').trigger('click');
+    expect(dialog.get('[role="alert"]').text()).toContain('could not be cleared');
+    allowWrites();
+    await dialog.get('.btn-danger').trigger('click');
+    expect(page.find('[role="alertdialog"]').exists()).toBe(false);
+    expect(storage.getAllSessions()).toEqual([]);
+  });
+
+  it('offers search and routines once the list is long enough to need them', async () => {
+    for (const name of ['Evening', 'Morning', 'Morning', 'Morning']) addSession(name);
+    addSession('Evening', { checkIn: { after: 4, comment: 'Calmer than usual' } });
+    const wrapper = mountJournal();
+    expect(wrapper.find('.journal-tools').exists()).toBe(false);
+
+    addSession('Morning', { notes: 'Slept badly' });
+    await flushPromises();
+    const search = wrapper.get('[aria-label="Search journal"]');
+    const routine = wrapper.get<HTMLSelectElement>('[aria-label="Filter by routine"]');
+    await search.setValue('CALMER');
+    expect(rowNames()).toEqual(['Evening']);
+    await search.setValue('slept');
+    expect(rowNames()).toEqual(['Morning']);
+    await search.setValue('even');
+    expect(rowNames()).toEqual(['Evening', 'Evening']);
+    expect(wrapper.get('[role="status"]').text()).toBe('2 found');
+    // Clearing everything is not offered next to a part of the list.
+    expect(button('Clear journal')).toBeUndefined();
+
+    await routine.setValue('Morning');
+    expect(wrapper.text()).toContain('No matching sessions');
+    await button('Show all sessions').trigger('click');
+    expect(rows()).toHaveLength(6);
+    expect(routine.element.value).toBe('');
+
+    // A filter that is in use stays, even when its last session goes.
+    await routine.setValue('Evening');
+    for (const session of storage.getAllSessions().slice(1, 3)) storage.deleteSession(session.id!);
+    await flushPromises();
+    expect(wrapper.find('.journal-tools').exists()).toBe(true);
+    expect(rowNames()).toEqual(['Evening']);
+    storage.deleteSession(storage.getAllSessions().at(-1)!.id!);
+    await flushPromises();
+    expect(rowNames()).toEqual(['Morning', 'Morning', 'Morning']);
   });
 
   it('opens a long history in pages and moves focus to each newly shown page', async () => {
-    const sessions = Array.from({ length: 120 }, (_, index) => ({
-      ...mockSession,
-      id: `session-${index}`,
-      configSnapshot: { ...mockSession.configSnapshot, name: `Practice ${index}` },
-    }));
-    useStorageMock.mockReturnValue({
-      getAllSessions: () => sessions,
-      stats: { value: { totalSessions: 120, totalSets: 0, avgHoldTime: 0, maxHoldTime: 0 } },
-    });
-    const wrapper = mount(SessionHistory, { attachTo: document.body });
-    const cards = () => wrapper.findAll('[data-testid="session-card"]');
+    for (let number = 1; number <= 120; number++) addSession(`Practice ${number}`);
+    const wrapper = mountJournal();
     const more = () => wrapper.find('[data-testid="show-more-sessions"]');
-    expect(cards()).toHaveLength(50);
+    expect(rows()).toHaveLength(50);
     expect(more().text()).toContain('Show 50 more');
     expect(wrapper.text()).toContain('Showing 50 of 120');
 
     await more().trigger('click');
-    expect(cards()).toHaveLength(100);
-    expect(document.activeElement).toBe(cards()[50].element);
+    await flushPromises();
+    expect(rows()).toHaveLength(100);
+    expect(document.activeElement).toBe(rows()[50].element);
     expect(more().text()).toContain('Show 20 more');
 
     await more().trigger('click');
-    expect(cards()).toHaveLength(120);
-    expect(cards()[119].text()).toContain('Practice 119');
-    expect(document.activeElement).toBe(cards()[100].element);
+    await flushPromises();
+    expect(rows()).toHaveLength(120);
+    expect(rowNames()[119]).toBe('Practice 1');
+    expect(document.activeElement).toBe(rows()[100].element);
     expect(more().exists()).toBe(false);
-  });
-
-  it('renders readable completed, cancelled, and in-progress states', () => {
-    useStorageMock.mockReturnValue({
-      getAllSessions: () => [
-        mockSession,
-        { ...mockSessionWithHolds, status: 'CANCELLED' },
-        { ...mockSessionWithoutHolds, status: 'IN_PROGRESS' },
-      ],
-      stats: { value: { totalSessions: 1, totalSets: 1, avgHoldTime: 0, maxHoldTime: 0 } },
-    });
-
-    const wrapper = mount(SessionHistory);
-    const statuses = wrapper.findAll('span.rounded-full.text-xs');
-    expect(statuses.map((badge) => badge.text())).toEqual([
-      'Completed',
-      'Cancelled',
-      'In progress',
-    ]);
-    expect(statuses[1].attributes('data-status')).toBe('CANCELLED');
-    expect(statuses[1].classes()).toContain('session-status');
   });
 });

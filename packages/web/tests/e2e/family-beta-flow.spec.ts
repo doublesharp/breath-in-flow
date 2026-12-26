@@ -128,15 +128,17 @@ test('first recommended session completes, saves its check-in, and returns to Pr
   await expect(card).toContainText('Steady and comfortable');
   await expect(page.getByText('1 session completed')).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('journal.png'), animations: 'disabled' });
-  await card.getByRole('button', { name: 'Add notes' }).click();
-  await page.getByLabel('Notes', { exact: true }).fill('Morning light');
-  await page.getByRole('button', { name: 'Save notes' }).click();
+  await card.click();
+  const details = page.getByRole('dialog', { name: 'Coherent Breathing' });
+  await details.getByLabel('Notes', { exact: true }).fill('Morning light');
+  await page.screenshot({
+    path: testInfo.outputPath('journal-session.png'),
+    animations: 'disabled',
+  });
+  await details.getByRole('button', { name: 'Done' }).click();
   await expect(card).toContainText('Morning light');
-  await page.getByLabel('Search journal').fill('absent text');
-  await expect(card).toHaveCount(0);
-  await page.getByLabel('Search journal').fill('MORNING');
-  await expect(card).toBeVisible();
-  await card.getByRole('button', { name: 'Repeat Coherent Breathing' }).click();
+  await card.click();
+  await details.getByRole('button', { name: 'Practice again' }).click();
   await expect(page.getByTestId('practice-panel')).toContainText('6 reps');
   await page.getByTestId('repeat-last').click();
   const repeatCheckIn = page.getByRole('dialog', { name: 'How do you feel right now?' });

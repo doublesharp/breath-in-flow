@@ -95,6 +95,7 @@ import { ref, computed, watch, onMounted } from 'vue';
 import { MAX_CHECK_IN_COMMENT_LENGTH, type FeelingScore } from '@breath-in-flow/shared';
 import FlowIcon from './FlowIcon.vue';
 import { useModalIsolation } from '../composables/useModalIsolation';
+import { feelings } from '../utils/feelings';
 
 const props = defineProps<{
   open: boolean;
@@ -111,13 +112,7 @@ const emit = defineEmits<{
   'update:skipEveryTime': [value: boolean];
 }>();
 
-const options: Array<{ score: FeelingScore; icon: string; label: string }> = [
-  { score: 1, icon: 'angry', label: 'Very uncomfortable' },
-  { score: 2, icon: 'frown', label: 'Uncomfortable' },
-  { score: 3, icon: 'meh', label: 'Neutral' },
-  { score: 4, icon: 'smile', label: 'Comfortable' },
-  { score: 5, icon: 'laugh', label: 'Very comfortable' },
-];
+const options = ([1, 2, 3, 4, 5] as const).map((score) => ({ score, ...feelings[score] }));
 
 const selectedScore = ref<FeelingScore | null>(props.initialScore ?? null);
 const comment = ref('');

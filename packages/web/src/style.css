@@ -1087,25 +1087,6 @@ textarea:focus-visible {
   transform: translateX(4px);
 }
 
-/* Shared dashboard summaries */
-.stat-card {
-  @apply rounded-xl p-3 sm:p-4 text-center;
-  background: var(--surface-inset);
-  border: 1px solid var(--line-subtle);
-}
-
-.session-status {
-  @apply border-sand/45 bg-sand/18 text-[#f3e5c5];
-}
-
-.session-status[data-status='COMPLETED'] {
-  @apply border-sage/45 bg-sage/15 text-[#d7ebd9];
-}
-
-.session-status[data-status='CANCELLED'] {
-  @apply border-[#e38c74]/60 bg-[#c26a4f]/22 text-[#fbd0c4];
-}
-
 /* Progress indicator */
 .progress-ring {
   transition: stroke-dashoffset 0.1s linear;

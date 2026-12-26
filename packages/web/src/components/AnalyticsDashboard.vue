@@ -33,23 +33,6 @@
     </section>
 
     <component :is="WearableInsights" v-if="WearableInsights" />
-
-    <section v-if="recentSessions.length" class="recent-sessions">
-      <h3 class="flow-kicker">Recent sessions</h3>
-      <ul>
-        <li v-for="session in recentSessions" :key="session.id" class="journal-entry">
-          <div>
-            <p class="font-semibold text-primary wrap-anywhere">{{ session.configSnapshot.name }}</p>
-            <p class="text-sm text-muted">{{ formatSessionDate(session.startedAt) }}</p>
-            <SessionStatusBadge v-if="session.status !== 'COMPLETED'" :status="session.status" />
-          </div>
-          <div class="journal-pattern">
-            <span>{{ formatSessionPattern(session.configSnapshot) }}</span>
-            <span>{{ session.completedSets }} {{ session.completedSets === 1 ? 'set' : 'sets' }}</span>
-          </div>
-        </li>
-      </ul>
-    </section>
   </div>
 </template>
 
@@ -57,10 +40,8 @@
 import { computed, defineAsyncComponent, ref } from 'vue';
 import { differenceInCalendarWeeks, startOfWeek, subWeeks } from 'date-fns';
 import { useStorage } from '../composables';
-import { formatSessionDate, formatSessionPattern } from '../utils/practiceSummary';
 import FlowIcon from './FlowIcon.vue';
 import PracticeTotals from './PracticeTotals.vue';
-import SessionStatusBadge from './SessionStatusBadge.vue';
 import HoldTimeChart from './charts/HoldTimeChart.vue';
 import SessionsPerWeekChart from './charts/SessionsPerWeekChart.vue';
 
@@ -79,9 +60,7 @@ const RANGES = [
 const MONDAY = { weekStartsOn: 1 } as const;
 
 const { getAllSessions, stats } = useStorage();
-const sessions = computed(() => getAllSessions());
-const recentSessions = computed(() => sessions.value.slice(0, 5));
-const completedSessions = computed(() => sessions.value.filter(({ status }) => status === 'COMPLETED'));
+const completedSessions = computed(() => getAllSessions().filter(({ status }) => status === 'COMPLETED'));
 
 // A range is only offered once there is history the shorter ones leave out.
 const ranges = computed(() => {
