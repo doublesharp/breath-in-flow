@@ -21,7 +21,7 @@ const { keepAwakeMock, allowSleepMock, addAppListener, removeAppListener, isNati
   }));
 
 vi.mock('@capacitor/core', () => ({
-  Capacitor: { isNativePlatform },
+  Capacitor: { isNativePlatform, getPlatform: () => 'ios' },
 }));
 
 vi.mock('@capacitor/app', () => ({

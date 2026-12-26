@@ -2,7 +2,7 @@
 
 Publish `packages/web/public/privacy.html` at `https://breathinflow.doublesharp.com/privacy.html` before entering either store’s privacy policy URL. Verify that it opens over HTTPS without a login and that the bundled copy opens from **Help & Guide → Data → Read the privacy policy**.
 
-For a future store build, review the final privacy disclosures against the shipped settings. Daily local notifications request permission when someone sets a reminder. Optional release checks contact GitHub. Confirm any external requests and the linked privacy policy match the build before submission.
+For a future store build, review the final privacy disclosures against the shipped settings. Daily local notifications request permission when someone sets a reminder. `pnpm build:ios` and `pnpm android:aab` leave out the optional GitHub release checks, because store copies update through their store. Confirm any external requests and the linked privacy policy match the build before submission.
 
 ## Apple App Store Connect
 
@@ -45,17 +45,16 @@ keyAlias=breath-in-flow-upload
 keyPassword=YOUR_KEY_PASSWORD
 ```
 
-Alternatively, set `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` in the build environment through your secret store. Gradle prefers a complete environment set over the properties file. With neither set complete, the release bundle is unsigned and debug builds use the usual debug key.
+Alternatively, set `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` in the build environment through your secret store. Gradle prefers a complete environment set over the properties file. With neither set complete, the bundle build stops and debug builds use the usual debug key.
 
-Install the workspace dependencies and configure the Android SDK and JDK. For an update, set `ORG_GRADLE_PROJECT_appVersionCode` to a value above the last Play upload and `ORG_GRADLE_PROJECT_appVersionName` to the release version. Run from the repository root:
+Install the workspace dependencies and configure the Android SDK and JDK. The version name and code come from the [release version](../CONTRIBUTING.md#release-versions), and Play requires each upload to raise it. Run from the repository root:
 
 ```sh
-pnpm --filter @breath-in-flow/shared build
 pnpm android:aab
-jarsigner -verify -verbose -certs packages/web/android/app/build/outputs/bundle/release/app-release.aab
+jarsigner -verify -verbose -certs dist/android/breath-in-flow-*.aab
 ```
 
-Confirm that verification reports a signed bundle and that the signer matches the upload certificate registered in Play Console. Upload the `.aab` to an internal testing release first. [Android command-line builds](https://developer.android.com/build/building-cmdline)
+The build stops if the bundle is unsigned. Confirm that the signer matches the upload certificate registered in Play Console. Upload the `.aab` to an internal testing release first. [Android command-line builds](https://developer.android.com/build/building-cmdline)
 
 ## Physical-device QA
 

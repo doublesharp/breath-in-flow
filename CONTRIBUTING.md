@@ -115,6 +115,7 @@ The app stores routines and sessions in localStorage, and measurements in Indexe
 | -------------------- | ---------------------------------------------- |
 | `pnpm build:web`     | Static site in `dist/web/`                     |
 | `pnpm build:android` | Debug-signed APK in `dist/android/`            |
+| `pnpm android:aab`   | Signed Google Play bundle in `dist/android/`   |
 | `pnpm build:ios`     | Built web assets synced into the Xcode project |
 | `pnpm build:mac`     | DMG and ZIP in `dist/mac/`                     |
 | `pnpm build:win`     | Installer and portable EXE in `dist/win/`      |
@@ -133,6 +134,10 @@ public site on the latest regular release.
 For compatible direct updates, keep a dedicated signing key with a recoverable private backup. The same key must sign each APK. A Google Play account is optional for GitHub distribution. To build locally, follow the [Android signing setup](docs/APP_STORE_COMPLIANCE.md) and run `pnpm build:android:release`. The build verifies the APK before copying it into `dist/android/`.
 
 For CI, configure the repository secrets `ANDROID_KEYSTORE_BASE64` (the base64-encoded keystore), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`. Set the repository variable `ANDROID_SIGNING_MODE` to `signed` and test a manual run before tagging. Keep that variable set for future releases. A missing credential or invalid signature stops a signed build. Never commit the keystore or passwords.
+
+### Store builds
+
+`pnpm android:aab` and `pnpm build:ios` set `VITE_DISTRIBUTION=store`, which removes the GitHub update checks and download links. Store copies update through the App Store or Google Play. See [store submission](docs/APP_STORE_COMPLIANCE.md) for signing, disclosures, and device checks.
 
 ### Release versions
 

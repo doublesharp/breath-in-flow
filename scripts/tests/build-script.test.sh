@@ -45,7 +45,11 @@ if [[ "${1:-}" == "build" ]]; then
   mkdir -p "$fixture_root/packages/web/dist/assets"
   printf '<script type="module" src="/assets/current.js"></script>\n' \
     > "$fixture_root/packages/web/dist/index.html"
-  printf 'current web bundle\n' > "$fixture_root/packages/web/dist/assets/current.js"
+  if [[ "${VITE_DISTRIBUTION:-}" == store && "${BUILD_TEST_IGNORE_DISTRIBUTION:-0}" != 1 ]]; then
+    printf 'store web bundle\n' > "$fixture_root/packages/web/dist/assets/current.js"
+  else
+    printf 'current web bundle checks api.github.com\n' > "$fixture_root/packages/web/dist/assets/current.js"
+  fi
 fi
 
 if [[ "${1:-}" == "exec" && "${2:-}" == "cap" && "${3:-}" == "sync" && "${4:-}" == "android" ]]; then
@@ -86,6 +90,12 @@ set -euo pipefail
 fixture_root="$(cd "$(dirname "$0")/../../.." && pwd)"
 printf '%s|%s\n' "$PWD" "$*" >> "$fixture_root/command.log"
 variant=debug
+if [[ "$1" == bundleRelease ]]; then
+  [[ "$*" == *"-PrequireReleaseSigning=true"* ]] || exit 2
+  mkdir -p "$PWD/app/build/outputs/bundle/release"
+  printf 'bundle\n' > "$PWD/app/build/outputs/bundle/release/app-release.aab"
+  exit
+fi
 if [[ "$1" == assembleRelease ]]; then
   [[ "$*" == *"-PrequireReleaseSigning=true"* ]] || exit 2
   variant=release
@@ -193,6 +203,37 @@ SIGNER
       fail 'Signed build copied the wrong APK'
     if FAIL_SIGNATURE=1 "$fixture/scripts/build.sh" android-release >/dev/null 2>&1; then
       fail 'Invalid APK signature accepted'
+    fi
+  )
+}
+
+test_signed_play_bundle() {
+  local fixture jdk
+  fixture="$(create_fixture play-bundle 0.0.3 0.0.3)"
+  jdk="$fixture/jdk"
+  mkdir -p "$jdk/bin"
+  # jarsigner exits successfully for an unsigned archive, so only its report counts.
+  cat > "$jdk/bin/jarsigner" <<'SIGNER'
+#!/usr/bin/env bash
+[[ "$1" == -verify && "$(cat "$2")" == bundle ]] || exit 1
+if [[ -n "${FAIL_SIGNATURE:-}" ]]; then echo 'jar is unsigned.'; else echo 'jar verified.'; fi
+SIGNER
+  chmod +x "$jdk/bin/jarsigner"
+  (
+    export ANDROID_HOME="$fixture/android-sdk" JAVA_HOME="$jdk" PATH="$fixture/test-bin:$PATH"
+    "$fixture/scripts/build.sh" android >/dev/null
+    "$fixture/scripts/build.sh" android-bundle >/dev/null
+    [[ "$(cat "$fixture/dist/android/breath-in-flow-0.0.3.aab")" == bundle ]] ||
+      fail 'Play bundle was not copied to dist/android'
+    [[ -f "$fixture/dist/android/breath-in-flow-0.0.3.apk" ]] ||
+      fail 'Building a Play bundle removed the APK'
+    rg -q 'bundleRelease .*-PappVersionName=0\.0\.3 -PappVersionCode=3' "$fixture/command.log" ||
+      fail 'Play bundle did not receive package-derived version metadata'
+    if FAIL_SIGNATURE=1 "$fixture/scripts/build.sh" android-bundle >/dev/null 2>&1; then
+      fail 'Unsigned Play bundle accepted'
+    fi
+    if BUILD_TEST_IGNORE_DISTRIBUTION=1 "$fixture/scripts/build.sh" android-bundle >/dev/null 2>&1; then
+      fail 'Play bundle accepted a web build that checks GitHub for updates'
     fi
   )
 }
@@ -334,6 +375,7 @@ case "${1:-all}" in
     test_android_build_orders_and_versions_release_inputs
     test_android_build_rejects_stale_native_assets
     test_signed_android_build
+    test_signed_play_bundle
     ;;
   workspace-order)
     test_workspace_build_orders_shared_before_web
@@ -354,6 +396,7 @@ case "${1:-all}" in
     test_android_build_orders_and_versions_release_inputs
     test_android_build_rejects_stale_native_assets
     test_signed_android_build
+    test_signed_play_bundle
     test_workspace_build_orders_shared_before_web
     test_desktop_builds_prepare_shared
     test_electron_mode_selects_native_build

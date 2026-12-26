@@ -135,6 +135,16 @@ verify_native_web_assets() {
     print_success "$platform native web assets match the current web build"
 }
 
+# Store copies update through the store, so they must not carry the GitHub checks.
+build_store_web() {
+    cd "$ROOT_DIR"
+    VITE_DISTRIBUTION=store pnpm build
+    if grep -rq 'api\.github\.com' "$WEB_DIR/dist"; then
+        print_error "The store build still checks GitHub for updates"
+        return 1
+    fi
+}
+
 # Ensure Java and Android SDK are available for Android builds
 setup_android_env() {
     if [[ -z "$JAVA_HOME" ]]; then
@@ -266,9 +276,10 @@ build_linux() {
     print_success "Linux app built and copied to dist/linux/"
 }
 
-# Build Android APK
+# Build an Android APK, or the App Bundle that Google Play requires
 build_android() {
-    print_header "Building Android APK ($APP_NAME)"
+    local variant="${1:-debug}"
+    print_header "Building Android $variant ($APP_NAME)"
     
     setup_android_env
     
@@ -277,26 +288,36 @@ build_android() {
         return 1
     fi
     
-    cd "$ROOT_DIR"
-    pnpm build
+    if [[ "$variant" == bundle ]]; then
+        build_store_web
+    else
+        cd "$ROOT_DIR"
+        pnpm build
+    fi
     cd "$WEB_DIR"
     pnpm exec cap sync android
     verify_native_web_assets android
     
     cd "$WEB_DIR/android"
-    local variant="${1:-debug}"
     local -a gradle_args=(assembleDebug)
     if [[ "$variant" == release ]]; then
         gradle_args=(assembleRelease -PrequireReleaseSigning=true --no-daemon)
+    elif [[ "$variant" == bundle ]]; then
+        gradle_args=(bundleRelease -PrequireReleaseSigning=true --no-daemon)
     fi
     if [[ -n "${COMPUTE_JOBS:-}" ]]; then
         gradle_args+=("--max-workers=$COMPUTE_JOBS")
     fi
-    local apk_path="$WEB_DIR/android/app/build/outputs/apk/$variant/app-$variant.apk"
     ./gradlew "${gradle_args[@]}" \
         -PappVersionName="$VERSION" \
         -PappVersionCode="$VERSION_CODE"
 
+    if [[ "$variant" == bundle ]]; then
+        collect_play_bundle
+        return
+    fi
+
+    local apk_path="$WEB_DIR/android/app/build/outputs/apk/$variant/app-$variant.apk"
     if [[ ! -f "$apk_path" ]]; then
         print_error "Android $variant APK was not produced: $apk_path"
         return 1
@@ -320,6 +341,25 @@ build_android() {
     print_success "Android APK built and copied to dist/android/"
 }
 
+collect_play_bundle() {
+    local bundle_path="$WEB_DIR/android/app/build/outputs/bundle/release/app-release.aab"
+    if [[ ! -f "$bundle_path" ]]; then
+        print_error "Android App Bundle was not produced: $bundle_path"
+        return 1
+    fi
+    # jarsigner also succeeds for unsigned archives, so read its report.
+    local report
+    report="$("${JAVA_HOME:+$JAVA_HOME/bin/}jarsigner" -verify "$bundle_path")"
+    if [[ "$report" != *"jar verified"* ]]; then
+        print_error "Android App Bundle is not signed"
+        return 1
+    fi
+
+    rm -f -- "$DIST_DIR/android/"*.aab
+    cp -f -- "$bundle_path" "$DIST_DIR/android/$APP_NAME_SLUG-$VERSION.aab"
+    print_success "Google Play bundle built and copied to dist/android/"
+}
+
 # Build iOS (requires Xcode on macOS)
 build_ios() {
     print_header "Building iOS App ($APP_NAME)"
@@ -329,8 +369,7 @@ build_ios() {
         return 1
     fi
     
-    cd "$ROOT_DIR"
-    pnpm build
+    build_store_web
     cd "$WEB_DIR"
     pnpm exec cap sync ios
     verify_native_web_assets ios
@@ -431,6 +470,7 @@ usage() {
     echo "  linux     Build Linux app"
     echo "  android   Build a development APK"
     echo "  android-release   Build and verify a signed APK"
+    echo "  android-bundle    Build and verify a signed Google Play bundle"
     echo "  ios       Sync iOS project (requires Xcode for archive)"
     echo "  desktop   Build all desktop platforms (mac, win, linux)"
     echo "  mobile    Build all mobile platforms (android, ios)"
@@ -471,6 +511,10 @@ case "${1:-all}" in
     android-release)
         setup_dist
         build_android release
+        ;;
+    android-bundle)
+        setup_dist
+        build_android bundle
         ;;
     ios)
         setup_dist

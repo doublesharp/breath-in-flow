@@ -1,8 +1,16 @@
 import { computed, ref } from 'vue';
+import { Capacitor } from '@capacitor/core';
 import { AppConfig } from '@breath-in-flow/shared';
 import { UPDATE_SETTINGS_KEY } from '@/constants/storageKeys';
 
-export const downloadsUrl = 'https://github.com/doublesharp/breath-in-flow/releases/latest';
+// App Store and Google Play copies update through their store. Builds made for a
+// store set VITE_DISTRIBUTION, which also drops the GitHub code from the bundle.
+export const selfDistributed =
+  import.meta.env.VITE_DISTRIBUTION !== 'store' && Capacitor.getPlatform() !== 'ios';
+
+export const downloadsUrl = selfDistributed
+  ? 'https://github.com/doublesharp/breath-in-flow/releases/latest'
+  : '';
 const releasesApi = 'https://api.github.com/repos/doublesharp/breath-in-flow/releases/latest';
 const day = 86_400_000;
 
@@ -44,7 +52,7 @@ const checking = ref(false);
 const error = ref('');
 const available = computed(() => !!latest.value && newer(latest.value));
 const showNotice = computed(
-  () => enabled.value && available.value && latest.value !== dismissed.value
+  () => selfDistributed && enabled.value && available.value && latest.value !== dismissed.value
 );
 let checked = stored?.checked ?? 0;
 let request: AbortController | undefined;
@@ -104,6 +112,7 @@ function setEnabled(value: boolean) {
 }
 
 async function check(automatic = false) {
+  if (!selfDistributed) return;
   const elapsed = Date.now() - checked;
   if (automatic && (!enabled.value || (checked && elapsed >= 0 && elapsed < day))) return;
   if (automatic && typeof navigator !== 'undefined' && navigator.onLine === false) return;

@@ -100,7 +100,7 @@
       <p v-if="goalError" data-testid="goal-error" role="alert" class="mt-2 text-sm text-danger">{{ goalError }}</p>
     </div>
 
-    <section class="help-card" aria-labelledby="updates-title">
+    <section v-if="selfDistributed" class="help-card" aria-labelledby="updates-title">
       <h4 class="help-card-title" id="updates-title">App updates</h4>
       <p class="text-sm text-secondary">{{ AppConfig.appName }} {{ AppConfig.version }}</p>
       <label class="flex items-center gap-3 min-h-11 cursor-pointer">
@@ -135,8 +135,8 @@
     <section class="help-card" aria-labelledby="privacy-wellness-title">
       <h4 id="privacy-wellness-title" class="help-card-title">Privacy &amp; Wellness</h4>
       <p class="text-sm text-secondary">
-        Sessions, presets, preferences, and optional pulse readings stay on this device in localStorage and IndexedDB.
-        Breath in Flow has no accounts, cloud sync, analytics, or ads.
+        Sessions, presets, preferences, and optional pulse readings stay on this device. Breath in Flow has no accounts,
+        cloud sync, analytics, or ads.
       </p>
       <a
         :href="privacyPolicyUrl"
@@ -300,7 +300,7 @@ import FlowIcon from './FlowIcon.vue';
 import { computed, ref } from 'vue';
 import { Capacitor } from '@capacitor/core';
 import { AppConfig, type UserGoal } from '@breath-in-flow/shared';
-import { clearUpdateSettings, downloadsUrl, useReleaseUpdates } from '@/composables/useReleaseUpdates';
+import { clearUpdateSettings, downloadsUrl, selfDistributed, useReleaseUpdates } from '@/composables/useReleaseUpdates';
 import { usePreferences } from '@/composables/usePreferences';
 import { useHrvStorage } from '@/composables/useHrvStorage';
 import { useStorage } from '@/composables/useStorage';

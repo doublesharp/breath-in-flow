@@ -30,7 +30,7 @@ vi.mock('@capacitor/app', () => ({
 }));
 
 vi.mock('@capacitor/core', () => ({
-  Capacitor: { isNativePlatform: () => true },
+  Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android' },
 }));
 
 const childStubs = {

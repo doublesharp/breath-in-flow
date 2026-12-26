@@ -123,13 +123,30 @@ describe('DataSupportSettings.vue', () => {
     backupServiceMock.parseBackupFile.mockResolvedValue(parsedBackupFixture());
   });
 
+  it('offers GitHub downloads only in copies distributed outside the app stores', async () => {
+    expect(mount(DataSupportSettings).find('#updates-title').exists()).toBe(true);
+
+    vi.stubEnv('VITE_DISTRIBUTION', 'store');
+    vi.resetModules();
+    try {
+      const { default: StoreSettings } =
+        await import('../../src/components/DataSupportSettings.vue');
+      const wrapper = mount(StoreSettings);
+      expect(wrapper.find('#updates-title').exists()).toBe(false);
+      expect(wrapper.html()).not.toContain('github.com');
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
+  });
+
   it('links to the privacy policy and explains on-device storage and breath-hold safety', () => {
     const wrapper = mount(DataSupportSettings);
     expect(wrapper.get('a[href="/privacy.html"]').attributes()).toMatchObject({
       target: '_blank',
       rel: 'noopener noreferrer',
     });
-    expect(wrapper.text()).toContain('localStorage and IndexedDB');
+    expect(wrapper.text()).toContain('stay on this device');
     expect(wrapper.text()).toContain('while driving');
   });
 

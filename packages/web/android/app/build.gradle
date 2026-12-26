@@ -20,7 +20,7 @@ if (!releaseSigning.values().every { it }) {
 }
 def hasReleaseSigning = releaseSigning.values().every { it }
 if (project.hasProperty('requireReleaseSigning') && !hasReleaseSigning) {
-    throw new GradleException("A signed release APK requires a keystore, alias, and both passwords.")
+    throw new GradleException("A signed release requires a keystore, alias, and both passwords.")
 }
 
 android {

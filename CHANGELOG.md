@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- App Store and Google Play builds update through their store and leave out the GitHub update checks and download links.
+
 ## 0.2.1
 
 - Sunrise icons and matching dialogs carry the new design through Practice, Help, Routines, Journal, and Pulse. Dialogs scroll on short screens.

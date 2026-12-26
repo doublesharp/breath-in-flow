@@ -173,3 +173,26 @@ describe('GitHub updates', () => {
     }
   });
 });
+
+describe('copies installed from an app store', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.doUnmock('@capacitor/core');
+    vi.resetModules();
+  });
+
+  it.each(['a store build', 'any iOS build'])('never contacts GitHub in %s', async (copy) => {
+    localStorage.setItem(UPDATE_SETTINGS_KEY, JSON.stringify({ enabled: true, latest: '9.0.0' }));
+    vi.resetModules();
+    if (copy === 'a store build') vi.stubEnv('VITE_DISTRIBUTION', 'store');
+    else vi.doMock('@capacitor/core', () => ({ Capacitor: { getPlatform: () => 'ios' } }));
+    const installed = await import('../../src/composables/useReleaseUpdates');
+    const store = installed.useReleaseUpdates();
+
+    await store.check(true);
+    await store.check();
+    expect(installed.selfDistributed).toBe(false);
+    expect(store.showNotice.value).toBe(false);
+    expect(getRelease).not.toHaveBeenCalled();
+  });
+});
