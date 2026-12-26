@@ -31,6 +31,7 @@
 - When a pulse reading stops early, the reason stays in view with ways to try again. With the camera and chest sensors together, the signal level now drops when both lose your pulse.
 - Estimated Breathing Response shows your progress through its five trials, and its charts shade each inhale where it happened.
 - On desktop, dropping a file on the window or following an outside link no longer replaces the app and ends your session.
+- On desktop, the scrollbar matches the light screens.
 
 ## 0.2.1
 

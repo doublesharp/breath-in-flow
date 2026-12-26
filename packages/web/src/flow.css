@@ -34,10 +34,11 @@ html[data-surface='light'] {
 }
 html[data-surface='light'],
 html[data-surface='light'] body,
-html[data-surface='light']::-webkit-scrollbar-track {
+html[data-surface='light'] body::-webkit-scrollbar-track {
   background-color: var(--paper);
 }
-html[data-surface='light']::-webkit-scrollbar-thumb {
+/* Browsers take the look of the page's own scrollbar from the body. */
+html[data-surface='light'] body::-webkit-scrollbar-thumb {
   background-color: #193e344d;
 }
 .app-shell {
@@ -96,6 +97,7 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
 .flow-confirm p {
   font-size: 0.9375rem;
   line-height: 1.5;
+  text-wrap: balance;
 }
 .flow-confirm h3 + p {
   margin-top: 0.5rem;
@@ -191,6 +193,9 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   }
   .flow-confirm {
     padding-block: 1rem;
+  }
+  .flow-confirm:has(.stop-actions) {
+    width: min(100%, 32rem);
   }
   .stop-actions {
     flex-direction: row;
