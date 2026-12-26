@@ -26,6 +26,7 @@ afterEach(() => vi.useRealTimers());
 const hrvStorageMock = vi.hoisted(() => ({
   initialize: vi.fn(),
   saveMeasurement: vi.fn(),
+  updateMeasurementNotes: vi.fn(),
   getMeasurements: vi.fn(),
   getMeasurementById: vi.fn(),
   deleteMeasurement: vi.fn(),
@@ -144,6 +145,7 @@ describe('LabTab.vue', () => {
     vi.clearAllMocks();
     lastLifecycleOptions = undefined;
     hrvStorageMock.saveMeasurement.mockResolvedValue(undefined);
+    hrvStorageMock.updateMeasurementNotes.mockResolvedValue(true);
     hrvStorageMock.initialize.mockResolvedValue(undefined);
     hrvStorageMock.getMeasurements.mockResolvedValue([]);
     hrvStorageMock.getLatestMeasurement.mockResolvedValue(null);
@@ -964,14 +966,16 @@ describe('LabTab.vue', () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       await flushPromises();
       expect(dialog()).toBeNull();
-      expect(hrvStorageMock.saveMeasurement).not.toHaveBeenCalled();
+      expect(hrvStorageMock.updateMeasurementNotes).not.toHaveBeenCalled();
       expect(document.activeElement).toBe(row.element);
     });
 
     it('saves edited notes on the way out and stays open when they cannot be saved', async () => {
       await openFirstResult();
       writeNotes('After tea');
-      hrvStorageMock.saveMeasurement.mockRejectedValueOnce(new Error('IndexedDB unavailable'));
+      hrvStorageMock.updateMeasurementNotes.mockRejectedValueOnce(
+        new Error('IndexedDB unavailable')
+      );
       expect(goBackInModal()).toBe(true);
       await flushPromises();
       expect(dialog()!.querySelector('[role="alert"]')?.textContent).toContain(
@@ -979,19 +983,29 @@ describe('LabTab.vue', () => {
       );
       expect(dialog()!.querySelector('textarea')!.value).toBe('After tea');
 
-      clickBodyButton('Done');
+      clickBodyButton('Try again');
       await flushPromises();
       expect(dialog()).toBeNull();
-      expect(hrvStorageMock.saveMeasurement).toHaveBeenLastCalledWith({
-        ...saved[0],
-        notes: 'After tea',
-      });
+      expect(hrvStorageMock.updateMeasurementNotes).toHaveBeenLastCalledWith(saved[0], 'After tea');
       expect(hrvStorageMock.getMeasurements).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps typed notes on screen when another window deleted or changed the result', async () => {
+      await openFirstResult();
+      writeNotes('After tea');
+      hrvStorageMock.updateMeasurementNotes.mockResolvedValue(false);
+      clickBodyButton('Done');
+      await flushPromises();
+      expect(dialog()!.querySelector('[role="alert"]')?.textContent).toContain('in another window');
+      expect(dialog()!.querySelector('textarea')!.value).toBe('After tea');
+      clickBodyButton('Close without saving');
+      await flushPromises();
+      expect(dialog()).toBeNull();
     });
 
     it('deletes a result only after confirmation', async () => {
       const { wrapper } = await openFirstResult();
-      clickBodyButton('Delete');
+      clickBodyButton('Delete result');
       await flushPromises();
       expect(dialog()!.textContent).toContain('This can’t be undone.');
       expect(document.activeElement?.textContent).toBe('Keep');
@@ -1002,7 +1016,7 @@ describe('LabTab.vue', () => {
       expect(dialog()!.textContent).not.toContain('This can’t be undone.');
       expect(hrvStorageMock.deleteMeasurement).not.toHaveBeenCalled();
 
-      clickBodyButton('Delete');
+      clickBodyButton('Delete result');
       await flushPromises();
       hrvStorageMock.deleteMeasurement.mockRejectedValueOnce(new Error('IndexedDB unavailable'));
       clickBodyButton('Delete');
@@ -1010,9 +1024,6 @@ describe('LabTab.vue', () => {
       expect(dialog()!.querySelector('[role="alert"]')?.textContent).toContain(
         'could not be deleted'
       );
-
-      clickBodyButton('Delete');
-      await flushPromises();
       hrvStorageMock.getMeasurements.mockResolvedValue(saved.slice(1));
       clickBodyButton('Delete');
       await flushPromises();
@@ -1132,6 +1143,29 @@ describe('LabTab.vue', () => {
     wrapper.unmount();
   });
 
+  it('ends a reading with both sensors as soon as the camera is taken away', async () => {
+    const wrapper = mount(LabTab, { attachTo: document.body, global: { stubs: chartStubs } });
+    await wrapper.get('[data-testid="sensor-dual"]').trigger('click');
+    await wrapper.get('[data-testid="protocol-quick-check"]').trigger('click');
+    await flushPromises();
+    clickBodyButton('Start');
+    await flushPromises();
+    expect(document.body.querySelector('[data-testid="measurement-dialog"]')).not.toBeNull();
+
+    const options = vi.mocked(ppgService.start).mock.calls.at(-1)![0] as {
+      callbacks: { onError: (error: Error) => void };
+    };
+    options.callbacks.onError(new Error('The camera stopped. Another app may be using it.'));
+    await flushPromises();
+
+    expect(document.body.querySelector('[data-testid="measurement-dialog"]')).toBeNull();
+    expect(wrapper.get('[data-testid="measurement-problem"]').text()).toContain(
+      'The camera stopped. Another app may be using it.'
+    );
+    expect(ppgService.stop).toHaveBeenCalled();
+    expect(scgService.stop).toHaveBeenCalled();
+  });
+
   it('persists the successfully acquired source when dual mode degrades to camera only', async () => {
     vi.mocked(scgService.start).mockResolvedValueOnce({
       ok: false,
@@ -1211,7 +1245,6 @@ describe('LabTab.vue', () => {
       onIBI: (sample: IBISample) => void;
       onHeartRateEstimate: (estimate: { timestamp: number; bpm: number; quality: number }) => void;
       onQualityChange: (quality: number) => void;
-      onError: (error: Error) => void;
     };
     expect((wrapper.vm as unknown as { isMeasuring: boolean }).isMeasuring).toBe(true);
     callbacks.onIBI({
@@ -1225,7 +1258,6 @@ describe('LabTab.vue', () => {
     expect((wrapper.vm as unknown as { isMeasuring: boolean }).isMeasuring).toBe(true);
     callbacks.onQualityChange(0.8);
     expect((wrapper.vm as unknown as { isMeasuring: boolean }).isMeasuring).toBe(true);
-    callbacks.onError(new Error('movement detected'));
     await wrapper.vm.$nextTick();
 
     expect((wrapper.vm as unknown as { signalGuidance: string }).signalGuidance).toBe(

@@ -467,6 +467,28 @@ describe('useHrvStorage', () => {
     });
   });
 
+  describe('updateMeasurementNotes', () => {
+    it('changes only the notes, and never brings back or overwrites a newer record', async () => {
+      const { saveMeasurement, updateMeasurementNotes, getMeasurementById, deleteMeasurement } =
+        useHrvStorage();
+      const reading = makeMeasurement({ notes: 'After coffee' });
+      await saveMeasurement(reading);
+
+      expect(await updateMeasurementNotes(reading, 'After tea')).toBe(true);
+      expect(await getMeasurementById(reading.id)).toEqual({ ...reading, notes: 'After tea' });
+
+      // Still holding the old notes, as a second window would.
+      expect(await updateMeasurementNotes(reading, 'After water')).toBe(false);
+      expect((await getMeasurementById(reading.id))?.notes).toBe('After tea');
+
+      await deleteMeasurement(reading.id);
+      expect(await updateMeasurementNotes({ ...reading, notes: 'After tea' }, undefined)).toBe(
+        false
+      );
+      expect(await getMeasurementById(reading.id)).toBeNull();
+    });
+  });
+
   describe('deleteMeasurement', () => {
     it('removes the record', async () => {
       const { saveMeasurement, getMeasurementById, deleteMeasurement } = useHrvStorage();

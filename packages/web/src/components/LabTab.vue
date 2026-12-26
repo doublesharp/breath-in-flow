@@ -313,6 +313,16 @@
                   class="form-input resize-none"
                   placeholder="Time of day, how you felt, anything that might matter later"
                 />
+                <button
+                  v-if="openedMeasurement"
+                  type="button"
+                  class="btn-ghost discard-action"
+                  :class="{ invisible: isConfirmingDelete }"
+                  :disabled="isSavingMeasurement"
+                  @click="confirmDelete"
+                >
+                  Delete result
+                </button>
               </div>
             </div>
           </div>
@@ -321,7 +331,7 @@
             <p v-if="leaveHint" data-testid="leave-hint" role="status">{{ leaveHint }}</p>
             <template v-if="isConfirmingDelete">
               <p id="delete-result-question">Delete this result? This can’t be undone.</p>
-              <button ref="keepResultRef" class="btn-secondary" @click="isConfirmingDelete = false">Keep</button>
+              <button ref="keepResultRef" class="btn-secondary" @click="keepResult">Keep</button>
               <button
                 class="btn-danger"
                 aria-describedby="delete-result-question"
@@ -332,8 +342,12 @@
               </button>
             </template>
             <template v-else-if="openedMeasurement">
-              <button class="btn-secondary" :disabled="isSavingMeasurement" @click="confirmDelete">Delete</button>
-              <button class="btn-primary" :disabled="isSavingMeasurement" @click="closeOpenedResult">Done</button>
+              <button v-if="measurementSaveError" class="btn-secondary" @click="closeResults">
+                Close without saving
+              </button>
+              <button class="btn-primary" :disabled="isSavingMeasurement" @click="closeOpenedResult">
+                {{ measurementSaveError ? 'Try again' : 'Done' }}
+              </button>
             </template>
             <template v-else>
               <button class="btn-secondary" :disabled="isSavingMeasurement" @click="closeResults">Discard</button>
@@ -1145,14 +1159,15 @@ const resultContext = computed(() => {
   ].join(' · ');
 });
 
-async function storeResult(measurement: HrvMeasurement): Promise<boolean> {
+// Runs one write at a time, and shows its problem above the buttons until the next one.
+async function store(write: () => Promise<unknown>, problem: string): Promise<boolean> {
   isSavingMeasurement.value = true;
   measurementSaveError.value = '';
   try {
-    await hrvStorage.saveMeasurement(measurement);
+    await write();
     return true;
   } catch {
-    measurementSaveError.value = 'Your measurement could not be saved. Please try again.';
+    measurementSaveError.value = problem;
     return false;
   } finally {
     isSavingMeasurement.value = false;
@@ -1161,7 +1176,7 @@ async function storeResult(measurement: HrvMeasurement): Promise<boolean> {
 
 async function saveResults() {
   if (!currentAnalysis.value || isSavingMeasurement.value) return;
-  const isSaved = await storeResult({
+  const measurement: HrvMeasurement = {
     id: crypto.randomUUID(),
     type: selectedProtocol.value?.id ?? 'freeform',
     startedAt: measurementStartTime.value,
@@ -1177,8 +1192,9 @@ async function saveResults() {
       detectionMethods: [...new Set(currentSampleProvenance.value.map((item) => item.method))],
     },
     notes: measurementNotes.value || undefined,
-  });
-  if (!isSaved) return;
+  };
+  const problem = 'Your measurement could not be saved. Please try again.';
+  if (!(await store(() => hrvStorage.saveMeasurement(measurement), problem))) return;
   closeResults();
   await loadRecentResults();
 }
@@ -1205,7 +1221,15 @@ async function closeOpenedResult() {
   if (!measurement || isSavingMeasurement.value) return;
   const notes = measurementNotes.value || undefined;
   if (notes !== measurement.notes) {
-    if (!(await storeResult({ ...measurement, notes }))) return;
+    let isUpdated = true;
+    const isSaved = await store(async () => {
+      isUpdated = await hrvStorage.updateMeasurementNotes(measurement, notes);
+    }, 'Your notes could not be saved. Free some device storage, then try again.');
+    if (!isUpdated) {
+      measurementSaveError.value =
+        'This result was deleted or changed in another window. Copy your notes before you close it.';
+    }
+    if (!isSaved || !isUpdated) return;
     await loadRecentResults();
   }
   closeResults();
@@ -1213,11 +1237,17 @@ async function closeOpenedResult() {
 
 /** Back and Escape step out of a saved result. A new one has to be saved or discarded. */
 function leaveOpenedResult() {
-  if (isConfirmingDelete.value) isConfirmingDelete.value = false;
+  if (isConfirmingDelete.value) keepResult();
   else void closeOpenedResult();
 }
 
+function keepResult() {
+  measurementSaveError.value = '';
+  isConfirmingDelete.value = false;
+}
+
 async function confirmDelete() {
+  measurementSaveError.value = '';
   isConfirmingDelete.value = true;
   await nextTick();
   keepResultRef.value?.focus();
@@ -1225,17 +1255,9 @@ async function confirmDelete() {
 
 async function deleteOpenedResult() {
   if (!openedMeasurement.value || isSavingMeasurement.value) return;
-  isSavingMeasurement.value = true;
-  measurementSaveError.value = '';
-  try {
-    await hrvStorage.deleteMeasurement(openedMeasurement.value.id);
-  } catch {
-    isConfirmingDelete.value = false;
-    measurementSaveError.value = 'This result could not be deleted. Please try again.';
-    return;
-  } finally {
-    isSavingMeasurement.value = false;
-  }
+  const { id } = openedMeasurement.value;
+  const problem = 'This result could not be deleted. Please try again.';
+  if (!(await store(() => hrvStorage.deleteMeasurement(id), problem))) return;
   closeResults();
   await loadRecentResults();
   await nextTick();
@@ -1250,9 +1272,9 @@ function closeAssessment() {
 }
 
 const assessmentNotice = ref('');
-function onAssessmentComplete(preset: BreathingConfig) {
+function onAssessmentComplete(routine?: BreathingConfig) {
   closeAssessment();
-  assessmentNotice.value = `Assessment saved. “${preset.name}” is ready in Routines.`;
+  assessmentNotice.value = `Assessment saved.${routine ? ` “${routine.name}” is ready in Routines.` : ''}`;
 }
 
 // Data loading

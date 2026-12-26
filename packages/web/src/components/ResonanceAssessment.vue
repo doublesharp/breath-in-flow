@@ -119,6 +119,14 @@
                 {{ phaseHeaderText }}
               </h2>
               <p class="mt-1 text-secondary">{{ phaseDetailText }}</p>
+              <p
+                v-if="isBreathingPhase"
+                data-testid="time-left"
+                class="mt-1 text-sm text-muted tabular-nums"
+                :class="{ invisible: !timeLeft }"
+              >
+                {{ timeLeft }} left
+              </p>
             </header>
             <p
               v-if="sensorStatusMessage && phase !== 'WARMUP'"
@@ -368,14 +376,15 @@
                 <FlowIcon name="check" :class="{ invisible: selectedRate !== trial.rate }" />
                 <span>
                   <b>{{ trial.rate }} breaths/min</b>
+                  <span>{{ trialRatings[index] }}</span>
                 </span>
-                <span class="tabular-nums">Score {{ trialScores[index] }}</span>
+                <span v-if="trial.rate === suggestedRate">Best match</span>
               </button>
             </div>
 
             <p class="text-sm text-secondary">
-              Scores combine comfort, symptoms, and pulse response. If two rates score close together, practice with
-              each and keep the one that feels easier.
+              The best match weighs comfort, symptoms, and pulse response. If two rates felt alike, practice with each
+              and keep the easier one.
             </p>
             <button type="button" class="btn-ghost self-center" :disabled="isSavingResult" @click="phase = 'SCORING'">
               Edit ratings
@@ -388,7 +397,7 @@
         <p v-if="phase === 'SCORING' && !allTrialsRated">Rate comfort for all 5 trials to continue</p>
         <p v-if="phase === 'RESULT' && resultSaveError" class="!text-danger" role="alert">{{ resultSaveError }}</p>
         <button data-testid="cancel-btn" class="btn-secondary" :disabled="isSavingResult" @click="requestCancel">
-          Cancel
+          {{ phase === 'RESULT' && !resultSaveError ? 'Done' : 'Cancel' }}
         </button>
         <button
           v-if="phase === 'INTRO'"
@@ -411,7 +420,7 @@
         >
           See your result
         </button>
-        <button v-else-if="phase === 'RESULT'" class="btn-primary" :disabled="isSavingResult" @click="saveResult">
+        <button v-else-if="phase === 'RESULT'" class="btn-primary" :disabled="isSavingResult" @click="saveAsRoutine">
           Save as routine
         </button>
       </div>
@@ -433,7 +442,7 @@
         <h3 id="cancel-assessment-title" class="mb-2">End the assessment?</h3>
         <p id="cancel-assessment-description" class="text-secondary">
           {{
-            savedAssessment
+            isAssessmentSaved
               ? 'Your assessment is saved, but it has no practice routine yet.'
               : 'Your progress so far will be lost.'
           }}
@@ -470,7 +479,7 @@ export function buildAssessmentTrials(
 
 <script setup lang="ts">
 import FlowIcon from './FlowIcon.vue';
-import { ref, reactive, computed, nextTick, onMounted, onUnmounted, shallowRef, watch } from 'vue';
+import { ref, reactive, computed, nextTick, onMounted, onUnmounted, watch } from 'vue';
 import BreathingVisualizer from './BreathingVisualizer.vue';
 import HrOscillation from './hrv/HrOscillation.vue';
 import MetricRows from './hrv/MetricRows.vue';
@@ -491,7 +500,6 @@ import {
   type BreathingConfig,
   type AssessmentTrial,
   type AssessmentConfig,
-  type AssessmentResult,
   type AssessmentSymptom,
   type HrAmplitude,
   type WaveformSmoothness,
@@ -511,7 +519,8 @@ import { getPermissionDeniedMessage, requestSensorPermissions } from '../service
 import { setScreenAwake } from '../services/screenWake';
 import { soundService } from '../services/soundService';
 import { ttsService } from '../services/ttsService';
-import { scoreTrial, findSuggestedRate } from '../utils/assessmentScoring';
+import { findSuggestedRate } from '../utils/assessmentScoring';
+import { breakBetweenParts, remainingPracticeTime } from '../utils/practiceSummary';
 import { v4 as uuidv4 } from 'uuid';
 
 // ======================== Props & Emits ========================
@@ -525,7 +534,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   cancel: [];
-  complete: [config: BreathingConfig];
+  /** The assessment is saved, with the routine it was turned into, if any. */
+  complete: [routine?: BreathingConfig];
 }>();
 
 // ======================== Types ========================
@@ -711,9 +721,34 @@ const phaseDetailText = computed(() => {
   return `${rate} breaths/min · ${describeRhythm(timerConfig)}`;
 });
 
+// A trial with a sensor breathes on past its two minutes until it has enough clean beats.
+const timeLeft = computed(() => {
+  const repetitions = phase.value === 'WARMUP' ? timerConfig.repetitions : currentTrial.value.repetitions;
+  if (!timer.isRunning.value || timer.currentRepetition.value > repetitions) return null;
+  return remainingPracticeTime(
+    { ...timerConfig, repetitions },
+    timer.pausedPhase.value ?? timer.phase.value,
+    timer.currentRepetition.value,
+    timer.currentTime.value
+  );
+});
+
 const allTrialsRated = computed(() => trials.value.every((t) => t.comfortRating != null));
 
-const trialScores = computed(() => trials.value.map(scoreTrial));
+const suggestedRate = computed(() => findSuggestedRate(trials.value));
+const trialRatings = computed(() =>
+  trials.value.map(({ comfortRating, symptoms, hrAmplitude, waveformSmoothness }) => {
+    const swing = hrAmplitudeOptions.find(({ value }) => value === hrAmplitude);
+    const shape = smoothnessOptions.find(({ value }) => value === waveformSmoothness);
+    const parts = [
+      `Comfort ${comfortRating ?? 0} of 5`,
+      symptoms.length && `${symptoms.length} ${symptoms.length === 1 ? 'symptom' : 'symptoms'}`,
+      swing && `${swing.label.toLowerCase()} pulse swing`,
+      shape && `${shape.label.toLowerCase()} wave`,
+    ];
+    return breakBetweenParts(parts.filter(Boolean).join(' · '));
+  })
+);
 
 // ======================== HRV Helpers ========================
 
@@ -1061,6 +1096,11 @@ function requestCancel() {
     emit('cancel');
     return;
   }
+  // The result is kept. Only a result that could not be saved asks before it goes.
+  if (phase.value === 'RESULT' && !resultSaveError.value) {
+    void finishWithoutRoutine();
+    return;
+  }
   showCancelConfirm.value = true;
 }
 
@@ -1135,23 +1175,64 @@ const selectedRate = ref<number>(5.5);
 const selectedTrial = computed(() => trials.value.find((trial) => trial.rate === selectedRate.value)!);
 const resultSaveError = ref('');
 const isSavingResult = ref(false);
-const savedAssessment = shallowRef<AssessmentResult>();
+const isAssessmentSaved = ref(false);
+// One ID for the whole assessment, so saving it again replaces the earlier copy.
+const assessmentId = uuidv4();
+let assessedAt: Date | undefined;
+let savedRoutineId: string | undefined;
 
 function calculateResult() {
-  const suggested = findSuggestedRate(trials.value);
-  selectedRate.value = suggested;
+  selectedRate.value = suggestedRate.value;
+  resultSaveError.value = '';
   phase.value = 'RESULT';
+  // Closing the app here should not cost 25 minutes of trials. Leaving saves again and reports any problem.
+  void saveAssessment().catch(() => undefined);
 }
 
-async function saveResult() {
+const routineName = (rate: number) => `My Resonance Frequency \u2014 ${rate} breaths/min`;
+
+// The routine an earlier assessment made is brought up to date. One that was renamed since belongs to the person.
+async function findEarlierRoutine(): Promise<BreathingConfig | undefined> {
+  for (const { createdPresetId, selectedRate: rate } of await hrvStorage.getAssessments()) {
+    const routine = createdPresetId ? storage.getConfig(createdPresetId) : undefined;
+    if (routine?.name === routineName(rate)) return routine;
+  }
+  return undefined;
+}
+
+async function saveAssessment(createdPresetId?: string) {
+  assessedAt ??= new Date();
+  await hrvStorage.saveAssessment({
+    id: assessmentId,
+    trials: trials.value,
+    selectedRate: selectedRate.value,
+    completedAt: assessedAt,
+    config: { ...assessmentConfig },
+    ...(createdPresetId ? { createdPresetId } : {}),
+  });
+  isAssessmentSaved.value = true;
+}
+
+async function finishWithoutRoutine() {
+  isSavingResult.value = true;
+  try {
+    await saveAssessment();
+    emit('complete');
+  } catch {
+    resultSaveError.value = 'Your assessment could not be saved. Please try again.';
+  } finally {
+    isSavingResult.value = false;
+  }
+}
+
+async function saveAsRoutine() {
   if (isSavingResult.value) return;
   isSavingResult.value = true;
   resultSaveError.value = '';
   const selected = selectedTrial.value;
-  const presetName = `My Resonance Frequency \u2014 ${selectedRate.value} breaths/min`;
-  const presetInput = {
+  const routineInput = {
     ...DEFAULT_BREATHING_CONFIG,
-    name: presetName,
+    name: routineName(selected.rate),
     inhaleTime: selected.inhaleTime,
     exhaleTime: selected.exhaleTime,
     inhaleHoldTime: 0,
@@ -1166,31 +1247,20 @@ async function saveResult() {
     ttsVoice: props.ttsVoice,
   };
 
-  const result: AssessmentResult = {
-    id: savedAssessment.value?.id ?? uuidv4(),
-    trials: trials.value,
-    selectedRate: selectedRate.value,
-    completedAt: savedAssessment.value?.completedAt ?? new Date(),
-    config: { ...assessmentConfig },
-  };
-
   let saveError = 'Your assessment could not be saved. Please try again.';
   try {
-    // Save the assessment before mutating presets. Linking uses the same IndexedDB key,
-    // so a retry after either write fails cannot create a duplicate assessment.
-    if (savedAssessment.value?.selectedRate !== result.selectedRate) {
-      await hrvStorage.saveAssessment(result);
-      savedAssessment.value = result;
-    }
+    // The assessment comes first, because it can't be made again as easily as its routine.
+    await saveAssessment();
 
     saveError = 'Your assessment was saved, but the practice routine could not be saved. Please try again.';
-    const existing = storage.getAllConfigs().find((config) => config.name.startsWith('My Resonance Frequency'));
-    const preset = existing?.id ? storage.updateConfig(existing.id, presetInput) : storage.createConfig(presetInput);
-    if (!preset?.id) throw new Error('Preset unavailable after saving');
+    const existing = savedRoutineId ? storage.getConfig(savedRoutineId) : await findEarlierRoutine();
+    const routine = existing?.id ? storage.updateConfig(existing.id, routineInput) : storage.createConfig(routineInput);
+    if (!routine?.id) throw new Error('Routine unavailable after saving');
+    savedRoutineId = routine.id;
 
     saveError = 'Your routine was saved, but it could not be linked to the assessment. Please try again.';
-    await hrvStorage.saveAssessment({ ...result, createdPresetId: preset.id });
-    emit('complete', preset);
+    await saveAssessment(routine.id);
+    emit('complete', routine);
   } catch {
     resultSaveError.value = saveError;
   } finally {

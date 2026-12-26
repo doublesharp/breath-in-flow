@@ -371,6 +371,30 @@ async function saveMeasurement(measurement: HrvMeasurement): Promise<void> {
   }
 }
 
+/** Saves new notes on a reading. Returns false if it was deleted or its notes changed since they were read. */
+async function updateMeasurementNotes(
+  { id, notes: previousNotes }: HrvMeasurement,
+  notes: string | undefined
+): Promise<boolean> {
+  const db = await openDB();
+  try {
+    const tx = db.transaction('measurements', 'readwrite');
+    const store = tx.objectStore('measurements');
+    const request: IDBRequest<HrvMeasurement | undefined> = store.get(id);
+    let isUpdated = false;
+    request.onsuccess = () => {
+      const stored = request.result;
+      if (!stored || stored.notes !== previousNotes) return;
+      store.put({ ...stored, notes });
+      isUpdated = true;
+    };
+    await waitForTransaction(tx);
+    return isUpdated;
+  } finally {
+    db.close();
+  }
+}
+
 async function getMeasurements(query?: MeasurementQuery): Promise<HrvMeasurement[]> {
   const db = await openDB();
   try {
@@ -709,6 +733,7 @@ export function useHrvStorage() {
   return {
     // Measurements
     saveMeasurement,
+    updateMeasurementNotes,
     getMeasurements,
     getMeasurementById,
     deleteMeasurement,

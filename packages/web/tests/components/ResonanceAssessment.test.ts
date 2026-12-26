@@ -20,11 +20,13 @@ import type { IBISample } from '@breath-in-flow/shared';
 
 enableAutoUnmount(afterEach);
 
-const { saveAssessment, requestSensorPermissions, getPermissionDeniedMessage } = vi.hoisted(() => ({
-  saveAssessment: vi.fn(),
-  requestSensorPermissions: vi.fn(),
-  getPermissionDeniedMessage: vi.fn(),
-}));
+const { saveAssessment, getAssessments, requestSensorPermissions, getPermissionDeniedMessage } =
+  vi.hoisted(() => ({
+    saveAssessment: vi.fn(),
+    getAssessments: vi.fn(),
+    requestSensorPermissions: vi.fn(),
+    getPermissionDeniedMessage: vi.fn(),
+  }));
 
 let lastLifecycleOptions:
   { onInactive: () => void | Promise<void>; onActive: () => void | Promise<void> } | undefined;
@@ -40,7 +42,7 @@ vi.mock('../../src/composables/useAppLifecycle', () => ({
 }));
 
 vi.mock('../../src/composables/useHrvStorage', () => ({
-  useHrvStorage: () => ({ saveAssessment }),
+  useHrvStorage: () => ({ saveAssessment, getAssessments }),
 }));
 
 vi.mock('@capacitor-community/keep-awake', () => ({
@@ -153,6 +155,7 @@ const chooseSensor = (wrapper: Assessment, sensor: 'camera' | 'accelerometer' | 
 const buttonNamed = (wrapper: Assessment, name: string) =>
   wrapper.findAll('button').find((button) => button.text() === name)!;
 const trialCards = (wrapper: Assessment) => wrapper.findAll('[data-testid="trial-card"]');
+const timeLeft = (wrapper: Assessment) => wrapper.get('[data-testid="time-left"]');
 const openTrialDetails = (wrapper: Assessment, index: number) =>
   trialCards(wrapper)[index].get('[data-testid="trial-details-toggle"]').trigger('click');
 
@@ -170,6 +173,7 @@ describe('ResonanceAssessment', () => {
     resetStorageForTesting();
     localStorage.clear();
     saveAssessment.mockReset().mockResolvedValue(undefined);
+    getAssessments.mockReset().mockResolvedValue([]);
     lastLifecycleOptions = undefined;
     requestSensorPermissions.mockResolvedValue({ camera: 'granted', motion: 'granted' });
     getPermissionDeniedMessage.mockReturnValue(null);
@@ -309,6 +313,7 @@ describe('ResonanceAssessment', () => {
     await flushPromises();
     expect(phaseHeading(wrapper).text()).toBe('Warm-up');
     expect(wrapper.text()).toContain('5.5 breaths/min · 4.4 s in, 6.5 s out');
+    expect(timeLeft(wrapper).text()).toBe('1:06 left');
 
     await vi.advanceTimersByTimeAsync(67_000);
     await flushPromises();
@@ -826,11 +831,15 @@ describe('ResonanceAssessment', () => {
       provenance: { source: 'ppg', method: 'peak-detected' },
     });
 
+    expect(timeLeft(wrapper).text()).toBe('2:00 left');
     let elapsedSeconds = 0;
     while (elapsedSeconds < 140 && state.phase === 'TRIAL_BREATHING') {
       elapsedSeconds += 1;
       await vi.advanceTimersByTimeAsync(1_000);
       if (state.phase !== 'TRIAL_BREATHING') break;
+      if (elapsedSeconds === 60) expect(timeLeft(wrapper).text()).toBe('1:00 left');
+      // The wait for enough clean beats has no countdown of its own.
+      if (elapsedSeconds === 125) expect(timeLeft(wrapper).classes()).toContain('invisible');
       timestamp += 100;
       callbacks.onIBI({
         timestamp,
@@ -887,6 +896,13 @@ describe('ResonanceAssessment', () => {
       expect(wrapper.text()).toContain('Suggested rate');
     });
 
+    // The routine an earlier assessment made, linked to it.
+    function addEarlierRoutine(name = 'My Resonance Frequency — 5 breaths/min') {
+      const routine = useStorage().createConfig({ ...DEFAULT_BREATHING_CONFIG, name });
+      getAssessments.mockResolvedValue([{ selectedRate: 5, createdPresetId: routine.id }]);
+      return routine;
+    }
+
     async function rateTrialsAndShowResult() {
       const wrapper = mount(ResonanceAssessment);
       await showPhase(wrapper, 'SCORING');
@@ -901,13 +917,7 @@ describe('ResonanceAssessment', () => {
       'links the assessment to a routine after a successful %s',
       async (operation) => {
         const storage = useStorage();
-        const prior =
-          operation === 'update'
-            ? storage.createConfig({
-                ...DEFAULT_BREATHING_CONFIG,
-                name: 'My Resonance Frequency — old',
-              })
-            : undefined;
+        const prior = operation === 'update' ? addEarlierRoutine() : undefined;
         const { wrapper, save } = await rateTrialsAndShowResult();
         await save.trigger('click');
         await flushPromises();
@@ -916,8 +926,9 @@ describe('ResonanceAssessment', () => {
         expect(storage.getAllConfigs()).toHaveLength(1);
         expect(preset.id).toBeDefined();
         if (prior) expect(preset.id).toBe(prior.id);
-        expect(preset.name).toMatch(/^My Resonance Frequency — [\d.]+ breaths\/min$/);
-        expect(saveAssessment).toHaveBeenCalledTimes(2);
+        expect(preset.name).toBe('My Resonance Frequency — 4.5 breaths/min');
+        // On reaching the result, before the routine, and with its link: always the same assessment.
+        expect(saveAssessment).toHaveBeenCalledTimes(3);
         const [assessment] = saveAssessment.mock.calls[0];
         expect(saveAssessment).toHaveBeenLastCalledWith({
           ...assessment,
@@ -931,12 +942,7 @@ describe('ResonanceAssessment', () => {
       'shows an inline error when the routine %s fails and links on retry',
       async (operation) => {
         const storage = useStorage();
-        if (operation === 'update') {
-          storage.createConfig({
-            ...DEFAULT_BREATHING_CONFIG,
-            name: 'My Resonance Frequency — old',
-          });
-        }
+        if (operation === 'update') addEarlierRoutine();
         vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => {
           throw new Error('Storage full');
         });
@@ -949,13 +955,11 @@ describe('ResonanceAssessment', () => {
           'the practice routine could not be saved'
         );
         expect(wrapper.emitted('complete')).toBeUndefined();
-        expect(saveAssessment).toHaveBeenCalledOnce();
         expect(storage.getAllConfigs()).toHaveLength(operation === 'create' ? 0 : 1);
 
         await save.trigger('click');
         await flushPromises();
         expect(wrapper.find('[role="alert"]').exists()).toBe(false);
-        expect(saveAssessment).toHaveBeenCalledTimes(2);
         expect(saveAssessment).toHaveBeenLastCalledWith(
           expect.objectContaining({
             id: saveAssessment.mock.calls[0][0].id,
@@ -965,8 +969,44 @@ describe('ResonanceAssessment', () => {
       }
     );
 
+    it.each([
+      ['was renamed', 'Evening breathing', true],
+      ['only has a similar name', 'My Resonance Frequency — evening', false],
+    ])('leaves a routine that %s alone', async (_reason, name, isLinked) => {
+      const own = addEarlierRoutine(name);
+      if (!isLinked) getAssessments.mockResolvedValue([]);
+      const { save } = await rateTrialsAndShowResult();
+      await save.trigger('click');
+      await flushPromises();
+      expect(useStorage().getAllConfigs()).toHaveLength(2);
+      expect(useStorage().getConfig(own.id!)).toEqual(own);
+    });
+
+    it('keeps the result, with the rate that was picked, when leaving without a routine', async () => {
+      const { wrapper } = await rateTrialsAndShowResult();
+      const rates = wrapper.findAll('[aria-label="Practice rate"] button');
+      expect(rates.map((rate) => rate.text().replace(/\s+/g, ' '))).toEqual([
+        '6.5 breaths/minComfort 1 of 5',
+        '6 breaths/minComfort 1 of 5',
+        '5.5 breaths/minComfort 1 of 5',
+        '5 breaths/minComfort 1 of 5',
+        '4.5 breaths/minComfort 1 of 5Best match',
+      ]);
+      await rates[1].trigger('click');
+      await buttonNamed(wrapper, 'Done').trigger('click');
+      await flushPromises();
+      expect(saveAssessment).toHaveBeenLastCalledWith({
+        ...saveAssessment.mock.calls[0][0],
+        selectedRate: 6,
+      });
+      expect(wrapper.emitted('complete')).toEqual([[]]);
+      expect(wrapper.emitted('cancel')).toBeUndefined();
+      expect(useStorage().getAllConfigs()).toEqual([]);
+    });
+
     it('retries linking a saved routine without creating a second assessment or routine', async () => {
       saveAssessment
+        .mockResolvedValueOnce(undefined)
         .mockResolvedValueOnce(undefined)
         .mockRejectedValueOnce(new Error('IndexedDB unavailable'));
       const { wrapper, save } = await rateTrialsAndShowResult();
@@ -986,7 +1026,7 @@ describe('ResonanceAssessment', () => {
 
       expect(wrapper.find('[role="alert"]').exists()).toBe(false);
       expect(storage.getAllConfigs()).toHaveLength(1);
-      expect(saveAssessment).toHaveBeenCalledTimes(3);
+      expect(new Set(saveAssessment.mock.calls.map(([{ id }]) => id)).size).toBe(1);
       expect(saveAssessment).toHaveBeenLastCalledWith(
         expect.objectContaining({
           id: saveAssessment.mock.calls[0][0].id,
@@ -997,17 +1037,20 @@ describe('ResonanceAssessment', () => {
 
     it('can return to the ratings or leave when the result cannot be saved', async () => {
       let rejectAssessment!: (error: Error) => void;
-      saveAssessment.mockReturnValueOnce(
+      saveAssessment.mockRejectedValueOnce(new Error('IndexedDB unavailable')).mockReturnValueOnce(
         new Promise((_resolve, reject) => {
           rejectAssessment = reject;
         })
       );
-      const { wrapper, save } = await rateTrialsAndShowResult();
-      await save.trigger('click');
-      const cancel = wrapper.get('[data-testid="cancel-btn"]');
-      expect(cancel.attributes('disabled')).toBeDefined();
+      const { wrapper } = await rateTrialsAndShowResult();
+      const leave = wrapper.get('[data-testid="cancel-btn"]');
+      expect(leave.text()).toBe('Done');
+      await leave.trigger('click');
+      expect(leave.attributes('disabled')).toBeDefined();
       rejectAssessment(new Error('IndexedDB unavailable'));
       await flushPromises();
+      expect(wrapper.get('[role="alert"]').text()).toContain('assessment could not be saved');
+      expect(leave.text()).toBe('Cancel');
 
       await buttonNamed(wrapper, 'Edit ratings').trigger('click');
       expect(wrapper.text()).toContain('Rate your trials');

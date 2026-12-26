@@ -31,8 +31,9 @@
 - A routine starred or a setting changed in one browser tab carries over to your other open tabs.
 - Pulse Variability has a clearer design. Pick a sensor and a reading from one list, see the latest value above each trend, and tap a trend to read any point. Dates follow your device's day and month order.
 - Open a saved pulse result to see its full analysis, edit its notes, or delete it.
-- When a pulse reading stops early, the reason stays in view with ways to try again. With the camera and chest sensors together, the signal level now drops when both lose your pulse.
-- Estimated Breathing Response shows your progress through its five trials, and its charts shade each inhale where it happened.
+- When a pulse reading stops early, the reason stays in view with ways to try again. A reading ends at once when a sensor fails. With the camera and chest sensors together, the signal level now drops when both lose your pulse.
+- Estimated Breathing Response shows your progress through its five trials and the time left in each, and its charts shade each inhale where it happened. The result lists how each rate felt and marks the best match.
+- An assessment is saved as soon as you reach its result, with or without a routine. Saving one as a routine updates the routine from your last assessment and leaves your other routines alone.
 - On desktop, dropping a file on the window or following an outside link no longer replaces the app and ends your session.
 - On desktop, the scrollbar matches the light screens.
 

@@ -204,22 +204,29 @@ describe('MeasurementSession', () => {
     expect(result.activeSources).toEqual(['ppg']);
   });
 
-  it('makes a completed recording ineligible after an unresolved sensor error', async () => {
+  it('ends at once when one of its sensors fails, and says why', async () => {
     const camera = sensor({ ok: true });
+    const motion = sensor({ ok: true });
+    const onStateChange = vi.fn();
     const session = new MeasurementSession({
       protocol: 'quick-check',
       now: () => nowMs,
+      onStateChange,
     });
-    await session.start({ ppg: camera });
-    for (let index = 0; index < 70; index++) {
-      session.addDetectedSample(detectedSample(index * 1_000));
-    }
+    // An error while starting is reported by the start itself.
+    session.reportSensorError(new Error('Too early'));
+    await session.start({ ppg: camera, scg: motion });
+    session.addDetectedSample(detectedSample(0));
 
-    session.reportSensorError(new Error('Camera stream stopped unexpectedly.'));
+    session.reportSensorError(new Error('The camera stopped. Another app may be using it.'));
+    expect(onStateChange).toHaveBeenLastCalledWith('no-data');
+    expect(camera.stop).toHaveBeenCalledOnce();
+    expect(motion.stop).toHaveBeenCalledOnce();
+
     const result = session.stop();
-
-    expect(result.eligibility?.reasons).toContain('sensor-error');
-    expect(result.errorMessage).toContain('Camera stream stopped');
+    expect(result.state).toBe('no-data');
+    expect(result.eligibility).toBeUndefined();
+    expect(result.errorMessage).toBe('The camera stopped. Another app may be using it.');
   });
 
   it('keeps autocorrelation estimates out of the detected sample array', async () => {
@@ -304,20 +311,6 @@ describe('MeasurementSession', () => {
 
     expect(session.getResult().state).toBe('no-data');
     expect(camera.stop).toHaveBeenCalledOnce();
-  });
-
-  it('explains a silent sensor with the error that sensor reported', async () => {
-    const session = new MeasurementSession({ protocol: 'quick-check', now: () => nowMs });
-    await session.start({ ppg: sensor({ ok: true }) });
-    session.addDetectedSample(detectedSample(0));
-
-    session.reportSensorError(new Error('The camera stopped. Another app may be using it.'));
-    vi.advanceTimersByTime(5_000);
-
-    expect(session.getResult()).toMatchObject({
-      state: 'no-data',
-      errorMessage: 'The camera stopped. Another app may be using it.',
-    });
   });
 
   it('stops cleanly once and calculates protocol-specific eligibility', async () => {

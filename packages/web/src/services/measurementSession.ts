@@ -176,9 +176,9 @@ export class MeasurementSession {
     this.estimates.push(estimate);
   }
 
+  /** A reading can't be used once a sensor fails partway, so it ends here instead of running on. */
   reportSensorError(error: Error): void {
-    if (this.state !== 'acquiring' && this.state !== 'measuring') return;
-    this.errorMessage = error.message || 'A sensor error interrupted measurement quality.';
+    this.endWithoutResult(error.message || 'The sensor stopped working. Please try again.');
   }
 
   stop(finalSamples?: IBISample[]): MeasurementSessionResult {
@@ -206,8 +206,7 @@ export class MeasurementSession {
     this.eligibility = evaluateMeasurementEligibility(
       this.samples,
       this.protocol,
-      sampleSpanSeconds,
-      { hasUnresolvedSensorError: Boolean(this.errorMessage) }
+      sampleSpanSeconds
     );
     this.setState('complete');
     return this.getResult();
@@ -246,14 +245,12 @@ export class MeasurementSession {
     };
   }
 
-  private handleNoData(): void {
+  private endWithoutResult(message: string): void {
     if (this.state !== 'acquiring' && this.state !== 'measuring') return;
     this.clearTimers();
     this.snapshotActiveSources();
     this.stopActiveSensors();
-    // A sensor that reported why it stopped explains the silence better.
-    this.errorMessage ??=
-      'No detected heart beats were received. Reposition the sensor and try again.';
+    this.errorMessage = message;
     this.setState('no-data');
   }
 
@@ -289,7 +286,13 @@ export class MeasurementSession {
   private refreshNoDataTimeout(): void {
     this.clearNoDataTimeout();
     const settlingMs = this.state === 'acquiring' ? FIRST_BEAT_SETTLING_MS : 0;
-    this.noDataTimeoutId = setTimeout(() => this.handleNoData(), settlingMs + this.noDataTimeoutMs);
+    this.noDataTimeoutId = setTimeout(
+      () =>
+        this.endWithoutResult(
+          'No detected heart beats were received. Reposition the sensor and try again.'
+        ),
+      settlingMs + this.noDataTimeoutMs
+    );
   }
 
   private clearNoDataTimeout(): void {
