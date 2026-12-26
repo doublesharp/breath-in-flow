@@ -24,6 +24,7 @@
   --text-danger: #932d22;
   --line-subtle: #193e3426;
   --line-strong: #193e344d;
+  --select-arrow: var(--arrow-on-light);
   background: var(--paper);
   color: var(--ink);
 }
@@ -32,8 +33,12 @@ html[data-surface='light'] {
   color-scheme: light;
 }
 html[data-surface='light'],
-html[data-surface='light'] body {
+html[data-surface='light'] body,
+html[data-surface='light']::-webkit-scrollbar-track {
   background-color: var(--paper);
+}
+html[data-surface='light']::-webkit-scrollbar-thumb {
+  background-color: #193e344d;
 }
 .app-shell {
   background: var(--surface-page);
@@ -1120,6 +1125,7 @@ html[data-surface='light'] body {
   --accent-sage: #b1c8b5;
   --line-strong: #d9ffe44d;
   --surface-inset: #163b38;
+  --select-arrow: var(--arrow-on-dark);
   --surface-raised: #204640;
   --text-danger: #ffb9a6;
   scroll-margin: 1rem;

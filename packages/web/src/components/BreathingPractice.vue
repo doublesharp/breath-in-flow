@@ -559,7 +559,8 @@
                       v-model.number="volume"
                       min="0"
                       max="100"
-                      class="min-w-0 flex-1 accent-sage"
+                      class="min-w-0 flex-1"
+                      :style="{ '--filled': `${volume}%` }"
                     />
                   </label>
                 </div>

@@ -18,6 +18,9 @@
   --text-danger: color-mix(in srgb, var(--accent-terracotta) 60%, var(--text-primary));
   --line-subtle: rgba(229, 220, 197, 0.12);
   --line-strong: rgba(229, 220, 197, 0.22);
+  --arrow-on-dark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23b5c7bb' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --arrow-on-light: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2351685d' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --select-arrow: var(--arrow-on-dark);
   --inhale-time: 4s;
   --exhale-time: 4s;
   /* Earthy palette */
@@ -116,12 +119,12 @@ button {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(229, 220, 197, 0.18);
+  background: var(--line-strong);
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(229, 220, 197, 0.3);
+  background: var(--text-muted);
 }
 
 /* Enhanced glass morphism — registered as utility so @apply works */
@@ -273,6 +276,34 @@ button {
 .phase-complete {
   @apply text-white;
   background: linear-gradient(135deg, #4d7f4d 0%, #77b077 100%);
+}
+
+/* One slider for every platform, because each draws its own. `--filled` is the part before the thumb. */
+input[type='range'] {
+  appearance: none;
+  background: none;
+  cursor: pointer;
+}
+
+input[type='range']::-webkit-slider-runnable-track {
+  height: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--accent-sage) var(--filled, 0%),
+    var(--surface-inset) var(--filled, 0%)
+  );
+}
+
+input[type='range']::-webkit-slider-thumb {
+  width: 26px;
+  height: 26px;
+  margin-top: -10px;
+  appearance: none;
+  border: 3px solid var(--surface-raised);
+  border-radius: 50%;
+  background: var(--accent-sage);
 }
 
 /* Input styling */
@@ -959,7 +990,12 @@ textarea:focus-visible {
 }
 
 .form-select {
-  @apply block w-full cursor-pointer rounded-xl px-3 py-2 text-primary;
+  @apply block w-full cursor-pointer rounded-xl py-2 pr-10 pl-3 text-primary;
+  appearance: none;
+  background-image: var(--select-arrow);
+  background-position: right 0.75rem center;
+  background-repeat: no-repeat;
+  background-size: 1.1rem;
 }
 
 .form-input,
