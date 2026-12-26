@@ -1881,9 +1881,6 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   padding-inline: 0.75rem;
   font-size: 1rem;
 }
-.task-actions > button:disabled {
-  opacity: 0.55;
-}
 .task-actions > p {
   flex-basis: 100%;
   color: var(--text-secondary);

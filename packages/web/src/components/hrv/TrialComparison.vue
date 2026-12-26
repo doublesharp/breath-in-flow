@@ -1,5 +1,5 @@
 <template>
-  <div class="trial-comparison glass rounded-xl p-4">
+  <div class="trial-comparison card-solid">
     <div class="flex items-center justify-between mb-3">
       <h3 class="text-sm font-semibold text-white/70 uppercase tracking-wider">Trial Comparison</h3>
     </div>

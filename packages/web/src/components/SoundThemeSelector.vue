@@ -16,7 +16,7 @@
       </select>
       <button
         @click="testTheme"
-        class="btn-secondary flex shrink-0 items-center justify-center gap-2 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+        class="btn-secondary flex shrink-0 items-center justify-center gap-2 whitespace-nowrap"
         :disabled="!soundEnabled || previewing"
       >
         <svg

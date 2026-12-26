@@ -5,7 +5,7 @@
 - App Store and Google Play builds update through their store and leave out the GitHub update checks and download links.
 - The Practice artwork reaches the top of the screen on iPhone, and the clock and battery icons stay readable over light and dark screens. Android phones show the app's green behind their system bars.
 - Turning a phone sideways keeps text and controls clear of the camera housing, and Start Practice stays above the tab bar.
-- Buttons no longer look pressed after a tap turns them off on touch screens.
+- Buttons no longer look pressed after a tap turns them off on touch screens, and a button you can't use yet looks dimmed.
 - Finishing a practice shows its time, breaths, sets, and longest hold. Notes save themselves as you type, and a practice you finish by hand between sets ends on the same page.
 - Stopping early offers to save, keep practicing, or discard in plain words, and short messages confirm a save without waiting for a tap.
 - Set breaks show one rest countdown and which set comes next. On a computer, Space pauses and resumes the guide.

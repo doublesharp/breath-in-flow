@@ -64,7 +64,7 @@
         </p>
         <button
           data-testid="save-goal"
-          class="btn-primary disabled:opacity-45"
+          class="btn-primary"
           :disabled="selected === null"
           :aria-describedby="selected === null ? 'goal-selection-hint' : undefined"
           @click="save"

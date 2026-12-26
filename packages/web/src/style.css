@@ -1,5 +1,4 @@
-@import 'tailwindcss';
-@config "../tailwind.config.js";
+@import 'tailwindcss' source('./');
 
 :root {
   color-scheme: dark;
@@ -21,18 +20,10 @@
   --arrow-on-dark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23b5c7bb' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --arrow-on-light: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2351685d' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --select-arrow: var(--arrow-on-dark);
-  --inhale-time: 4s;
-  --exhale-time: 4s;
-  /* Earthy palette */
   --color-inhale: var(--accent-sage);
   --color-inhale-hold: var(--accent-clay);
-  --color-exhale: #86a35f; /* olive */
-  --color-exhale-hold: #e3b25c; /* amber wheat */
-  --color-extended: #c26a4f; /* terracotta */
-  /* Organic gradients in earth tones */
-  --gradient-ocean: linear-gradient(135deg, #2b231c 0%, #3a2f25 40%, #2c2a22 100%);
-  --gradient-aurora: linear-gradient(135deg, #2f261f 0%, #3f3328 30%, #4a382a 60%, #2f261f 100%);
-  --gradient-forest: linear-gradient(135deg, #2f3a2c 0%, #3c4a35 50%, #2f3a2c 100%);
+  --color-exhale: #86a35f;
+  --color-exhale-hold: #e3b25c;
 }
 
 @theme inline {
@@ -94,10 +85,6 @@ button {
   padding-right: max(var(--gutter-x, 0px), env(safe-area-inset-right, 0px));
 }
 
-.mobile-action-dock {
-  padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
-}
-
 /* Keep ambient decoration still so the breathing guide owns motion. */
 .animated-bg {
   position: fixed;
@@ -127,155 +114,10 @@ button {
   background: var(--text-muted);
 }
 
-/* Enhanced glass morphism — registered as utility so @apply works */
-@utility glass {
-  backdrop-filter: blur(40px);
-  -webkit-backdrop-filter: blur(40px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0.02) 100%);
-  box-shadow:
-    0 8px 32px rgba(0, 0, 0, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.05);
-}
-
-.glass-dark {
-  @apply backdrop-blur-2xl border border-white/[0.05];
-  background: linear-gradient(135deg, rgba(0, 0, 0, 0.3) 0%, rgba(0, 0, 0, 0.15) 100%);
-  box-shadow:
-    0 8px 32px rgba(0, 0, 0, 0.2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.03);
-}
-
-/* Frosted card variant */
-.glass-frosted {
-  @apply backdrop-blur-3xl border border-white/[0.1];
-  background: linear-gradient(
-    145deg,
-    rgba(255, 255, 255, 0.08) 0%,
-    rgba(255, 255, 255, 0.03) 50%,
-    rgba(255, 255, 255, 0.05) 100%
-  );
-  box-shadow:
-    0 20px 60px rgba(0, 0, 0, 0.15),
-    0 8px 20px rgba(0, 0, 0, 0.1),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.05);
-}
-
 /* Breathing circle animations */
 .breathing-circle {
   @apply rounded-full transition-all duration-300 ease-out;
   will-change: transform, box-shadow;
-}
-
-/* Organic glow effects - earth toned */
-.glow-blue {
-  box-shadow:
-    0 0 60px 15px rgba(107, 181, 156, 0.35),
-    0 0 100px 30px rgba(107, 181, 156, 0.2),
-    0 0 140px 50px rgba(107, 181, 156, 0.1),
-    inset 0 0 40px 8px rgba(107, 181, 156, 0.15);
-}
-
-.glow-purple {
-  box-shadow:
-    0 0 60px 15px rgba(208, 138, 91, 0.32),
-    0 0 100px 30px rgba(208, 138, 91, 0.18),
-    0 0 140px 50px rgba(208, 138, 91, 0.08),
-    inset 0 0 40px 8px rgba(208, 138, 91, 0.15);
-}
-
-.glow-green {
-  box-shadow:
-    0 0 60px 15px rgba(134, 163, 95, 0.32),
-    0 0 100px 30px rgba(134, 163, 95, 0.18),
-    0 0 140px 50px rgba(134, 163, 95, 0.08),
-    inset 0 0 40px 8px rgba(134, 163, 95, 0.15);
-}
-
-.glow-red {
-  box-shadow:
-    0 0 60px 15px rgba(194, 106, 79, 0.34),
-    0 0 100px 30px rgba(194, 106, 79, 0.2),
-    0 0 140px 50px rgba(194, 106, 79, 0.1),
-    inset 0 0 40px 8px rgba(194, 106, 79, 0.16);
-}
-
-.glow-amber {
-  box-shadow:
-    0 0 60px 15px rgba(227, 178, 92, 0.34),
-    0 0 100px 30px rgba(227, 178, 92, 0.2),
-    0 0 140px 50px rgba(227, 178, 92, 0.1),
-    inset 0 0 40px 8px rgba(227, 178, 92, 0.16);
-}
-
-.glow-indigo {
-  box-shadow:
-    0 0 60px 15px rgba(150, 130, 110, 0.32),
-    0 0 100px 30px rgba(150, 130, 110, 0.18),
-    0 0 140px 50px rgba(150, 130, 110, 0.08),
-    inset 0 0 40px 8px rgba(150, 130, 110, 0.14);
-}
-
-.glow-emerald {
-  box-shadow:
-    0 0 60px 15px rgba(107, 181, 156, 0.35),
-    0 0 100px 30px rgba(107, 181, 156, 0.2),
-    0 0 140px 50px rgba(107, 181, 156, 0.1),
-    inset 0 0 40px 8px rgba(107, 181, 156, 0.15);
-}
-
-/* Breathing pulse animation for glows */
-.glow-breathing {
-  animation: breathe-glow 4s ease-in-out infinite;
-}
-
-@keyframes breathe-glow {
-  0%,
-  100% {
-    filter: brightness(1) blur(0px);
-    transform: scale(1);
-  }
-  50% {
-    filter: brightness(1.1) blur(1px);
-    transform: scale(1.02);
-  }
-}
-
-/* Phase colors - earth inspired */
-.phase-inhale {
-  @apply text-white;
-  background: linear-gradient(135deg, #5fae90 0%, #78c0a9 100%);
-}
-
-.phase-inhale-hold {
-  @apply text-white;
-  background: linear-gradient(135deg, #bb7748 0%, #d08a5b 100%);
-}
-
-.phase-exhale {
-  @apply text-white;
-  background: linear-gradient(135deg, #76945d 0%, #9bb97a 100%);
-}
-
-.phase-exhale-hold {
-  @apply text-white;
-  background: linear-gradient(135deg, #d59c42 0%, #eac06a 100%);
-}
-
-.phase-extended {
-  @apply text-white;
-  background: linear-gradient(135deg, #b35b46 0%, #c67256 100%);
-}
-
-.phase-idle {
-  @apply text-white;
-  background: linear-gradient(135deg, #64594f 0%, #7a6f62 100%);
-}
-
-.phase-complete {
-  @apply text-white;
-  background: linear-gradient(135deg, #4d7f4d 0%, #77b077 100%);
 }
 
 /* One slider for every platform, because each draws its own. `--filled` is the part before the thumb. */
@@ -317,14 +159,6 @@ input[type='number']::-webkit-outer-spin-button {
   margin: 0;
 }
 
-/* Card styling - organic and elevated */
-.card {
-  @apply glass rounded-3xl p-6;
-  box-shadow:
-    0 25px 50px -12px rgba(0, 0, 0, 0.25),
-    0 12px 24px -8px rgba(0, 0, 0, 0.15);
-}
-
 .card-solid {
   @apply rounded-2xl p-6;
   border: 1px solid var(--line-subtle);
@@ -345,31 +179,6 @@ input[type='number']::-webkit-outer-spin-button {
 .bg-surface-raised,
 .help-card {
   --text-muted: var(--text-muted-raised);
-}
-
-/* Floating card effect */
-.card-floating {
-  @apply rounded-3xl p-6;
-  background: linear-gradient(145deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0.02) 100%);
-  backdrop-filter: blur(40px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow:
-    0 32px 64px -16px rgba(0, 0, 0, 0.3),
-    0 16px 32px -8px rgba(0, 0, 0, 0.2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  transition:
-    transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1),
-    box-shadow 0.4s ease;
-}
-
-@media (hover: hover) {
-  .card-floating:hover {
-    transform: translateY(-4px);
-    box-shadow:
-      0 40px 80px -20px rgba(0, 0, 0, 0.35),
-      0 20px 40px -10px rgba(0, 0, 0, 0.25),
-      inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  }
 }
 
 /* Shared controls */
@@ -470,9 +279,9 @@ textarea:focus-visible {
   }
 }
 
-.btn:disabled,
-.btn[disabled] {
-  @apply opacity-60 cursor-not-allowed pointer-events-none;
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .btn-action {
@@ -1087,33 +896,7 @@ textarea:focus-visible {
   transform: translateX(4px);
 }
 
-/* Progress indicator */
-.progress-ring {
-  transition: stroke-dashoffset 0.1s linear;
-}
-
 /* Animations - smooth and natural */
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(16px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes slideIn {
-  from {
-    opacity: 0;
-    transform: translateX(-24px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
 
 @keyframes scaleIn {
   from {
@@ -1126,87 +909,8 @@ textarea:focus-visible {
   }
 }
 
-@keyframes pulse-glow {
-  0%,
-  100% {
-    opacity: 1;
-    filter: brightness(1);
-  }
-  50% {
-    opacity: 0.85;
-    filter: brightness(1.1);
-  }
-}
-
-@keyframes float-gentle {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-8px);
-  }
-}
-
-@keyframes shimmer {
-  0% {
-    background-position: -200% 0;
-  }
-  100% {
-    background-position: 200% 0;
-  }
-}
-
-@keyframes ripple {
-  0% {
-    transform: scale(1);
-    opacity: 0.4;
-  }
-  100% {
-    transform: scale(2.5);
-    opacity: 0;
-  }
-}
-
-.animate-fade-in {
-  animation: fadeIn 0.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-.animate-slide-in {
-  animation: slideIn 0.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
 .animate-scale-in {
   animation: scaleIn 0.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-.animate-pulse-glow {
-  animation: pulse-glow 3s ease-in-out infinite;
-}
-
-.animate-float {
-  animation: float-gentle 4s ease-in-out infinite;
-}
-
-.animate-shimmer {
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.1), transparent);
-  background-size: 200% 100%;
-  animation: shimmer 2s infinite;
-}
-
-/* Transition utilities */
-.transition-smooth {
-  transition: all 0.4s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.transition-bounce {
-  transition: all 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-
-/* Organic shapes */
-.organic-blob {
-  border-radius: 60% 40% 30% 70% / 60% 30% 70% 40%;
-  animation: morph 8s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1224,29 +928,8 @@ textarea:focus-visible {
   }
 
   .animated-bg::before,
-  .animate-fade-in,
-  .animate-slide-in,
-  .animate-scale-in,
-  .animate-pulse-glow,
-  .animate-float,
-  .animate-shimmer,
-  .organic-blob {
+  .animate-scale-in {
     animation: none !important;
     transform: none !important;
-  }
-
-  .transition-smooth,
-  .transition-bounce {
-    transition: none !important;
-  }
-}
-
-@keyframes morph {
-  0%,
-  100% {
-    border-radius: 60% 40% 30% 70% / 60% 30% 70% 40%;
-  }
-  50% {
-    border-radius: 30% 60% 70% 40% / 50% 60% 30% 60%;
   }
 }
