@@ -415,7 +415,7 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
 }
 .practice-extras,
 .pulse-invite,
-.goal-suggestion .recommendation-actions {
+.goal-suggestion > div {
   display: flex;
   justify-content: center;
   align-items: center;
@@ -449,13 +449,14 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
 .pulse-invite button:last-child {
   font-size: 1.2rem;
 }
-.practice-choice .recommendation {
-  display: flex;
-  justify-content: center;
+.goal-suggestion {
   margin-top: 0.4rem;
-  background: transparent;
-  border: 0;
-  padding: 0;
+}
+.goal-suggestion > div {
+  gap: 0.25rem 0.5rem;
+}
+.pulse-suggestion {
+  margin-top: 1.5rem;
 }
 .goal-suggestion summary {
   cursor: pointer;

@@ -15,12 +15,12 @@ import { reloadPreferencesForTesting } from '@/composables/usePreferences';
 import type { useBreathingTimer } from '@/composables/useBreathingTimer';
 import { goBackInModal } from '@/composables/useModalIsolation';
 import { soundService } from '@/services/soundService';
-import RecommendedActions from '@/components/RecommendedActions.vue';
 import { presetConfig, guidedPresets } from '@/data/guidedPresets';
 import {
   DEFAULT_BREATHING_CONFIG,
   type BreathingConfig,
   type Session,
+  type UserGoal,
   type UserPreferences,
 } from '@breath-in-flow/shared';
 
@@ -1701,9 +1701,14 @@ describe('BreathingPractice goal recommendations', () => {
     sessionsRef.value = [];
   });
 
-  function mountWithGoal() {
+  // Another routine is selected, so the recommended one is offered beside it.
+  function mountWithGoal(goal: UserGoal = 'RELAX', ttsVoice?: string) {
+    localStorage.setItem(
+      LAST_CONFIG_STORAGE_KEY,
+      JSON.stringify({ name: 'Evening wind-down', ttsEnabled: true, ttsVoice })
+    );
     return mount(BreathingPractice, {
-      props: { goal: 'RELAX' },
+      props: { goal },
       global: {
         provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
         stubs: ['BreathingVisualizer'],
@@ -1711,114 +1716,65 @@ describe('BreathingPractice goal recommendations', () => {
     });
   }
 
-  it('offers the newest completed session as the repeatable last session', () => {
-    const inProgress: Session = {
-      ...completed('a0000000-0000-4000-8000-000000000001', 'Active', new Date('2026-03-03')),
-      status: 'IN_PROGRESS',
-      completedAt: undefined,
-    };
-    const newest = completed(
-      'a0000000-0000-4000-8000-000000000002',
-      'Newest',
-      new Date('2026-03-02')
-    );
-    const older = completed(
-      'a0000000-0000-4000-8000-000000000003',
-      'Older',
-      new Date('2026-03-01')
-    );
+  const click = (wrapper: Wrapper, id: string) =>
+    wrapper.get(`[data-testid="${id}"]`).trigger('click');
+
+  async function startedWith(wrapper: Wrapper, id: string): Promise<BreathingConfig> {
+    createSessionMock.mockReturnValue({ id, sets: [] });
+    await click(wrapper, id);
+    await skipBeforeCheckIn(wrapper);
+    expect(createSessionMock).toHaveBeenCalledTimes(1);
+    return createSessionMock.mock.calls[0][0] as BreathingConfig;
+  }
+
+  it('repeats the newest completed session with its own voice', async () => {
+    const day = (date: string) => new Date(`2026-03-0${date}`);
+    const active = completed('a0000000-0000-4000-8000-000000000001', 'Active', day('3'));
+    const newest = completed('a0000000-0000-4000-8000-000000000002', 'Newest', day('2'));
+    const older = completed('a0000000-0000-4000-8000-000000000003', 'Older', day('1'));
+    newest.configSnapshot.ttsVoice = 'kokoro:af_bella';
     // Storage keeps sessions newest-first.
-    sessionsRef.value = [inProgress, newest, older];
+    sessionsRef.value = [
+      { ...active, status: 'IN_PROGRESS', completedAt: undefined },
+      newest,
+      older,
+    ];
 
-    const wrapper = mountWithGoal();
-    const actions = wrapper.findComponent(RecommendedActions);
-    expect(actions.exists()).toBe(true);
-    expect((actions.props('lastSession') as Session | null)?.id).toBe(newest.id);
+    const wrapper = mountWithGoal('RELAX', 'kokoro:bf_emma');
+    expect(await startedWith(wrapper, 'repeat-last')).toMatchObject({
+      name: 'Newest',
+      ttsVoice: 'kokoro:af_bella',
+    });
+    expect(setVoiceMock).toHaveBeenLastCalledWith('kokoro:af_bella');
     wrapper.unmount();
   });
 
-  it('routes a recommended start through the session start request', async () => {
-    createSessionMock.mockReturnValue({ id: 'rec-start', sets: [] });
-    const wrapper = mountWithGoal();
-    const actions = wrapper.findComponent(RecommendedActions);
-
-    actions.vm.$emit('start', fullConfig('Recommended'));
-    await nextTick();
-    await skipBeforeCheckIn(wrapper);
-
-    expect(createSessionMock).toHaveBeenCalledTimes(1);
-    expect((createSessionMock.mock.calls[0][0] as BreathingConfig).name).toBe('Recommended');
+  it('starts the recommended routine with the chosen voice', async () => {
+    const wrapper = mountWithGoal('RELAX', 'kokoro:bf_emma');
+    expect(await startedWith(wrapper, 'start-recommended')).toMatchObject({
+      name: 'Stress Relief (Quick)',
+      ttsVoice: 'kokoro:bf_emma',
+    });
+    expect(setVoiceMock).toHaveBeenLastCalledWith('kokoro:bf_emma');
     wrapper.unmount();
   });
 
-  it('routes a repeat through the same session start request', async () => {
-    createSessionMock.mockReturnValue({ id: 'rec-repeat', sets: [] });
-    const wrapper = mountWithGoal();
-    const actions = wrapper.findComponent(RecommendedActions);
+  it('opens the recommended routine in practice settings', async () => {
+    const wrapper = mountWithGoal('RELAX', 'kokoro:bf_emma');
+    await click(wrapper, 'adjust-recommended');
 
-    actions.vm.$emit('repeat', fullConfig('Repeated'));
-    await nextTick();
-    await skipBeforeCheckIn(wrapper);
-
-    expect(createSessionMock).toHaveBeenCalledTimes(1);
-    expect((createSessionMock.mock.calls[0][0] as BreathingConfig).name).toBe('Repeated');
-    wrapper.unmount();
-  });
-
-  it('adjust assigns the cloned config and opens the configuration modal', async () => {
-    const wrapper = mountWithGoal();
-    const actions = wrapper.findComponent(RecommendedActions);
-
-    actions.vm.$emit('adjust', fullConfig('Adjusted'));
-    await nextTick();
-
-    const vm = wrapper.vm as unknown as {
-      config: { name: string };
-      showConfigModal: boolean;
-    };
-    expect(vm.config.name).toBe('Adjusted');
+    const vm = wrapper.vm as unknown as { config: BreathingConfig; showConfigModal: boolean };
+    expect(vm.config).toMatchObject({ name: 'Stress Relief (Quick)', ttsVoice: 'kokoro:bf_emma' });
     expect(vm.showConfigModal).toBe(true);
     expect(createSessionMock).not.toHaveBeenCalled();
+    // It is the selected routine now, so it is no longer offered separately.
+    expect(wrapper.find('[data-testid="routine-shortcuts"]').exists()).toBe(false);
     wrapper.unmount();
   });
 
-  it.each([
-    ['start', undefined, 'kokoro:bf_emma'],
-    ['repeat', 'kokoro:af_bella', 'kokoro:af_bella'],
-    ['adjust', undefined, 'kokoro:bf_emma'],
-    ['adjust', 'kokoro:am_michael', 'kokoro:am_michael'],
-  ] as const)('preserves the intended voice for %s with %s', async (action, voice, expected) => {
-    localStorage.setItem(
-      'herb_breathing_last_config',
-      JSON.stringify({
-        ttsEnabled: true,
-        ttsVoice: 'kokoro:bf_emma',
-      })
-    );
-    createSessionMock.mockReturnValue({ id: 'voice-choice', sets: [] });
-    const wrapper = mountWithGoal();
-    await flushPromises();
-    const actions = wrapper.findComponent(RecommendedActions);
-    actions.vm.$emit(action, { ...fullConfig('Voice choice'), ttsVoice: voice });
-    await nextTick();
-    if (action !== 'adjust') {
-      await skipBeforeCheckIn(wrapper);
-      expect(createSessionMock).toHaveBeenCalledWith(
-        expect.objectContaining({ ttsVoice: expected }),
-        undefined
-      );
-    }
-    expect(setVoiceMock).toHaveBeenLastCalledWith(expected);
-    wrapper.unmount();
-  });
-
-  it('opening the Lab from recommendations switches tabs', async () => {
-    const wrapper = mountWithGoal();
-    const actions = wrapper.findComponent(RecommendedActions);
-
-    actions.vm.$emit('openLab');
-    await nextTick();
-
+  it('suggests a pulse reading when that is the goal', async () => {
+    const wrapper = mountWithGoal('EXPLORE_PULSE_VARIABILITY');
+    await click(wrapper, 'open-lab');
     expect(wrapper.emitted('switch-tab')).toEqual([['lab']]);
     wrapper.unmount();
   });

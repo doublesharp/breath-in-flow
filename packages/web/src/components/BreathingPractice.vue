@@ -869,14 +869,10 @@
           </button>
         </section>
         <RecommendedActions
-          v-if="goal"
-          :goal="goal"
-          :last-session="lastSession"
-          :inline="usingRecommendation"
-          in-practice
+          v-if="goal && !usingRecommendation"
+          :routine="suggested"
           @start="startRecommendedSession"
           @adjust="handleRecommendedAdjust"
-          @repeat="requestSessionStart"
           @open-lab="handleOpenLab"
         />
         <div v-if="showLabCta && !labCtaDismissed && goal !== 'EXPLORE_PULSE_VARIABILITY'" class="pulse-invite">
@@ -924,7 +920,7 @@ import StartCountdown from './StartCountdown.vue';
 import BreathPreview from './BreathPreview.vue';
 import FlowIcon from './FlowIcon.vue';
 import { formatSessionPattern, practiceLengths, remainingPracticeTime } from '@/utils/practiceSummary';
-import { resolveRecommendation } from '@/services/recommendationService';
+import { recommendedRoutine } from '@/services/recommendationService';
 import { guidedPresets, presetConfig } from '@/data/guidedPresets';
 import PatternSummary from './PatternSummary.vue';
 import SessionTotals from './SessionTotals.vue';
@@ -1181,10 +1177,7 @@ function getValidatedConfig(): BreathingConfig | null {
 }
 
 const lengths = computed(() => (canUseConfig.value ? practiceLengths(config) : []));
-const suggested = computed(() => {
-  const choice = props.goal && resolveRecommendation(props.goal);
-  return choice?.kind === 'practice' ? guidedPresets.find((p) => p.id === choice.presetId) : undefined;
-});
+const suggested = computed(() => recommendedRoutine(props.goal));
 const usingRecommendation = computed(() => {
   const preset = suggested.value?.config;
   return (
@@ -1204,12 +1197,7 @@ if (!savedConfig && !selectedConfig?.value && !props.openSettings) {
     suggested,
     (preset) => {
       if (!preset || config.name !== 'Quick Practice') return;
-      replaceConfig({
-        ...presetConfig(preset),
-        soundEnabled: config.soundEnabled,
-        ttsEnabled: config.ttsEnabled,
-        ttsVoice: config.ttsVoice,
-      });
+      replaceConfig(withCurrentAudio(presetConfig(preset)));
       configName.value = config.name;
     },
     { immediate: true }
@@ -1929,7 +1917,8 @@ onMounted(consumeShortcut);
 watch(() => props.shortcut, consumeShortcut, { flush: 'post' });
 
 function withCurrentAudio(routine: BreathingConfig): BreathingConfig {
-  return { ...routine, soundEnabled: config.soundEnabled, ttsEnabled: config.ttsEnabled };
+  const { soundEnabled, ttsEnabled, ttsVoice } = config;
+  return { ...routine, soundEnabled, ttsEnabled, ttsVoice };
 }
 
 function startRecommendedSession(sessionConfig: BreathingConfig) {
@@ -1937,12 +1926,7 @@ function startRecommendedSession(sessionConfig: BreathingConfig) {
 }
 
 function handleRecommendedAdjust(sessionConfig: BreathingConfig) {
-  replaceConfig({
-    ...sessionConfig,
-    soundEnabled: config.soundEnabled,
-    ttsEnabled: config.ttsEnabled,
-    ttsVoice: sessionConfig.ttsVoice ?? config.ttsVoice,
-  });
+  replaceConfig(withCurrentAudio(sessionConfig));
   configName.value = sessionConfig.name;
   showConfigModal.value = true;
 }
