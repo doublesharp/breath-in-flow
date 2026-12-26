@@ -549,15 +549,15 @@
                 </div>
 
                 <div class="help-card">
-                  <h4 class="help-card-title">Analytics Dashboard</h4>
+                  <h4 class="help-card-title">Analytics</h4>
                   <p class="text-secondary text-sm">
                     Choose <strong>Journal → Analytics</strong> to see trends across completed sessions.
                   </p>
                   <ul class="help-list">
-                    <li><strong>Sessions per Week:</strong> Track weekly practice consistency.</li>
-                    <li><strong>Breath Hold Progress:</strong> Follow inhale and exhale hold times over time.</li>
+                    <li><strong>Totals:</strong> Every session and set so far, with your average and longest hold.</li>
+                    <li><strong>Sessions per week:</strong> How often you practice, over a month or up to a year.</li>
                     <li>
-                      <strong>Summary Stats:</strong> Review total sessions, total sets, average hold, and best hold.
+                      <strong>Breath holds:</strong> How your inhale and exhale holds change over the same period.
                     </li>
                   </ul>
                 </div>

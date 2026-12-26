@@ -350,7 +350,7 @@ test('primary phone surfaces meet the mobile interaction contract', async ({ pag
 
   await page.getByRole('button', { name: 'View session history' }).click();
   await page.getByRole('button', { name: 'View analytics and insights' }).click();
-  await expect(page.getByRole('heading', { name: 'Analytics Dashboard' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Analytics', exact: true })).toBeVisible();
   await assertMobileCompliance(page, 'Analytics');
 
   await page.getByRole('button', { name: 'Open help' }).click();

@@ -10,7 +10,8 @@
 - When camera or motion access is off, the message names the right place to turn it on for iPhone, Android, desktop, or your browser.
 - A session now pauses where the guide stopped when your computer or phone sleeps, instead of finishing on its own and recording the sleep as a breath hold. A guided assessment trial goes back to its setup step.
 - The Android launch logo keeps its shape, the app icon fits inside round launcher icons, and Android 13 and later can tint it to match your wallpaper.
-- The hold chart in Analytics counts only the sessions that include a hold.
+- Analytics matches the Journal's light design. Choose 4, 8, or 12 weeks or a year for both charts, read each week's count on its bar, and follow inhale and exhale holds on separate lines.
+- Weekly averages in Analytics start from your first session, and the hold chart counts only the sessions that include a hold.
 - A routine starred or a setting changed in one browser tab carries over to your other open tabs.
 - Pulse trend dates follow your device's day and month order.
 - On desktop, dropping a file on the window or following an outside link no longer replaces the app and ends your session.

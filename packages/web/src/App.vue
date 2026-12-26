@@ -56,11 +56,7 @@
     </header>
 
     <main class="max-w-5xl mx-auto app-main safe-area-x [--gutter-x:1rem] sm:[--gutter-x:1.5rem] py-4 sm:py-6">
-      <button
-        v-if="activeTab === 'analytics'"
-        class="btn-ghost mb-3 inline-flex items-center gap-2"
-        @click="activeTab = 'history'"
-      >
+      <button v-if="activeTab === 'analytics'" class="btn-ghost back-link" @click="activeTab = 'history'">
         <FlowIcon name="arrow-left" /> Journal
       </button>
       <transition :key="practiceResetVersion" name="fade" mode="out-in" @after-leave="showTabFromTop">
@@ -82,6 +78,7 @@
           key="history"
           @repeat="loadConfig"
           @analytics="activeTab = 'analytics'"
+          @practice="activeTab = 'practice'"
         />
         <PracticePresets
           v-else-if="activeTab === 'configs'"
@@ -90,7 +87,7 @@
           @edit-config="editConfig"
           @create-config="createPreset"
         />
-        <AnalyticsDashboard v-else-if="activeTab === 'analytics'" key="analytics" />
+        <AnalyticsDashboard v-else-if="activeTab === 'analytics'" key="analytics" @practice="activeTab = 'practice'" />
       </transition>
     </main>
 
@@ -159,7 +156,7 @@ function isCurrent(id: string) {
   return id === activeTab.value || (id === 'history' && activeTab.value === 'analytics');
 }
 const activeTab = ref<'practice' | 'lab' | 'history' | 'configs' | 'analytics'>('practice');
-const pageTone = computed(() => (activeTab.value === 'lab' || activeTab.value === 'analytics' ? 'dark' : 'light'));
+const pageTone = computed(() => (activeTab.value === 'lab' ? 'dark' : 'light'));
 useSurfaceTone(pageTone);
 const selectedConfig = ref<BreathingConfig | null>(null);
 const openPracticeSettings = ref(false);

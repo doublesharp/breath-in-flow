@@ -1,166 +1,140 @@
 <template>
-  <div class="card-solid flex h-full min-w-0 flex-col">
-    <div class="mb-4 flex min-h-[44px] flex-wrap items-center justify-between gap-3">
-      <h3 class="text-lg font-semibold text-primary">{{ title }}</h3>
-      <div v-if="trends.length" class="flex flex-wrap items-center gap-2">
-        <span
-          v-for="{ type, change } in trends"
-          :key="type"
-          data-testid="hold-trend"
-          title="Change from the first holds to the latest"
-          :class="[
-            'inline-flex items-center gap-1 rounded-full px-3 py-1 text-sm font-medium',
-            change > 0
-              ? 'bg-sage/12 text-sage'
-              : change < 0
-                ? 'bg-terracotta/12 text-danger'
-                : 'bg-surface-raised text-muted',
-          ]"
-        >
-          {{ holdTypeLabel[type] }}
-          <svg
-            class="size-3.5 shrink-0"
-            role="img"
-            :aria-label="change > 0 ? 'Increase' : change < 0 ? 'Decrease' : 'No change'"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path
-              :d="change > 0 ? 'M12 20V4m-6 6 6-6 6 6' : change < 0 ? 'M12 4v16m-6-6 6 6 6-6' : 'M4 12h16m-6-6 6 6-6 6'"
-            />
-          </svg>
-          {{ Math.abs(change).toFixed(1) }}s
-        </span>
-      </div>
-    </div>
-
-    <figure v-if="chartData">
-      <div class="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
-        <span class="inline-flex items-center gap-1.5">
-          <span aria-hidden="true" class="size-2.5 rounded-full bg-sand"></span>
-          Exhale hold
-        </span>
-        <span class="inline-flex items-center gap-1.5">
-          <span aria-hidden="true" class="size-2.5 bg-clay [clip-path:polygon(50%_0,100%_100%,0_100%)]"></span>
-          Inhale hold
-        </span>
-      </div>
-      <div class="h-64 rounded-xl bg-surface-inset p-2">
-        <Line :data="chartData" :options="chartOptions" aria-label="Breath hold progress" />
-      </div>
-      <ol aria-label="Extended hold values" class="sr-only">
-        <li v-for="(hold, index) in holdData" :key="index">
-          {{ format(hold.date, 'MMM d, yyyy') }} · {{ holdTypeLabel[hold.type] }} hold ·
-          {{ Math.round(hold.duration) }} seconds
-        </li>
-      </ol>
-      <figcaption class="mt-2 text-xs text-muted">Extended holds by session date</figcaption>
-    </figure>
-    <div v-else class="flex h-64 shrink-0 items-center justify-center rounded-xl bg-surface-inset p-2 text-muted">
-      <p>No hold data available</p>
-    </div>
-
-    <!-- Stats Summary -->
-    <div v-if="holdData.length" class="mt-auto grid grid-cols-3 gap-3 pt-4">
-      <div class="bg-surface-inset rounded-lg p-2 sm:p-3 text-center">
-        <div class="text-xs text-muted uppercase tracking-wider">Average</div>
-        <div class="text-lg font-semibold tabular-nums text-primary mt-1">
-          {{ formatDuration(averageHold) }}
+  <section class="chart-card">
+    <h3>Breath holds</h3>
+    <template v-if="holds.length">
+      <table class="hold-summary">
+        <thead>
+          <tr>
+            <th scope="col"><span class="sr-only">Hold</span></th>
+            <th scope="col">Average</th>
+            <th scope="col">Longest</th>
+            <th scope="col">Change</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="{ type, average, longest, change } in summary" :key="type">
+            <th scope="row">
+              <svg aria-hidden="true" viewBox="0 0 10 10" :fill="series[type].color">
+                <path v-if="type === 'INHALE'" d="M5 .5 9.8 9.2H.2Z" />
+                <circle v-else cx="5" cy="5" r="4.5" />
+              </svg>
+              {{ series[type].label }}
+            </th>
+            <td>{{ formatDuration(average) }}</td>
+            <td>{{ formatDuration(longest) }}</td>
+            <td data-testid="hold-change">
+              <template v-if="change === undefined"><span aria-label="Not enough holds yet">–</span></template>
+              <template v-else-if="change === 0">Steady</template>
+              <template v-else>
+                <FlowIcon :name="change > 0 ? 'arrow-up-right' : 'arrow-down-right'" />
+                <span class="sr-only">{{ change > 0 ? 'Up ' : 'Down ' }}</span>
+                {{ formatDuration(Math.abs(change)) }}
+              </template>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <figure>
+        <div class="chart-plot">
+          <Line
+            :data="chartData"
+            :options="chartOptions"
+            :plugins="[latestValues]"
+            aria-label="Length of each breath hold over time"
+          />
         </div>
-      </div>
-      <div class="bg-surface-inset rounded-lg p-2 sm:p-3 text-center">
-        <div class="text-xs text-muted uppercase tracking-wider">Best</div>
-        <div class="text-lg font-semibold tabular-nums text-primary mt-1">
-          {{ formatDuration(maxHold) }}
-        </div>
-      </div>
-      <div class="bg-surface-inset rounded-lg p-2 sm:p-3 text-center">
-        <div class="text-xs text-muted uppercase tracking-wider">Sessions</div>
-        <div class="text-lg font-semibold tabular-nums text-primary mt-1">
-          {{ sessionsWithHolds }}
-        </div>
-      </div>
-    </div>
-  </div>
+        <ol aria-label="Breath hold values" class="sr-only">
+          <li v-for="(hold, index) in holds" :key="index">
+            {{ fullDay.format(hold.date) }} · {{ series[hold.type].label }} hold · {{ formatDuration(hold.duration) }}
+          </li>
+        </ol>
+        <figcaption>
+          Holds from {{ sessionsWithHolds }} {{ sessionsWithHolds === 1 ? 'session' : 'sessions' }}. Change compares the
+          earliest and latest.
+        </figcaption>
+      </figure>
+    </template>
+    <p v-else class="chart-empty">No breath holds in this period.</p>
+  </section>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue';
 import { Line } from 'vue-chartjs';
-import {
-  Chart as ChartJS,
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  Title,
-  Tooltip,
-  Legend,
-  Filler,
-  type ChartData,
-  type ChartOptions,
-} from 'chart.js';
+import type { ChartData, ChartOptions, Plugin } from 'chart.js';
 import { formatDuration, type ExtendedHoldType, type Session } from '@breath-in-flow/shared';
-import { chartColors } from './chartColors';
-import { format, isSameDay } from 'date-fns';
+import { isSameDay } from 'date-fns';
+import FlowIcon from '../FlowIcon.vue';
+import { paperChartColors as colors } from './chartColors';
+import { axisTicks, chartMotion, drawValue, tooltipStyle, valueAxis } from './paperChart';
 
-ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend, Filler);
+const props = defineProps<{ sessions: Session[] }>();
 
-const props = withDefaults(
-  defineProps<{
-    title?: string;
-    sessions: Session[];
-  }>(),
-  {
-    title: 'Breath Hold Progress',
-  }
-);
-
-// Extract hold times from sessions
-interface HoldDataPoint {
+interface Hold {
   date: Date;
   completedAt: Date;
   duration: number;
   type: ExtendedHoldType;
-  numberInSession: number;
 }
 
-const holdTypeLabel = { INHALE: 'Inhale', EXHALE: 'Exhale' };
+// A triangle covers less area than a circle of the same radius, so it is drawn larger.
+const series = {
+  EXHALE: { label: 'Exhale', color: colors.exhale, pointStyle: 'circle', radius: 5 },
+  INHALE: { label: 'Inhale', color: colors.inhale, pointStyle: 'triangle', radius: 7 },
+} as const;
+// Past this many holds the points touch and the lines alone read better.
+const MOST_MARKED_HOLDS = 40;
 
-const holdData = computed<HoldDataPoint[]>(() => {
-  const points: HoldDataPoint[] = [];
+const shortDay = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+const fullDay = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+const dayAndTime = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+});
 
-  props.sessions.forEach((session) => {
-    const date = new Date(session.startedAt);
-    let numberInSession = 0;
-    session.sets.forEach((set) => {
-      set.extendedHolds.forEach((hold) => {
-        points.push({
-          date,
+const holds = computed<Hold[]>(() =>
+  props.sessions
+    .flatMap(({ startedAt, sets }) =>
+      sets.flatMap(({ extendedHolds }) =>
+        extendedHolds.map((hold) => ({
+          date: new Date(startedAt),
           completedAt: new Date(hold.completedAt),
           duration: hold.actualDuration,
           type: hold.type,
-          numberInSession: ++numberInSession,
-        });
-      });
-    });
-  });
-
-  return points.sort(
-    (a, b) => a.date.getTime() - b.date.getTime() || a.completedAt.getTime() - b.completedAt.getTime()
-  );
-});
+        }))
+      )
+    )
+    .sort((a, b) => a.date.getTime() - b.date.getTime() || a.completedAt.getTime() - b.completedAt.getTime())
+);
 
 const sessionsWithHolds = computed(
   () => props.sessions.filter(({ sets }) => sets.some(({ extendedHolds }) => extendedHolds.length)).length
 );
 
+const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+
+// Inhale and exhale holds differ in length, so each type is only compared with itself.
+const summary = computed(() =>
+  (['EXHALE', 'INHALE'] as const).flatMap((type) => {
+    const durations = holds.value.filter((hold) => hold.type === type).map(({ duration }) => duration);
+    if (!durations.length) return [];
+    // Compare equally sized, non-overlapping groups of up to three holds.
+    const group = Math.min(3, Math.floor(durations.length / 2));
+    return [
+      {
+        type,
+        average: mean(durations),
+        longest: Math.max(...durations),
+        change: group ? Math.round(mean(durations.slice(-group)) - mean(durations.slice(0, group))) : undefined,
+      },
+    ];
+  })
+);
+
 const dateTicks = computed(() => {
-  const points = holdData.value;
+  const points = holds.value;
   const last = points.length - 1;
   if (last <= 0 || isSameDay(points[0].date, points[last].date)) return new Set([last]);
 
@@ -177,81 +151,66 @@ const dateTicks = computed(() => {
   return ticks;
 });
 
-const averageHold = computed(() => {
-  if (!holdData.value.length) return 0;
-  return holdData.value.reduce((sum, h) => sum + h.duration, 0) / holdData.value.length;
-});
+const latestValues: Plugin<'line'> = {
+  id: 'latestValues',
+  afterDatasetsDraw(chart) {
+    const types = holds.value.map(({ type }) => type);
+    const ends = summary.value.flatMap(({ type }, dataset) => {
+      const index = types.lastIndexOf(type);
+      const point = chart.getDatasetMeta(dataset).data[index];
+      return point ? [{ x: point.x, y: point.y, text: formatDuration(holds.value[index].duration) }] : [];
+    });
+    ends.sort((a, b) => a.y - b.y);
+    const overlap = ends.length === 2 ? Math.max(0, 16 - (ends[1].y - ends[0].y)) / 2 : 0;
+    ends.forEach(({ x, y, text }, index) =>
+      drawValue(chart.ctx, text, x + 11, y + (index ? overlap : -overlap), 'left')
+    );
+  },
+};
 
-const maxHold = computed(() => {
-  if (!holdData.value.length) return 0;
-  return Math.max(...holdData.value.map((h) => h.duration));
-});
-
-// Inhale and exhale holds differ in length, so each type only compares with itself.
-const trends = computed(() =>
-  (['EXHALE', 'INHALE'] as const).flatMap((type) => {
-    const durations = holdData.value.filter((hold) => hold.type === type).map((hold) => hold.duration);
-    if (durations.length < 2) return [];
-
-    // Compare equally sized, non-overlapping groups of up to three holds.
-    const groupSize = Math.min(3, Math.floor(durations.length / 2));
-    const average = (group: number[]) => group.reduce((sum, duration) => sum + duration, 0) / groupSize;
-    return [{ type, change: average(durations.slice(-groupSize)) - average(durations.slice(0, groupSize)) }];
-  })
-);
-
-const chartData = computed<ChartData<'line'> | null>(() => {
-  if (!holdData.value.length) return null;
-
-  const labels = holdData.value.map((hold) => format(hold.date, 'MMM d'));
-  const data = holdData.value.map((h) => h.duration);
-
+const chartData = computed<ChartData<'line', (number | null)[]>>(() => {
+  const marked = holds.value.length <= MOST_MARKED_HOLDS;
   return {
-    labels,
-    datasets: [
-      {
-        label: 'Hold Duration (seconds)',
-        data,
-        borderColor: chartColors.sage,
-        backgroundColor: `${chartColors.sage}1a`,
-        fill: true,
-        tension: 0.4,
-        pointRadius: 6,
-        pointHoverRadius: 8,
-        pointBackgroundColor: holdData.value.map((h) => (h.type === 'INHALE' ? chartColors.clay : chartColors.sand)),
-        pointStyle: holdData.value.map((h) => (h.type === 'INHALE' ? 'triangle' : 'circle')),
-        pointBorderColor: chartColors.inset,
-        pointBorderWidth: 2,
-      },
-    ],
+    labels: holds.value.map(({ date }) => shortDay.format(date)),
+    datasets: summary.value.map(({ type }) => ({
+      label: series[type].label,
+      data: holds.value.map((hold) => (hold.type === type ? hold.duration : null)),
+      spanGaps: true,
+      cubicInterpolationMode: 'monotone' as const,
+      borderColor: series[type].color,
+      borderWidth: 2,
+      borderJoinStyle: 'round' as const,
+      borderCapStyle: 'round' as const,
+      pointRadius: marked ? series[type].radius : 0,
+      pointHoverRadius: series[type].radius + 2,
+      pointStyle: series[type].pointStyle,
+      pointBackgroundColor: series[type].color,
+      pointHoverBackgroundColor: series[type].color,
+      pointBorderColor: colors.card,
+      pointHoverBorderColor: colors.card,
+      pointBorderWidth: 2,
+      pointHoverBorderWidth: 2,
+    })),
   };
 });
 
 const chartOptions = computed<ChartOptions<'line'>>(() => ({
   responsive: true,
   maintainAspectRatio: false,
+  animation: chartMotion(),
+  interaction: { mode: 'nearest', axis: 'x', intersect: false },
+  // Room for the latest value at the end of each line.
+  layout: { padding: { top: 10, right: holds.value.some(({ duration }) => duration >= 59.5) ? 54 : 34 } },
   plugins: {
-    legend: {
-      display: false,
-    },
     tooltip: {
-      backgroundColor: chartColors.inset,
-      titleColor: chartColors.primary,
-      bodyColor: chartColors.secondary,
-      borderColor: chartColors.lineStrong,
-      borderWidth: 1,
-      padding: 12,
+      ...tooltipStyle,
+      usePointStyle: true,
+      boxPadding: 4,
       callbacks: {
-        title: ([item]) => {
-          const hold = holdData.value[item.dataIndex];
-          return `${format(hold.date, 'MMM d, yyyy')} · Hold #${hold.numberInSession}`;
-        },
-        label: (context) => {
-          const hold = holdData.value[context.dataIndex];
-          return [
-            `${holdTypeLabel[hold.type]} hold: ${formatDuration(hold.duration)}`,
-            format(hold.completedAt, 'h:mm a'),
-          ];
+        title: ([item]) => formatDuration(holds.value[item.dataIndex].duration),
+        label: ({ dataIndex }) => {
+          const { type, completedAt } = holds.value[dataIndex];
+          return `${series[type].label} hold · ${dayAndTime.format(completedAt)}`;
         },
       },
     },
@@ -261,25 +220,14 @@ const chartOptions = computed<ChartOptions<'line'>>(() => ({
       afterBuildTicks: (scale) => {
         scale.ticks = scale.ticks.filter(({ value }) => dateTicks.value.has(value));
       },
-      grid: {
-        display: false,
-      },
-      ticks: {
-        color: chartColors.secondary,
-        align: 'inner',
-        autoSkip: false,
-        maxRotation: 0,
-      },
+      border: { color: colors.lineStrong },
+      grid: { display: false },
+      ticks: { ...axisTicks, align: 'inner' },
     },
     y: {
-      min: 0,
-      grid: {
-        color: chartColors.lineSubtle,
-      },
-      ticks: {
-        color: chartColors.secondary,
-        callback: (value) => `${value}s`,
-      },
+      ...valueAxis,
+      grace: '8%',
+      ticks: { ...axisTicks, maxTicksLimit: 5, padding: 8, callback: (value) => `${value}s` },
     },
   },
 }));

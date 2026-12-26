@@ -1,12 +1,13 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { shallowMount, type VueWrapper } from '@vue/test-utils';
-import { afterEach, describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Bar, Line } from 'vue-chartjs';
-import type { TooltipItem } from 'chart.js';
-// The project uses `HoldTimeChart.vue` as the time chart component.
+import type { ExtendedHoldType, Session } from '@breath-in-flow/shared';
+import { chartColors, paperChartColors } from '@/components/charts/chartColors';
 import HoldTimeChart from '@/components/charts/HoldTimeChart.vue';
 import SessionsPerWeekChart from '@/components/charts/SessionsPerWeekChart.vue';
 import StressChart from '@/components/charts/StressChart.vue';
-import type { Session } from '@breath-in-flow/shared';
 import type { StressDataPoint } from '@/services/wearables/types';
 
 // Stub Chart.js used by the chart components to avoid initializing canvases.
@@ -23,13 +24,27 @@ vi.mock('chart.js', async (importOriginal) => {
   };
 });
 
-function makeSession(id: string, startedAt: Date): Session {
+type HoldInput = [duration: number, type?: ExtendedHoldType];
+
+function makeSession(id: string, startedAt: Date, holds: HoldInput[] = []): Session {
   return {
     id,
     configId: 'config',
     configSnapshot: {} as Record<string, unknown>,
     status: 'COMPLETED',
-    sets: [],
+    sets: holds.map(([actualDuration, type = 'EXHALE'], index) => ({
+      setNumber: index + 1,
+      completedRepetitions: 1,
+      startedAt,
+      extendedHolds: [
+        {
+          completedAt: new Date(+startedAt + (index + 1) * 60_000),
+          actualDuration,
+          type,
+          mode: 'TOLERANCE',
+        },
+      ],
+    })),
     targetSets: 1,
     completedSets: 1,
     startedAt,
@@ -38,27 +53,80 @@ function makeSession(id: string, startedAt: Date): Session {
 }
 
 function makeStressPoint(value: number, timestamp: string): StressDataPoint {
-  return {
-    value,
-    timestamp: new Date(timestamp),
-    source: 'test',
-  };
+  return { value, timestamp: new Date(timestamp), source: 'test' };
 }
 
-function statValue(wrapper: VueWrapper, label: string) {
-  const labelNode = wrapper.findAll('.uppercase').find((node) => node.text() === label);
-  expect(labelNode, `Missing ${label} statistic`).toBeDefined();
-  return labelNode!.element.nextElementSibling!.textContent!.trim();
-}
+/* eslint-disable @typescript-eslint/no-explicit-any -- Chart.js options are too deep to type usefully here. */
+const chartProps = (wrapper: VueWrapper<any>, chart: typeof Bar | typeof Line) =>
+  wrapper.getComponent(chart as any).vm.$attrs as { data: any; options: any; plugins: any[] };
 
+function drawPlugin(plugin: any, points: { x: number; y: number }[][]) {
+  const ctx = { save: vi.fn(), restore: vi.fn(), fillText: vi.fn() };
+  plugin.afterDatasetsDraw({ ctx, getDatasetMeta: (index: number) => ({ data: points[index] }) });
+  return ctx.fillText.mock.calls;
+}
+/* eslint-enable @typescript-eslint/no-explicit-any */
+
+const spaced = (text: string) => text.replace(/\s+/g, ' ').trim();
+const holdRows = (wrapper: VueWrapper) =>
+  wrapper
+    .findAll('tbody tr')
+    .map((row) => [row.get('th').text(), ...row.findAll('td').map((cell) => spaced(cell.text()))]);
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: new Date(2026, 5, 24, 12), toFake: ['Date'] });
+});
 afterEach(() => {
   vi.useRealTimers();
 });
 
+describe('chart colors', () => {
+  it('match the tokens the rest of each surface uses', () => {
+    const tokens = (file: string, selector: string) => {
+      const css = readFileSync(resolve(__dirname, '../../src', file), 'utf8');
+      const block = css.slice(
+        css.indexOf(`${selector} {`),
+        css.indexOf('\n}', css.indexOf(`${selector} {`))
+      );
+      return Object.fromEntries(
+        [...block.matchAll(/--([\w-]+):\s*([^;]+);/g)].map(([, name, value]) => [name, value])
+      );
+    };
+    const dark = tokens('style.css', ':root');
+    expect(chartColors).toEqual({
+      card: dark['surface-card'],
+      inset: dark['surface-inset'],
+      primary: dark['text-primary'],
+      secondary: dark['text-secondary'],
+      muted: dark['text-muted'],
+      sage: dark['accent-sage'],
+      sand: dark['accent-sand'],
+      clay: dark['accent-clay'],
+      terracotta: dark['accent-terracotta'],
+      lineSubtle: dark['line-subtle'],
+      lineStrong: dark['line-strong'],
+    });
+
+    const paper = tokens('flow.css', '.flow-paper');
+    expect(paperChartColors).toMatchObject({
+      card: paper['surface-card'],
+      primary: tokens('flow.css', ':root').ink,
+      secondary: paper['text-secondary'],
+      muted: paper['text-muted'],
+      sage: paper['accent-sage'],
+      lineSubtle: paper['line-subtle'],
+      lineStrong: paper['line-strong'],
+    });
+  });
+});
+
 describe('HoldTimeChart.vue', () => {
-  it('mounts with empty data without throwing', () => {
-    const wrapper = shallowMount(HoldTimeChart, { props: { sessions: [] } });
-    expect(wrapper.text()).toContain('No hold data available');
+  it('says so when the period has no holds', () => {
+    const wrapper = shallowMount(HoldTimeChart, {
+      props: { sessions: [makeSession('steady', new Date(2026, 5, 1))] },
+    });
+    expect(wrapper.text()).toContain('No breath holds in this period.');
+    expect(wrapper.find('table').exists()).toBe(false);
   });
 
   it.each([
@@ -68,548 +136,211 @@ describe('HoldTimeChart.vue', () => {
     [60, '1m 0s'],
     [119.5, '2m 0s'],
     [125.4, '2m 5s'],
-  ])('normalizes rounded hold statistics at %s seconds', (duration, expected) => {
-    const session = makeSession('hold', new Date('2026-09-01T12:00:00Z'));
-    session.sets = [
-      {
-        setNumber: 1,
-        completedRepetitions: 1,
-        startedAt: session.startedAt,
-        extendedHolds: [
-          {
-            completedAt: session.completedAt!,
-            actualDuration: duration,
-            type: 'EXHALE',
-            mode: 'TOLERANCE',
-          },
-        ],
-      },
-    ];
-    const wrapper = shallowMount(HoldTimeChart, { props: { sessions: [session] } });
-    expect(statValue(wrapper, 'Average')).toBe(expected);
-    expect(statValue(wrapper, 'Best')).toBe(expected);
-    wrapper.unmount();
+  ])('rounds a hold of %s seconds to %s', (duration, expected) => {
+    const wrapper = shallowMount(HoldTimeChart, {
+      props: { sessions: [makeSession('hold', new Date(2026, 5, 1), [[duration]])] },
+    });
+    expect(holdRows(wrapper)).toEqual([['Exhale', expected, expected, '–']]);
   });
 
-  it('renders stats when sessions contain holds', () => {
-    // Build minimal session data expected by the component
-    const sessions: Session[] = [
-      {
-        id: 's1',
-        configId: 'c1',
-        configSnapshot: {} as Record<string, unknown>,
-        status: 'COMPLETED',
-        sets: [
-          {
-            setNumber: 1,
-            completedRepetitions: 0,
-            extendedHolds: [
-              {
-                completedAt: new Date(2025, 0, 1, 10).toISOString(),
-                actualDuration: 10,
-                type: 'INHALE',
-                mode: 'TIMED',
-              },
-              {
-                completedAt: new Date(2025, 0, 1, 13).toISOString(),
-                actualDuration: 20,
-                type: 'EXHALE',
-                mode: 'TIMED',
-              },
-            ],
-            startedAt: new Date(),
-            completedAt: new Date(),
-          },
-        ],
-        targetSets: 1,
-        completedSets: 1,
-        startedAt: new Date(2025, 0, 1, 9),
-        completedAt: new Date(),
-      } as unknown as Session,
-      {
-        id: 's2',
-        configId: 'c2',
-        configSnapshot: {} as Record<string, unknown>,
-        status: 'COMPLETED',
-        sets: [
-          {
-            setNumber: 1,
-            completedRepetitions: 0,
-            extendedHolds: [
-              {
-                completedAt: new Date(2025, 0, 3, 10).toISOString(),
-                actualDuration: 30,
-                type: 'INHALE',
-                mode: 'TIMED',
-              },
-            ],
-            startedAt: new Date(),
-            completedAt: new Date(),
-          },
-        ],
-        targetSets: 1,
-        completedSets: 1,
-        startedAt: new Date(2025, 0, 3, 9),
-        completedAt: new Date(),
-      } as unknown as Session,
+  it('gives each hold type its own line, summary, and place in the list', () => {
+    const sessions = [
+      makeSession('steady', new Date(2025, 0, 4, 9)),
+      makeSession('second', new Date(2025, 0, 3, 9), [[30, 'INHALE']]),
+      makeSession('first', new Date(2025, 0, 1, 9), [
+        [10, 'INHALE'],
+        [20, 'EXHALE'],
+      ]),
     ];
-
-    const wrapper = shallowMount(HoldTimeChart, { props: { sessions } });
-
-    // Should render summary stats
-    const text = wrapper.text();
-    expect(text).toContain('Average');
-    expect(text).toContain('Best');
-    expect(text).toContain('Sessions');
-
-    expect(statValue(wrapper, 'Average')).toBe('20s');
-    expect(statValue(wrapper, 'Best')).toBe('30s');
-    expect(statValue(wrapper, 'Sessions')).toBe('2');
-    const chart = wrapper.getComponent(Line);
-    expect(chart.vm.$attrs.data).toMatchObject({
-      labels: ['Jan 1', 'Jan 1', 'Jan 3'],
-      datasets: [{ pointStyle: ['triangle', 'circle', 'triangle'] }],
+    const wrapper = shallowMount(HoldTimeChart, {
+      props: { sessions },
+      global: { stubs: { FlowIcon: true } },
     });
-    expect(wrapper.get('figcaption').text()).toBe('Extended holds by session date');
+
+    expect(holdRows(wrapper)).toEqual([
+      ['Exhale', '20s', '20s', '–'],
+      ['Inhale', '20s', '30s', 'Up 20s'],
+    ]);
+    const { data, options } = chartProps(wrapper, Line);
+    expect(data).toMatchObject({
+      labels: ['Jan 1', 'Jan 1', 'Jan 3'],
+      datasets: [
+        {
+          label: 'Exhale',
+          data: [null, 20, null],
+          pointStyle: 'circle',
+          borderColor: paperChartColors.exhale,
+        },
+        {
+          label: 'Inhale',
+          data: [10, null, 30],
+          pointStyle: 'triangle',
+          borderColor: paperChartColors.inhale,
+        },
+      ],
+    });
     expect(
       wrapper
-        .get('[aria-label="Extended hold values"]')
+        .get('[aria-label="Breath hold values"]')
         .findAll('li')
         .map((item) => item.text())
     ).toEqual([
-      'Jan 1, 2025 · Inhale hold · 10 seconds',
-      'Jan 1, 2025 · Exhale hold · 20 seconds',
-      'Jan 3, 2025 · Inhale hold · 30 seconds',
+      'Jan 1, 2025 · Inhale hold · 10s',
+      'Jan 1, 2025 · Exhale hold · 20s',
+      'Jan 3, 2025 · Inhale hold · 30s',
     ]);
-    const options = chart.vm.$attrs.options as {
-      plugins: { tooltip: { callbacks: { title: (items: TooltipItem<'line'>[]) => string } } };
-      scales: { x: { afterBuildTicks: (scale: { ticks: Array<{ value: number }> }) => void } };
-    };
+    // The session without a hold isn't counted.
+    expect(wrapper.get('figcaption').text()).toContain('Holds from 2 sessions.');
+
     const xScale = { ticks: [{ value: 0 }, { value: 1 }, { value: 2 }] };
     options.scales.x.afterBuildTicks(xScale);
     expect(xScale.ticks).toEqual([{ value: 0 }, { value: 2 }]);
-    const tooltipTitle = options.plugins.tooltip.callbacks.title;
-    expect(tooltipTitle([{ dataIndex: 1 } as TooltipItem<'line'>])).toBe('Jan 1, 2025 · Hold #2');
-    expect(tooltipTitle([{ dataIndex: 2 } as TooltipItem<'line'>])).toBe('Jan 3, 2025 · Hold #1');
+    const { title, label } = options.plugins.tooltip.callbacks;
+    expect(title([{ dataIndex: 1 }])).toBe('20s');
+    expect(spaced(label({ dataIndex: 1 }))).toBe('Exhale hold · Jan 1, 9:02 AM');
+    expect(options.scales.y.ticks.callback(40)).toBe('40s');
   });
 
-  it('displays improvement when enough data exists', () => {
-    const sessions: Session[] = [
-      {
-        id: 's1',
-        configId: 'c1',
-        configSnapshot: {} as Record<string, unknown>,
-        status: 'COMPLETED',
-        sets: [
-          {
-            setNumber: 1,
-            completedRepetitions: 0,
-            extendedHolds: [
-              {
-                completedAt: new Date('2025-01-01T10:00:00Z').toISOString(),
-                actualDuration: 10,
-                type: 'INHALE',
-                mode: 'TIMED',
-              },
-              {
-                completedAt: new Date('2025-01-02T10:00:00Z').toISOString(),
-                actualDuration: 12,
-                type: 'EXHALE',
-                mode: 'TIMED',
-              },
-              {
-                completedAt: new Date('2025-01-03T10:00:00Z').toISOString(),
-                actualDuration: 11,
-                type: 'INHALE',
-                mode: 'TIMED',
-              },
-              {
-                completedAt: new Date('2025-01-04T10:00:00Z').toISOString(),
-                actualDuration: 25,
-                type: 'EXHALE',
-                mode: 'TIMED',
-              },
-              {
-                completedAt: new Date('2025-01-05T10:00:00Z').toISOString(),
-                actualDuration: 28,
-                type: 'INHALE',
-                mode: 'TIMED',
-              },
-              {
-                completedAt: new Date('2025-01-06T10:00:00Z').toISOString(),
-                actualDuration: 30,
-                type: 'EXHALE',
-                mode: 'TIMED',
-              },
-            ],
-            startedAt: new Date(),
-            completedAt: new Date(),
-          },
-        ],
-        targetSets: 1,
-        completedSets: 1,
-        startedAt: new Date(),
-        completedAt: new Date(),
-      } as unknown as Session,
-    ];
-
-    const wrapper = shallowMount(HoldTimeChart, { props: { sessions } });
-    const text = wrapper.text();
-
-    const trends = wrapper.findAll('[data-testid="hold-trend"]');
-    expect(trends.map((trend) => trend.text().replace(/\s+/g, ' '))).toEqual([
-      'Exhale 18.0s',
-      'Inhale 18.0s',
-    ]);
-    expect(wrapper.get('[role=img]').attributes('aria-label')).toBe('Increase');
-    expect(text).not.toContain('16.7s');
-    expect(statValue(wrapper, 'Best')).toBe('30s');
-  });
-
-  it('reports no trend for unchanged holds of both types, and rounds recorded values', () => {
-    const sessions = [1, 2, 3].map((day) => {
-      const session = makeSession(`day-${day}`, new Date(2026, 8, day, 9));
-      session.sets = [
-        {
-          setNumber: 1,
-          completedRepetitions: 1,
-          startedAt: session.startedAt,
-          extendedHolds: [
-            {
-              completedAt: new Date(2026, 8, day, 9, 1),
-              actualDuration: 20.0371,
-              type: 'EXHALE',
-              mode: 'TOLERANCE',
-            },
-            {
-              completedAt: new Date(2026, 8, day, 9, 2),
-              actualDuration: 15,
-              type: 'INHALE',
-              mode: 'TIMED',
-            },
-          ],
-        },
-      ];
-      return session;
-    });
-    const wrapper = shallowMount(HoldTimeChart, { props: { sessions } });
-
-    expect(wrapper.findAll('[role=img]').map((icon) => icon.attributes('aria-label'))).toEqual([
-      'No change',
-      'No change',
-    ]);
-    expect(wrapper.get('[aria-label="Extended hold values"] li').text()).toBe(
-      'Sep 1, 2026 · Exhale hold · 20 seconds'
+  it('labels a middle date when the first, middle, and last days differ', () => {
+    const sessions = [1, 2, 3].map((day) =>
+      makeSession(`day-${day}`, new Date(2026, 5, day), [[20]])
     );
-    const { plugins } = wrapper.getComponent(Line).vm.$attrs.options as {
-      plugins: { tooltip: { callbacks: { label: (item: TooltipItem<'line'>) => string[] } } };
-    };
-    expect(plugins.tooltip.callbacks.label({ dataIndex: 0 } as TooltipItem<'line'>)[0]).toBe(
-      'Exhale hold: 20s'
-    );
+    const { options } = chartProps(shallowMount(HoldTimeChart, { props: { sessions } }), Line);
+    const xScale = { ticks: [{ value: 0 }, { value: 1 }, { value: 2 }] };
+    options.scales.x.afterBuildTicks(xScale);
+    expect(xScale.ticks).toHaveLength(3);
   });
 
   it.each([
-    [[10, 20], '10.0s', 'Increase'],
-    [[20, 10], '10.0s', 'Decrease'],
-    [[10, 10], '0.0s', 'No change'],
-    [[10, 15, 20], '10.0s', 'Increase'],
-    [[10, 20, 30, 40], '20.0s', 'Increase'],
-  ])('compares separate groups for hold durations %j', (durations, expected, direction) => {
-    const session = makeSession('holds', new Date('2026-01-01'));
-    session.sets = [
-      {
-        setNumber: 1,
-        completedRepetitions: 1,
-        startedAt: session.startedAt,
-        extendedHolds: durations.map((actualDuration, index) => ({
-          completedAt: new Date(Date.UTC(2026, 0, index + 1)),
-          actualDuration,
-          type: 'EXHALE',
-          mode: 'TOLERANCE',
-        })),
-      },
-    ];
+    [[10, 20], 'Up 10s'],
+    [[20, 10], 'Down 10s'],
+    [[10, 10], 'Steady'],
+    [[20.0371, 20], 'Steady'],
+    [[10, 15, 20], 'Up 10s'],
+    [[10, 20, 30, 40], 'Up 20s'],
+    [[10, 11, 12, 28, 29, 30], 'Up 18s'],
+    [[90, 10], 'Down 1m 20s'],
+  ])('compares the earliest and latest of %j', (durations, expected) => {
+    const session = makeSession(
+      'holds',
+      new Date(2026, 0, 1),
+      durations.map((duration): HoldInput => [duration])
+    );
     const wrapper = shallowMount(HoldTimeChart, { props: { sessions: [session] } });
-    expect(wrapper.get('[role=img]').attributes('aria-label')).toBe(direction);
-    expect(wrapper.text()).toContain(expected);
+    expect(spaced(wrapper.get('[data-testid="hold-change"]').text())).toBe(expected);
   });
 
-  it('handles single hold correctly', () => {
-    const sessions: Session[] = [
-      {
-        id: 's1',
-        configId: 'c1',
-        configSnapshot: {} as Record<string, unknown>,
-        status: 'COMPLETED',
-        sets: [
-          {
-            setNumber: 1,
-            completedRepetitions: 0,
-            extendedHolds: [
-              {
-                completedAt: new Date('2025-01-01T10:00:00Z').toISOString(),
-                actualDuration: 15,
-                type: 'INHALE',
-                mode: 'TOLERANCE',
-              },
-            ],
-            startedAt: new Date(),
-            completedAt: new Date(),
-          },
-        ],
-        targetSets: 1,
-        completedSets: 1,
-        startedAt: new Date(),
-        completedAt: new Date(),
-      } as unknown as Session,
-    ];
-
-    const wrapper = shallowMount(HoldTimeChart, { props: { sessions } });
-    const text = wrapper.text();
-
-    expect(text).toContain('Best');
-    expect(text).toContain('Average');
+  it('drops the points once they would touch', () => {
+    const holds = (count: number) =>
+      Array.from({ length: count }, (_, index): HoldInput => [20 + index]);
+    const radius = (count: number) => {
+      const sessions = [makeSession('many', new Date(2026, 5, 1), holds(count))];
+      return chartProps(shallowMount(HoldTimeChart, { props: { sessions } }), Line).data.datasets[0]
+        .pointRadius;
+    };
+    expect(radius(40)).toBeGreaterThan(0);
+    expect(radius(41)).toBe(0);
   });
 
-  it('handles sessions with multiple sets', () => {
-    const sessions: Session[] = [
-      {
-        id: 's1',
-        configId: 'c1',
-        configSnapshot: {} as Record<string, unknown>,
-        status: 'COMPLETED',
-        sets: [
-          {
-            setNumber: 1,
-            completedRepetitions: 4,
-            extendedHolds: [
-              {
-                completedAt: new Date('2025-01-01T10:00:00Z').toISOString(),
-                actualDuration: 20,
-                type: 'EXHALE',
-                mode: 'TIMED',
-              },
-            ],
-            startedAt: new Date(),
-            completedAt: new Date(),
-          },
-          {
-            setNumber: 2,
-            completedRepetitions: 4,
-            extendedHolds: [
-              {
-                completedAt: new Date('2025-01-01T10:05:00Z').toISOString(),
-                actualDuration: 25,
-                type: 'EXHALE',
-                mode: 'TIMED',
-              },
-            ],
-            startedAt: new Date(),
-            completedAt: new Date(),
-          },
-        ],
-        targetSets: 2,
-        completedSets: 2,
-        startedAt: new Date(),
-        completedAt: new Date(),
-      } as unknown as Session,
-    ];
-
-    const wrapper = shallowMount(HoldTimeChart, { props: { sessions } });
-    const text = wrapper.text();
-
-    expect(statValue(wrapper, 'Average')).toBe('23s');
-    expect(statValue(wrapper, 'Best')).toBe('25s');
-    expect(statValue(wrapper, 'Sessions')).toBe('1');
-    expect(wrapper.get('[role=img]').attributes('aria-label')).toBe('Increase');
-    expect(text).toContain('5.0s');
-  });
-
-  it('displays improvement metrics when there are multiple holds', () => {
-    const sessions: Session[] = [
-      {
-        id: 's1',
-        configId: 'c1',
-        configSnapshot: {} as Record<string, unknown>,
-        status: 'COMPLETED',
-        sets: [
-          {
-            setNumber: 1,
-            completedRepetitions: 4,
-            extendedHolds: [
-              {
-                completedAt: new Date('2025-01-01T10:00:00Z').toISOString(),
-                actualDuration: 20,
-                type: 'EXHALE',
-                mode: 'TIMED',
-              },
-            ],
-            startedAt: new Date(),
-            completedAt: new Date(),
-          },
-        ],
-        targetSets: 1,
-        completedSets: 1,
-        startedAt: new Date(),
-        completedAt: new Date(),
-      } as unknown as Session,
-      {
-        id: 's2',
-        configId: 'c1',
-        configSnapshot: {} as Record<string, unknown>,
-        status: 'COMPLETED',
-        sets: [
-          {
-            setNumber: 1,
-            completedRepetitions: 4,
-            extendedHolds: [
-              {
-                completedAt: new Date('2025-01-02T10:00:00Z').toISOString(),
-                actualDuration: 25,
-                type: 'EXHALE',
-                mode: 'TIMED',
-              },
-            ],
-            startedAt: new Date(),
-            completedAt: new Date(),
-          },
-        ],
-        targetSets: 1,
-        completedSets: 1,
-        startedAt: new Date(),
-        completedAt: new Date(),
-      } as unknown as Session,
-    ];
-
-    const wrapper = shallowMount(HoldTimeChart, { props: { sessions } });
-    const text = wrapper.text();
-
-    // Should show stats
-    expect(text).toContain('Best');
-    expect(text).toContain('Average');
-    expect(wrapper.get('[role=img]').attributes('aria-label')).toBe('Increase');
-    expect(text).toContain('5.0s');
-    expect(statValue(wrapper, 'Average')).toBe('23s');
-    expect(statValue(wrapper, 'Best')).toBe('25s');
-    expect(statValue(wrapper, 'Sessions')).toBe('2');
-  });
-
-  it('counts only the sessions that contain a hold, and hides empty statistics', () => {
-    const steady = makeSession('steady', new Date(2026, 8, 1, 9));
-    const held = makeSession('held', new Date(2026, 8, 2, 9));
-    held.sets = [
-      {
-        setNumber: 1,
-        completedRepetitions: 1,
-        startedAt: held.startedAt,
-        extendedHolds: [
-          { completedAt: held.startedAt, actualDuration: 20, type: 'EXHALE', mode: 'TOLERANCE' },
-        ],
-      },
-    ];
-    const wrapper = shallowMount(HoldTimeChart, { props: { sessions: [steady, held] } });
-    expect(statValue(wrapper, 'Sessions')).toBe('1');
-
-    const withoutHolds = shallowMount(HoldTimeChart, { props: { sessions: [steady] } });
-    expect(withoutHolds.text()).not.toContain('Average');
-  });
-
-  it('renders with INHALE hold type', () => {
-    const sessions: Session[] = [
-      {
-        id: 's1',
-        configId: 'c1',
-        configSnapshot: {} as Record<string, unknown>,
-        status: 'COMPLETED',
-        sets: [
-          {
-            setNumber: 1,
-            completedRepetitions: 4,
-            extendedHolds: [
-              {
-                completedAt: new Date('2025-01-01T10:00:00Z').toISOString(),
-                actualDuration: 15,
-                type: 'INHALE',
-                mode: 'TOLERANCE',
-              },
-            ],
-            startedAt: new Date(),
-            completedAt: new Date(),
-          },
-        ],
-        targetSets: 1,
-        completedSets: 1,
-        startedAt: new Date(),
-        completedAt: new Date(),
-      } as unknown as Session,
-    ];
-
-    const wrapper = shallowMount(HoldTimeChart, { props: { sessions } });
-    const text = wrapper.text();
-
-    expect(text).toContain('Best');
-    expect(text).toContain('1');
+  it('writes the latest value at the end of each line without overlapping them', () => {
+    const session = makeSession('mixed', new Date(2026, 5, 1), [
+      [40, 'EXHALE'],
+      [38, 'INHALE'],
+    ]);
+    const { plugins, options } = chartProps(
+      shallowMount(HoldTimeChart, { props: { sessions: [session] } }),
+      Line
+    );
+    const at = (x: number, y: number) => ({ x, y });
+    expect(options.layout.padding.right).toBe(34);
+    expect(drawPlugin(plugins[0], [[at(50, 100)], [at(0, 0), at(90, 104)]])).toEqual([
+      ['40s', 61, 94],
+      ['38s', 101, 110],
+    ]);
+    expect(drawPlugin(plugins[0], [[at(50, 60)], [at(0, 0), at(90, 104)]])).toEqual([
+      ['40s', 61, 60],
+      ['38s', 101, 104],
+    ]);
   });
 });
 
 describe('SessionsPerWeekChart.vue', () => {
-  it('renders empty-state copy when no sessions are available', () => {
-    const wrapper = shallowMount(SessionsPerWeekChart, { props: { sessions: [] } });
+  const sessions = [
+    makeSession('this-week-1', new Date(2026, 5, 22, 9)),
+    makeSession('this-week-2', new Date(2026, 5, 24, 9)),
+    makeSession('last-week', new Date(2026, 5, 17, 9)),
+    makeSession('too-old', new Date(2026, 2, 1, 9)),
+  ];
 
-    expect(wrapper.text()).toContain('No session data available');
-  });
+  it('counts sessions by Monday-based week and highlights the current one', () => {
+    const wrapper = shallowMount(SessionsPerWeekChart, { props: { sessions } });
+    expect(spaced(wrapper.get('.chart-summary').text())).toBe(
+      '2 this week · 0.4 a week on average'
+    );
+    expect(wrapper.findAll('li').map((item) => item.text())).toEqual([
+      'May 4: 0 sessions',
+      'May 11: 0 sessions',
+      'May 18: 0 sessions',
+      'May 25: 0 sessions',
+      'Jun 1: 0 sessions',
+      'Jun 8: 0 sessions',
+      'Jun 15: 1 session',
+      'This week: 2 sessions',
+    ]);
 
-  it('buckets sessions by ISO-style week and summarizes current-week activity', () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-06-24T12:00:00Z'));
+    const { data, options, plugins } = chartProps(wrapper, Bar);
+    const [bars] = data.datasets;
+    expect(bars.data).toEqual([0, 0, 0, 0, 0, 0, 1, 2]);
+    expect(new Set(bars.backgroundColor.slice(0, 7))).toEqual(new Set([paperChartColors.quiet]));
+    expect(bars.backgroundColor[7]).toBe(paperChartColors.sage);
 
-    const wrapper = shallowMount(SessionsPerWeekChart, {
-      props: {
-        sessions: [
-          makeSession('this-week-1', new Date('2026-06-22T09:00:00Z')),
-          makeSession('this-week-2', new Date('2026-06-24T09:00:00Z')),
-          makeSession('last-week', new Date('2026-06-17T09:00:00Z')),
-          makeSession('too-old', new Date('2026-03-01T09:00:00Z')),
-        ],
-      },
-    });
-
-    const text = wrapper.text();
-    expect(text).toContain('Avg per Week');
-    expect(text).toContain('This Week');
-    expect(text).toContain('0.4');
-    expect(text).toContain('2');
-    const chart = wrapper.getComponent(Bar);
-    expect(chart.vm.$attrs.data).toMatchObject({
-      labels: expect.arrayContaining(['This week']),
-      datasets: [
-        {
-          backgroundColor: [
-            '#675e51',
-            '#675e51',
-            '#675e51',
-            '#675e51',
-            '#675e51',
-            '#675e51',
-            '#675e51',
-            '#b1c8b5',
-          ],
-        },
-      ],
-    });
-    const options = chart.vm.$attrs.options as {
-      scales: {
-        x: {
-          afterBuildTicks: (scale: { maxWidth: number; ticks: Array<{ value: number }> }) => void;
-        };
-      };
-    };
     for (const maxWidth of [280, 410]) {
       const xScale = { maxWidth, ticks: Array.from({ length: 8 }, (_, value) => ({ value })) };
       options.scales.x.afterBuildTicks(xScale);
       expect(xScale.ticks.map(({ value }) => value)).toEqual([0, 2, 5, 7]);
     }
+    const { title, label } = options.plugins.tooltip.callbacks;
+    expect(title([{ parsed: { y: 1 } }])).toBe('1 session');
+    expect(label({ label: 'Jun 15' })).toBe('Week of Jun 15');
+    expect(label({ label: 'This week' })).toBe('This week');
+
+    // Every bar carries its number, so the axis would only repeat them.
+    expect(options.scales.y.display).toBe(false);
+    const points = bars.data.map((_: number, index: number) => ({ x: index * 10, y: 50 }));
+    expect(drawPlugin(plugins[0], [points])).toEqual([
+      ['1', 60, 39],
+      ['2', 70, 39],
+    ]);
+  });
+
+  it('averages only the weeks since the first session', () => {
+    const wrapper = shallowMount(SessionsPerWeekChart, {
+      props: { sessions: sessions.slice(0, 3) },
+    });
+    expect(wrapper.get('.chart-summary').text()).toContain('1.5 a week on average');
+  });
+
+  it('swaps bar numbers for an axis over a full year', () => {
+    const wrapper = shallowMount(SessionsPerWeekChart, { props: { sessions, weeks: 52 } });
+    expect(spaced(wrapper.get('.chart-summary').text())).toBe(
+      '2 this week · 0.2 a week on average'
+    );
+    const { data, options, plugins } = chartProps(wrapper, Bar);
+    expect(data.labels).toHaveLength(52);
+    expect(options.scales.y.display).toBe(true);
+    expect(drawPlugin(plugins[0], [[]])).toEqual([]);
+  });
+
+  it('keeps still for people who ask for less motion', () => {
+    const motion = () =>
+      chartProps(shallowMount(SessionsPerWeekChart, { props: { sessions } }), Bar).options
+        .animation;
+    expect(motion()).not.toBe(false);
+    const matchMedia = vi
+      .spyOn(window, 'matchMedia')
+      .mockReturnValue({ matches: true } as MediaQueryList);
+    expect(motion()).toBe(false);
+    matchMedia.mockRestore();
   });
 });
 

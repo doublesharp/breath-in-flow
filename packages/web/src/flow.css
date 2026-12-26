@@ -1409,6 +1409,204 @@ html[data-surface='light'] body {
   }
 }
 
+/* Analytics keeps the Journal's calm: one block of totals, then a card for each chart. */
+.practice-totals {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--line-subtle);
+  border-radius: 1.25rem;
+  background: var(--line-subtle) padding-box;
+}
+.practice-totals > div {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 0.15rem;
+  padding: 1rem 1.25rem;
+  background: var(--surface-card);
+}
+.practice-totals dt {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+.practice-totals dd {
+  font-size: 1.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+}
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: -0.35rem 0 0.75rem;
+  padding-inline: 0;
+}
+.analytics .page-title {
+  margin: 0.4rem 0 1.25rem;
+}
+.analytics-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  margin: 2.25rem 0 1rem;
+}
+.analytics-range .duration-strip {
+  flex: 1 1 18rem;
+  max-width: 26rem;
+  margin: 0;
+}
+.analytics-charts {
+  display: grid;
+  gap: 1rem;
+}
+.chart-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: clamp(1.1rem, 4vw, 1.5rem);
+  border: 1px solid var(--line-subtle);
+  border-radius: 1.25rem;
+  background: var(--surface-card);
+}
+.chart-card h3 {
+  font-size: 1.05rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.chart-summary {
+  margin-top: 0.25rem;
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+}
+.chart-summary b,
+.hold-summary td {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.chart-card figure {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+/* Side by side, the plots take whatever height their card has to spare. */
+.chart-plot {
+  position: relative;
+  flex: 1 0 14rem;
+  min-height: 14rem;
+  margin-top: 1rem;
+}
+.chart-plot canvas {
+  position: absolute;
+  inset: 0;
+}
+.chart-card figcaption,
+.chart-empty {
+  margin-top: 0.75rem;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+.chart-empty {
+  font-size: 0.9rem;
+}
+.hold-summary {
+  width: 100%;
+  margin-top: 0.5rem;
+  font-size: 0.9rem;
+  text-align: left;
+}
+.hold-summary :is(th, td) {
+  padding: 0.3rem 0.5rem 0.3rem 0;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hold-summary thead th {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 450;
+}
+.hold-summary tbody th {
+  font-weight: 550;
+}
+.hold-summary tbody th svg {
+  display: inline-block;
+  width: 0.7rem;
+  height: 0.7rem;
+  margin-right: 0.35rem;
+}
+.hold-summary .flow-icon {
+  width: 1rem;
+  height: 1rem;
+  margin: -0.15em 0 0;
+}
+.recent-sessions {
+  margin-top: 2.25rem;
+}
+.recent-sessions ul {
+  margin-top: 0.75rem;
+}
+.recent-sessions li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem 1rem;
+}
+.recent-sessions .journal-pattern {
+  margin-top: 0;
+}
+.recent-sessions .session-status {
+  border: 0;
+  padding: 0.1rem 0;
+}
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: clamp(2rem, 8vw, 3.5rem) 1.25rem;
+  border: 1px solid var(--line-subtle);
+  border-radius: 1.25rem;
+  background: var(--surface-card);
+  text-align: center;
+}
+.empty-state .flow-icon {
+  width: 3.25rem;
+  height: 3.25rem;
+  padding: 0.85rem;
+  border-radius: 50%;
+  background: #deeadf;
+  color: var(--fir);
+}
+.empty-state h3 {
+  margin-top: 1rem;
+  font: 400 1.5rem/1.2 var(--display);
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+.empty-state p {
+  max-width: 24rem;
+  margin: 0.5rem 0 1.35rem;
+  color: var(--text-secondary);
+  font-size: 0.95rem;
+  text-wrap: balance;
+}
+@media (min-width: 640px) {
+  .practice-totals {
+    grid-template-columns: none;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+  }
+}
+@media (min-width: 1024px) {
+  .analytics-charts {
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+  }
+}
+
 .guide-settings {
   margin-top: 1.5rem;
   display: flex;

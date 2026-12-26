@@ -1,172 +1,102 @@
 <template>
-  <div class="card-solid flex h-full min-w-0 flex-col">
-    <div class="mb-4 flex min-h-[44px] flex-wrap items-center justify-between gap-3">
-      <h3 class="text-lg font-semibold text-primary">{{ title }}</h3>
-      <select
-        v-model="weeks"
-        aria-label="Session chart date range"
-        class="min-h-[44px] max-w-full rounded-lg border bg-surface-raised px-3 py-1.5 text-sm text-secondary"
-      >
-        <option :value="4">Last 4 weeks</option>
-        <option :value="8">Last 8 weeks</option>
-        <option :value="12">Last 12 weeks</option>
-      </select>
+  <section class="chart-card">
+    <h3>Sessions per week</h3>
+    <p class="chart-summary">
+      <b>{{ thisWeek }}</b> this week · <b>{{ average.toFixed(1) }}</b> a week on average
+    </p>
+    <div class="chart-plot">
+      <Bar :data="chartData" :options="chartOptions" :plugins="[barValues]" aria-label="Sessions per week" />
     </div>
-
-    <div v-if="chartData" class="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
-      <span class="inline-flex items-center gap-1.5">
-        <span
-          aria-hidden="true"
-          class="size-2.5 rounded-sm border"
-          :style="{ backgroundColor: previousWeek.fill, borderColor: previousWeek.border }"
-        ></span>
-        Previous weeks
-      </span>
-      <span class="inline-flex items-center gap-1.5">
-        <span
-          aria-hidden="true"
-          class="size-2.5 rounded-sm border"
-          :style="{ backgroundColor: currentWeek.fill, borderColor: currentWeek.border }"
-        ></span>
-        This week
-      </span>
-    </div>
-    <div class="h-64 shrink-0 rounded-xl bg-surface-inset p-2">
-      <Bar v-if="chartData" :data="chartData" :options="chartOptions" />
-      <div v-else class="h-full flex items-center justify-center text-muted">
-        <p>No session data available</p>
-      </div>
-    </div>
-
-    <!-- Weekly Summary -->
-    <div v-if="sessions.length > 0" class="mt-auto grid grid-cols-2 gap-3 pt-4">
-      <div class="bg-surface-inset rounded-lg p-2 sm:p-3 text-center">
-        <div class="text-xs text-muted uppercase tracking-wider">Avg per Week</div>
-        <div class="text-lg font-semibold tabular-nums text-primary mt-1">
-          {{ averagePerWeek.toFixed(1) }}
-        </div>
-      </div>
-      <div class="bg-surface-inset rounded-lg p-2 sm:p-3 text-center">
-        <div class="text-xs text-muted uppercase tracking-wider">This Week</div>
-        <div class="text-lg font-semibold tabular-nums text-primary mt-1">
-          {{ thisWeekCount }}
-        </div>
-      </div>
-    </div>
-  </div>
+    <ol aria-label="Sessions each week" class="sr-only">
+      <li v-for="week in weekly" :key="week.label">{{ week.label }}: {{ countLabel(week.count) }}</li>
+    </ol>
+  </section>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
 import { Bar } from 'vue-chartjs';
-import {
-  Chart as ChartJS,
-  CategoryScale,
-  LinearScale,
-  BarElement,
-  Title,
-  Tooltip,
-  Legend,
-  type ChartData,
-  type ChartOptions,
-} from 'chart.js';
+import type { ChartData, ChartOptions, Plugin } from 'chart.js';
 import type { Session } from '@breath-in-flow/shared';
-import { chartColors } from './chartColors';
-import { format, startOfWeek, endOfWeek, subWeeks, isWithinInterval } from 'date-fns';
+import { differenceInCalendarWeeks, startOfWeek, subWeeks } from 'date-fns';
+import { paperChartColors as colors } from './chartColors';
+import { axisTicks, chartMotion, drawValue, tooltipStyle, valueAxis } from './paperChart';
 
-ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend);
+const props = withDefaults(defineProps<{ sessions: Session[]; weeks?: number }>(), { weeks: 8 });
 
-const props = withDefaults(
-  defineProps<{
-    title?: string;
-    sessions: Session[];
-  }>(),
-  {
-    title: 'Sessions per Week',
-  }
-);
+const MONDAY = { weekStartsOn: 1 } as const;
+// More bars than this leave no room for a number above each one.
+const MOST_LABELED_WEEKS = 12;
 
-const weeks = ref(8);
-const previousWeek = { fill: '#675e51', border: '#8d8374' };
-const currentWeek = { fill: chartColors.sage, border: '#dceade' };
+const countLabel = (count: number) => `${count} ${count === 1 ? 'session' : 'sessions'}`;
 
-interface WeekData {
-  label: string;
-  count: number;
-}
-
-const weeklyData = computed<WeekData[]>(() => {
-  const data: WeekData[] = [];
+const sessionAges = computed(() => {
   const now = new Date();
+  return props.sessions.map(({ startedAt }) => differenceInCalendarWeeks(now, new Date(startedAt), MONDAY));
+});
 
-  for (let i = weeks.value - 1; i >= 0; i--) {
-    const weekStart = startOfWeek(subWeeks(now, i), { weekStartsOn: 1 });
-    const weekEnd = endOfWeek(subWeeks(now, i), { weekStartsOn: 1 });
+const weekly = computed(() => {
+  const counts = new Array<number>(props.weeks).fill(0);
+  for (const age of sessionAges.value) if (age >= 0 && age < props.weeks) counts[props.weeks - 1 - age]++;
 
-    const count = props.sessions.filter((s) =>
-      isWithinInterval(new Date(s.startedAt), { start: weekStart, end: weekEnd })
-    ).length;
+  const now = new Date();
+  const day = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+  return counts.map((count, index) => {
+    const age = props.weeks - 1 - index;
+    return { count, label: age ? day.format(startOfWeek(subWeeks(now, age), MONDAY)) : 'This week' };
+  });
+});
 
-    data.push({
-      label: i === 0 ? 'This week' : format(weekStart, 'MMM d'),
-      count,
+const thisWeek = computed(() => weekly.value[weekly.value.length - 1].count);
+
+// Weeks before the first session aren't missed weeks.
+const average = computed(() => {
+  const weeksOfPractice = Math.min(props.weeks, Math.max(0, ...sessionAges.value) + 1);
+  return weekly.value.reduce((sum, { count }) => sum + count, 0) / weeksOfPractice;
+});
+
+const labeled = computed(() => props.weeks <= MOST_LABELED_WEEKS);
+
+const barValues: Plugin<'bar'> = {
+  id: 'barValues',
+  afterDatasetsDraw(chart) {
+    if (!labeled.value) return;
+    chart.getDatasetMeta(0).data.forEach(({ x, y }, index) => {
+      const count = weekly.value[index]?.count;
+      if (count) drawValue(chart.ctx, String(count), x, y - 11, 'center');
     });
-  }
+  },
+};
 
-  return data;
-});
-
-const thisWeekCount = computed(() => {
-  if (!weeklyData.value.length) return 0;
-  return weeklyData.value[weeklyData.value.length - 1].count;
-});
-
-const averagePerWeek = computed(() => {
-  if (!weeklyData.value.length) return 0;
-  const total = weeklyData.value.reduce((sum, w) => sum + w.count, 0);
-  return total / weeklyData.value.length;
-});
-
-const chartData = computed<ChartData<'bar'> | null>(() => {
-  if (!props.sessions.length) return null;
-  if (!weeklyData.value.length) return null;
-
-  const colors = weeklyData.value.map((_, index) =>
-    index === weeklyData.value.length - 1 ? currentWeek : previousWeek
-  );
-
-  return {
-    labels: weeklyData.value.map((w) => w.label),
-    datasets: [
-      {
-        label: 'Sessions',
-        data: weeklyData.value.map((w) => w.count),
-        backgroundColor: colors.map(({ fill }) => fill),
-        borderColor: colors.map(({ border }) => border),
-        borderWidth: 1.5,
-        borderSkipped: false,
-        borderRadius: 6,
-      },
-    ],
-  };
-});
+const chartData = computed<ChartData<'bar'>>(() => ({
+  labels: weekly.value.map(({ label }) => label),
+  datasets: [
+    {
+      label: 'Sessions',
+      data: weekly.value.map(({ count }) => count),
+      backgroundColor: weekly.value.map((_, index) => (index === props.weeks - 1 ? colors.sage : colors.quiet)),
+      hoverBackgroundColor: colors.primary,
+      borderRadius: { topLeft: 4, topRight: 4 },
+      maxBarThickness: 24,
+      minBarLength: 0,
+    },
+  ],
+}));
 
 const chartOptions = computed<ChartOptions<'bar'>>(() => ({
   responsive: true,
   maintainAspectRatio: false,
+  animation: chartMotion(),
+  // A bar's whole column responds, so a thin one is as easy to tap.
+  interaction: { mode: 'index', intersect: false },
+  layout: { padding: { top: labeled.value ? 22 : 4 } },
   plugins: {
-    legend: {
-      display: false,
-    },
     tooltip: {
-      backgroundColor: chartColors.inset,
-      titleColor: chartColors.primary,
-      bodyColor: chartColors.secondary,
-      borderColor: chartColors.lineStrong,
-      borderWidth: 1,
-      padding: 12,
+      ...tooltipStyle,
+      displayColors: false,
       callbacks: {
-        label: (context) => `${context.parsed.y} session${context.parsed.y !== 1 ? 's' : ''}`,
+        title: ([item]) => countLabel(item.parsed.y ?? 0),
+        label: ({ label }) => (label === 'This week' ? label : `Week of ${label}`),
       },
     },
   },
@@ -183,24 +113,14 @@ const chartOptions = computed<ChartOptions<'bar'>>(() => ({
           (_, index) => scale.ticks[Math.round((last * index) / intervals)]
         );
       },
-      grid: {
-        display: false,
-      },
-      ticks: {
-        color: chartColors.secondary,
-        autoSkip: false,
-        maxRotation: 0,
-      },
+      border: { color: colors.lineStrong },
+      grid: { display: false },
+      ticks: axisTicks,
     },
     y: {
-      min: 0,
-      ticks: {
-        stepSize: 1,
-        color: chartColors.secondary,
-      },
-      grid: {
-        color: chartColors.lineSubtle,
-      },
+      ...valueAxis,
+      display: !labeled.value,
+      ticks: { ...axisTicks, precision: 0, maxTicksLimit: 5, padding: 8 },
     },
   },
 }));

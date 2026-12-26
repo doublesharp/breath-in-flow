@@ -1,16 +1,16 @@
 <template>
-  <div class="glass rounded-xl p-5">
+  <div class="chart-card">
     <div class="flex items-center justify-between mb-4">
-      <h3 class="text-lg font-semibold text-white">{{ title }}</h3>
+      <h3>{{ title }}</h3>
       <div v-if="reduction !== null" class="flex items-center gap-2">
         <span
           :class="[
             'px-3 py-1 rounded-full text-sm font-medium',
             reduction > 0
-              ? 'bg-emerald-500/20 text-emerald-400'
+              ? 'bg-sage/12 text-sage'
               : reduction < 0
-                ? 'bg-red-500/20 text-red-400'
-                : 'bg-slate-500/20 text-slate-400',
+                ? 'bg-terracotta/12 text-danger'
+                : 'bg-surface-raised text-muted',
           ]"
         >
           {{ reduction > 0 ? '↓' : reduction < 0 ? '↑' : '→' }}
@@ -21,7 +21,7 @@
 
     <div class="h-64">
       <Line v-if="chartData" :data="chartData" :options="chartOptions" />
-      <div v-else class="h-full flex items-center justify-center text-slate-400">
+      <div v-else class="h-full flex items-center justify-center text-muted">
         <p>No data available</p>
       </div>
     </div>
@@ -30,15 +30,15 @@
     <div v-if="showLegend" class="mt-4 flex flex-wrap gap-4 text-sm">
       <div class="flex items-center gap-2">
         <span class="w-3 h-3 rounded-full bg-amber-500"></span>
-        <span class="text-slate-400">Pre-session</span>
+        <span class="text-muted">Pre-session</span>
       </div>
       <div class="flex items-center gap-2">
         <span class="w-3 h-3 rounded-full bg-blue-500"></span>
-        <span class="text-slate-400">During session</span>
+        <span class="text-muted">During session</span>
       </div>
       <div class="flex items-center gap-2">
         <span class="w-3 h-3 rounded-full bg-emerald-500"></span>
-        <span class="text-slate-400">Post-session</span>
+        <span class="text-muted">Post-session</span>
       </div>
     </div>
   </div>
@@ -160,7 +160,7 @@ const chartOptions = computed<ChartOptions<'line'>>(() => ({
     tooltip: {
       backgroundColor: 'rgba(15, 23, 42, 0.9)',
       titleColor: 'rgb(248, 250, 252)',
-      bodyColor: 'rgb(148, 163, 184)',
+      bodyColor: 'rgb(81, 104, 93)',
       borderColor: 'rgba(148, 163, 184, 0.2)',
       borderWidth: 1,
       padding: 12,
@@ -173,20 +173,20 @@ const chartOptions = computed<ChartOptions<'line'>>(() => ({
   scales: {
     x: {
       grid: {
-        color: 'rgba(148, 163, 184, 0.1)',
+        color: 'rgba(25, 62, 52, 0.15)',
       },
       ticks: {
-        color: 'rgb(148, 163, 184)',
+        color: 'rgb(81, 104, 93)',
       },
     },
     y: {
       min: 0,
       max: 100,
       grid: {
-        color: 'rgba(148, 163, 184, 0.1)',
+        color: 'rgba(25, 62, 52, 0.15)',
       },
       ticks: {
-        color: 'rgb(148, 163, 184)',
+        color: 'rgb(81, 104, 93)',
         callback: (value) => `${value}`,
       },
     },
