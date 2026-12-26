@@ -1,5 +1,6 @@
 import { app, BrowserWindow, shell, screen } from 'electron';
 import { join } from 'path';
+import { pathToFileURL } from 'url';
 
 // The built directory structure
 //
@@ -60,6 +61,13 @@ async function createWindow() {
       shell.openExternal(url);
     }
     return { action: 'deny' };
+  });
+
+  // An outside link, or a file dropped on the window, must not replace the app and end a session.
+  // The privacy page and reloads stay inside the app, and support email opens the mail app.
+  const appRoot = url ?? pathToFileURL(process.env.DIST!).href;
+  mainWindow.webContents.on('will-navigate', (event) => {
+    if (!event.url.startsWith(appRoot) && !event.url.startsWith('mailto:')) event.preventDefault();
   });
 
   if (process.env.VITE_DEV_SERVER_URL) {
