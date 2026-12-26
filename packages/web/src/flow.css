@@ -297,7 +297,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   display: grid;
   align-items: center;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-  min-height: calc(100svh - 5rem);
+  min-height: calc(100svh - 5rem - env(safe-area-inset-top, 0px));
 }
 .lake-cover {
   background: url('./assets/alpine-dawn.webp') 59% center/cover no-repeat;

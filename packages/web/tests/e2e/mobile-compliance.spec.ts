@@ -206,6 +206,14 @@ test('practice starts above the fold and the routine library opens settings dire
   await waitForLayout(page);
   const artwork = await page.locator('.lake-cover').boundingBox();
   expect(artwork?.y, 'the artwork meets the top edge on a tablet').toBe(0);
+
+  // A large tablet gives the header its own row, below the status bar.
+  const devtools = await page.context().newCDPSession(page);
+  await devtools.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 32 } });
+  await page.setViewportSize({ width: 1032, height: 1376 });
+  await waitForLayout(page);
+  const overflow = () => document.documentElement.scrollHeight - innerHeight;
+  expect(await page.evaluate(overflow), 'a page that fits does not scroll').toBe(0);
 });
 
 test('the birds in the artwork stay clear of the app name, with and without a notch', async ({
