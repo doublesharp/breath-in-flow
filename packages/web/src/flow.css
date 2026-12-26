@@ -660,10 +660,12 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
     background-position: center 30%;
   }
 }
-/* From here on, the birds fit beside the app name. The sun stays whole, and the name stays over the sky. */
+/* From here on, the birds fit beside the app name. They start 21.5vw down the picture. Keeping them just
+   inside the top edge leaves the sun whole, the name over the sky, and 67vw of picture below. */
 @media (min-width: 720px) and (max-width: 1023px) {
   .lake-cover {
-    background-position: center 44%;
+    height: calc(min(67vw, 42svh) + env(safe-area-inset-top, 0px) * 0.4);
+    background-position: center calc(env(safe-area-inset-top, 0px) + 0.5rem - 21.5vw);
   }
 }
 @media (max-width: 365px) {
@@ -679,7 +681,9 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
     padding-inline: 0.35rem;
   }
 }
-@media (max-height: 540px) and (min-width: 600px) {
+/* On a sideways phone or a wide foldable, the artwork sits beside the controls instead of above them. */
+@media (max-height: 540px) and (min-width: 600px),
+  (min-aspect-ratio: 5/4) and (min-width: 800px) and (max-width: 1023px) {
   .practice-landing {
     display: grid;
     grid-template-columns: 2fr 3fr;
@@ -693,6 +697,8 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   .practice-choice {
     padding: 0.5rem max(1rem, env(safe-area-inset-right, 0px)) 0.5rem 1rem;
   }
+}
+@media (max-height: 540px) and (min-width: 600px) {
   .practice-choice h2 {
     font-size: 1.7rem;
     margin-block: 0.2rem;
@@ -722,7 +728,13 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
     margin-top: 0.15rem;
   }
 }
-/* Sideways, the artwork sits beside the controls, so the header takes its own row again. */
+/* The header still floats over a foldable's artwork, so the controls start below its buttons. */
+@media (min-height: 541px) and (min-aspect-ratio: 5/4) and (min-width: 800px) and (max-width: 1023px) {
+  .practice-choice {
+    padding-top: calc(env(safe-area-inset-top, 0px) + 4.25rem);
+  }
+}
+/* A sideways phone's artwork is too small for that, so the header takes its own row again. */
 @media (max-height: 540px) and (min-width: 600px) and (max-width: 1023px) {
   .practice-landing {
     min-height: calc(
