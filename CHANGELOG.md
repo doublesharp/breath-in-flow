@@ -17,7 +17,7 @@
 - The field you type in stays in view above the keyboard on phones and tablets, upright or sideways, and the tab bar makes room for it. On iPhone, dialogs end above the keyboard too. Return closes the keyboard, number fields open a number pad, and searching no longer zooms the page.
 - A page keeps its place behind a dialog, however you scroll or drag.
 - The tab bar and dialog buttons stay fully in view on narrow Android phones once you have Morning Readiness results.
-- On iPhone, Practice fits the screen without scrolling, pages scroll behind a clean status bar, and reminder times stay clear of the button beside them.
+- On iPhone, Practice fits the screen without scrolling, pages scroll behind a clean status bar, reminder times stay clear of the button beside them, and a check-in's buttons stay still while it opens.
 - On a wide foldable, Practice puts its artwork beside the controls, so everything fits on one screen. On tablets, the artwork shows the lake in full.
 - Folding or unfolding a phone during a practice keeps the practice running, and a pulse reading says so when another app takes the camera in split screen.
 - Horizon view fills the screen when you turn your phone sideways, with the controls along the water, and every session control stays in view on small phones.

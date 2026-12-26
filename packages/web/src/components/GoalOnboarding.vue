@@ -52,7 +52,7 @@
 
       <div
         data-testid="goal-onboarding-actions"
-        class="sticky bottom-0 flex items-center justify-end gap-3 border-t border-line-subtle bg-surface-card px-4 py-3 sm:px-6"
+        class="flex items-center justify-end gap-3 border-t border-line-subtle bg-surface-card px-4 py-3 sm:px-6"
       >
         <p v-if="selected === null" id="goal-selection-hint" class="mr-auto text-sm text-sand">
           Select a goal to continue

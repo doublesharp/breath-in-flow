@@ -68,7 +68,7 @@
       </div>
       <div
         data-testid="checkin-actions"
-        class="sticky bottom-0 z-10 flex justify-end gap-3 border-t border-line-subtle bg-surface-page px-6 py-4 backdrop-blur-sm"
+        class="flex justify-end gap-3 border-t border-line-subtle bg-surface-page px-6 py-4"
       >
         <button data-testid="checkin-skip" class="btn-secondary" @click="skip">Skip</button>
         <button data-testid="checkin-submit" class="btn-primary" :disabled="selectedScore === null" @click="submit">

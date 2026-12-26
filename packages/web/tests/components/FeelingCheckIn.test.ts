@@ -42,7 +42,8 @@ describe('FeelingCheckIn', () => {
     expect(actions.element.previousElementSibling?.classList.contains('overflow-y-auto')).toBe(
       true
     );
-    expect(actions.classes()).toEqual(expect.arrayContaining(['sticky', 'bottom-0', 'z-10']));
+    // WebKit moves a sticky row to its place only after the dialog has opened.
+    expect(actions.classes()).not.toContain('sticky');
   });
 
   it('emits skip without a score when the skip control is used', async () => {

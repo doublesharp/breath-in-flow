@@ -15,7 +15,8 @@ describe('GoalOnboarding', () => {
       expect.arrayContaining(['max-h-full', 'w-full', 'min-w-0', 'flow-paper'])
     );
     const actions = wrapper.get('[data-testid="goal-onboarding-actions"]');
-    expect(actions.classes()).toEqual(expect.arrayContaining(['sticky', 'bottom-0']));
+    // WebKit moves a sticky row to its place only after the dialog has opened.
+    expect(actions.classes()).not.toContain('sticky');
     expect(actions.element.previousElementSibling?.classList.contains('overflow-y-auto')).toBe(
       true
     );

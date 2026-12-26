@@ -300,7 +300,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   min-height: calc(100svh - 5rem);
 }
 .lake-cover {
-  background: url('./assets/alpine-dawn.webp') center center/cover no-repeat;
+  background: url('./assets/alpine-dawn.webp') 59% center/cover no-repeat;
   align-self: stretch;
   position: relative;
   min-height: 29rem;
