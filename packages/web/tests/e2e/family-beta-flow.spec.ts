@@ -435,11 +435,11 @@ test('shortcuts respect onboarding, persistent guide choices, and the cancellabl
   await expect(sound).toHaveAttribute('aria-pressed', 'false');
 });
 
-for (const [scene, width, height] of [
-  ['moon', 390, 844],
-  ['dawn', 640, 360],
+for (const [scene, width, height, textColor] of [
+  ['moon', 390, 844, 'rgb(250, 247, 238)'],
+  ['dawn', 640, 360, 'rgb(22, 60, 52)'],
 ] as const) {
-  test(`hold instructions stay light on the dark ${scene} sky at ${width}×${height}`, async ({
+  test(`hold instructions stand out against the ${scene} sky at ${width}×${height}`, async ({
     page,
   }, testInfo) => {
     await page.setViewportSize({ width, height });
@@ -465,13 +465,48 @@ for (const [scene, width, height] of [
     await expect(cue).toHaveText('Hold');
     await expect(cue).toBeInViewport();
     await page.screenshot({ path: testInfo.outputPath('hold.png'), scale: 'css' });
-    await expect(cue).toHaveCSS('color', 'rgb(250, 247, 238)');
+    await expect(cue).toHaveCSS('color', textColor);
     await expect(session.getByRole('button', { name: 'Voice guidance' })).toHaveAttribute(
       'aria-pressed',
       'false'
     );
   });
 }
+
+test('a small phone held sideways keeps every session control on screen', async ({ page }) => {
+  await page.setViewportSize({ width: 667, height: 320 });
+  await page.addInitScript(() => {
+    const id = 'aaaaaaaa-0000-4000-8000-000000000001';
+    const routine = {
+      ...{ id, name: 'Two short sets', repetitions: 2, targetSets: 2, restBetweenSets: 20 },
+      ...{ inhaleTime: 4, inhaleHoldTime: 0, exhaleTime: 6, exhaleHoldTime: 0 },
+      ...{ extendedHoldEnabled: true, extendedHoldType: 'EXHALE', extendedHoldMode: 'TOLERANCE' },
+      ...{ createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
+    };
+    localStorage.setItem('breath-in-flow-configs', JSON.stringify([routine]));
+    localStorage.setItem(
+      'breath-in-flow-preferences-v1',
+      JSON.stringify({ version: 1, goal: 'RELAX', horizon: true, pinnedRoutineIds: [id] })
+    );
+  });
+  await page.goto('/?practice=favorite');
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
+  await page.getByTestId('checkin-skip').click();
+  const session = page.getByTestId('session-dialog');
+  await page.clock.runFor(22_000);
+
+  for (const view of ['Horizon view', 'circle'] as const) {
+    if (view === 'circle') await session.getByRole('button', { name: 'Horizon view' }).click();
+    await expect(session.getByRole('status')).toHaveText('Hold');
+    for (const name of ['Stop', 'Release hold', 'Beat', 'Pause', 'Voice guidance']) {
+      const control = session.getByRole('button', { name, exact: true });
+      await expect(control, `${name} in the ${view}`).toBeInViewport({ ratio: 1 });
+    }
+  }
+  await session.getByRole('button', { name: 'Release hold' }).click();
+  for (const name of ['Start set 2', 'Finish practice'])
+    await expect(session.getByRole('button', { name })).toBeInViewport({ ratio: 1 });
+});
 
 test('a missing download keeps its icon and links to the release page', async ({ page }) => {
   const repo = 'doublesharp/breath-in-flow';

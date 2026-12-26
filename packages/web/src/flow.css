@@ -121,10 +121,10 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   color: var(--text-danger);
 }
 
-/* A confirmation that needs no answer sits above the tab bar and leaves by itself. */
+/* A confirmation that needs no answer shows over the artwork, clear of the controls, and leaves by itself. */
 .toast-region {
   position: fixed;
-  inset: auto 0 calc(5.25rem + env(safe-area-inset-bottom, 0px));
+  inset: calc(4.5rem + env(safe-area-inset-top, 0px)) 0 auto;
   z-index: 70;
   display: grid;
   justify-items: center;
@@ -151,12 +151,17 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
 @keyframes toast-in {
   from {
     opacity: 0;
-    transform: translateY(0.75rem);
+    transform: translateY(-0.75rem);
   }
 }
 @media (min-width: 1024px) {
   .toast-region {
-    bottom: 1.75rem;
+    inset: auto 0 1.75rem;
+  }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .toast-region {
+    inset: 0.5rem 0 auto;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -728,14 +733,20 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   width: min(100% - 2.25rem, 30rem);
   z-index: 1;
 }
+/* The name stays in the middle, above the phase, whatever is beside it. */
 .session-bar {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: 1fr minmax(0, auto) 1fr;
   align-items: center;
   gap: 0.5rem;
   width: min(100% - 1.5rem, 65rem);
+  min-height: 2.75rem;
+}
+.session-bar > button {
+  justify-self: start;
 }
 .session-bar h1 {
+  grid-column: 2;
   font-size: 0.94rem;
   min-width: 0;
   text-align: center;
@@ -755,6 +766,7 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
 }
 .view-controls {
   display: flex;
+  justify-self: end;
   gap: 0.25rem;
 }
 .session-bar [aria-pressed='true'] {
@@ -984,19 +996,6 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   max-width: 4.6em;
   font-size: clamp(1.55rem, 5vw, 2.1rem);
 }
-/* Without the view controls, the name stays in the middle beside Stop or on its own. */
-.is-summary .session-bar {
-  display: grid;
-  grid-template-columns: 1fr minmax(0, auto) 1fr;
-  min-height: 2.75rem;
-}
-.is-summary .session-bar h1 {
-  grid-column: 2;
-}
-.is-summary .session-bar button {
-  grid-row: 1;
-  justify-self: start;
-}
 .set-break,
 .session-summary {
   display: grid;
@@ -1136,29 +1135,57 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   }
 }
 @media (max-height: 500px) and (orientation: landscape) {
-  .guided-session {
+  .guided-session,
+  .guided-session.is-summary,
+  .guided-session:has(.release-controls) {
     --guide-size: min(48vw, 82dvh);
   }
-  .guided-session:not(.is-summary) .session-frame {
+  .guided-session:not(.with-horizon) .session-frame {
     display: grid;
     grid-template-columns: 1fr 1fr;
     grid-template-rows: auto 1fr;
     padding: 0 0.8rem 0.65rem;
   }
-  .guided-session:not(.is-summary) .session-bar {
+  .guided-session:not(.with-horizon) .session-bar {
     grid-column: 1/-1;
+    justify-self: center;
   }
-  .guided-session:not(.is-summary) .session-actions {
+  .is-summary .breath-cue .phase-pill {
+    font-size: 1.65rem;
+  }
+  .guided-session:not(.with-horizon) .session-actions {
     width: 100%;
     padding: 0.5rem;
   }
-  .horizon-guide .breath-cue {
-    align-self: center;
-    color: var(--paper);
+  /* The sky needs the full width, so the progress and the controls share one row on the water. */
+  .with-horizon .session-frame {
+    gap: 0;
+    padding-block: 0 0.65rem;
   }
-  .landscape:after {
-    background-image:
-      linear-gradient(transparent 10%, #061e20a8 30%, #061e20bf), url('./assets/horizon.webp');
+  .with-horizon .breath-guide {
+    min-height: 0;
+  }
+  .horizon-guide .breath-cue {
+    grid-auto-flow: column;
+    align-items: baseline;
+    gap: 0.75rem;
+  }
+  .with-horizon .session-actions {
+    display: flex;
+    align-items: center;
+    gap: clamp(1.25rem, 4vw, 2.5rem);
+    width: min(100% - 2.25rem, 46rem);
+  }
+  .with-horizon .session-info {
+    flex: 1;
+  }
+  .with-horizon .release-controls {
+    flex: 0 0 14rem;
+    margin-top: 0;
+  }
+  .with-horizon .transport {
+    gap: 1.25rem;
+    margin-top: 0;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1940,10 +1967,4 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   background-size:
     100% 100%,
     100% 100%;
-}
-@media (max-height: 500px) and (orientation: landscape) {
-  .scene-coast .landscape:after,
-  .scene-forest .landscape:after {
-    background-image: linear-gradient(transparent 10%, #061e20b8 30%, #061e20dc), var(--scene);
-  }
 }

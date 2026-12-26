@@ -12,6 +12,7 @@
 - Every screen uses the same names for the same things: routines, breaths, beat, and the tabs themselves. Help is shorter and follows those names.
 - Searching your routines on an iPhone no longer zooms the page.
 - Folding or unfolding a phone during a practice keeps the practice running, and a pulse reading says so when another app takes the camera in split screen.
+- Horizon view fills the screen when you turn your phone sideways, with the controls along the water, and every session control stays in view on small phones.
 - Set breaks show one rest countdown and which set comes next. On a computer, Space pauses and resumes the guide.
 - Routines with fast breathing or long holds show a short safety note, and Cyclic Hyperventilation explains its technique and precautions.
 - When camera or motion access is off, the message names the right place to turn it on for iPhone, Android, desktop, or your browser.
