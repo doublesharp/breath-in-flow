@@ -353,6 +353,13 @@ class PPGService {
       candidate.stream = await mediaDevices.getUserMedia({ video: videoConstraints });
       if (!this.ownsStart(generation)) return this.cancelCandidate(candidate);
       this.pendingCandidate = candidate;
+      // Another app can take the camera in split screen. Stopping the track here never fires this.
+      for (const track of candidate.stream.getTracks()) {
+        track.onended = () => {
+          if (generation !== this.startGeneration || this.status !== 'capturing') return;
+          this.callbacks.onError?.(new Error('The camera stopped. Another app may be using it.'));
+        };
+      }
 
       candidate.video = document.createElement('video');
       candidate.video.srcObject = candidate.stream;

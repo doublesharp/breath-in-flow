@@ -348,6 +348,20 @@ test_android_launch_icon_is_unique() {
     fail "Android should have one launch icon at drawable-nodpi/splash_icon.png"
 }
 
+# Android restarts the activity for any change missing here, and a restart ends the session.
+# Unfolding a phone can change the size and the density together.
+test_android_keeps_running_through_screen_changes() {
+  local web="$SOURCE_ROOT/packages/web"
+  local handled expected change
+  handled="$(sed -n 's/.*android:configChanges="\([^"]*\)".*/\1/p' "$web/android/app/src/main/AndroidManifest.xml")"
+  expected="$(tar -xOzf "$web/node_modules/@capacitor/cli/assets/android-template.tar.gz" \
+    ./app/src/main/AndroidManifest.xml | sed -n 's/.*android:configChanges="\([^"]*\)".*/\1/p')"
+  [[ -n "$expected" ]] || fail "Capacitor's Android template lists no configChanges"
+  for change in ${expected//|/ }; do
+    [[ "|$handled|" == *"|$change|"* ]] || fail "MainActivity restarts on a $change change"
+  done
+}
+
 test_ios_privacy_manifest_is_valid() {
   python3 - "$SOURCE_ROOT/packages/web/ios/App/App/PrivacyInfo.xcprivacy" <<'PYTHON'
 import plistlib
@@ -387,6 +401,7 @@ case "${1:-all}" in
     test_signed_android_build
     test_signed_play_bundle
     test_android_launch_icon_is_unique
+    test_android_keeps_running_through_screen_changes
     ;;
   workspace-order)
     test_workspace_build_orders_shared_before_web
@@ -409,6 +424,7 @@ case "${1:-all}" in
     test_signed_android_build
     test_signed_play_bundle
     test_android_launch_icon_is_unique
+    test_android_keeps_running_through_screen_changes
     test_workspace_build_orders_shared_before_web
     test_desktop_builds_prepare_shared
     test_electron_mode_selects_native_build

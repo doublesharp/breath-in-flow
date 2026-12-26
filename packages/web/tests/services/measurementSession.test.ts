@@ -306,6 +306,20 @@ describe('MeasurementSession', () => {
     expect(camera.stop).toHaveBeenCalledOnce();
   });
 
+  it('explains a silent sensor with the error that sensor reported', async () => {
+    const session = new MeasurementSession({ protocol: 'quick-check', now: () => nowMs });
+    await session.start({ ppg: sensor({ ok: true }) });
+    session.addDetectedSample(detectedSample(0));
+
+    session.reportSensorError(new Error('The camera stopped. Another app may be using it.'));
+    vi.advanceTimersByTime(5_000);
+
+    expect(session.getResult()).toMatchObject({
+      state: 'no-data',
+      errorMessage: 'The camera stopped. Another app may be using it.',
+    });
+  });
+
   it('stops cleanly once and calculates protocol-specific eligibility', async () => {
     const camera = sensor({ ok: true });
     const session = new MeasurementSession({

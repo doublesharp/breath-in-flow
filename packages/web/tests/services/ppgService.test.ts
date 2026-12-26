@@ -759,6 +759,29 @@ describe('ppgService', () => {
       expect(errors[0].message).toMatch(/in use/i);
     });
 
+    it('says so when another app takes the camera, but not after its own stop', async () => {
+      const track = makeMockTrack();
+      mockGetUserMediaSuccess(makeMockStream(track));
+      const create = document.createElement.bind(document);
+      vi.spyOn(document, 'createElement').mockImplementation((tag: string) =>
+        Object.defineProperties(create(tag), {
+          srcObject: { value: null, writable: true },
+          videoWidth: { value: 320 },
+          videoHeight: { value: 240 },
+          play: { value: async () => {} },
+        })
+      );
+      const errors: string[] = [];
+
+      await ppgService.start({ onError: (error) => errors.push(error.message) });
+      track.onended?.(new Event('ended'));
+      expect(errors).toEqual(['The camera stopped. Another app may be using it.']);
+
+      ppgService.stop();
+      track.onended?.(new Event('ended'));
+      expect(errors).toHaveLength(1);
+    });
+
     it.each([
       ['PermissionDeniedError', 'permission-denied', /camera access is off/i],
       ['DevicesNotFoundError', 'unavailable', /no camera/i],

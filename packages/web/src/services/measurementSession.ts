@@ -251,7 +251,8 @@ export class MeasurementSession {
     this.clearTimers();
     this.snapshotActiveSources();
     this.stopActiveSensors();
-    this.errorMessage =
+    // A sensor that reported why it stopped explains the silence better.
+    this.errorMessage ??=
       'No detected heart beats were received. Reposition the sensor and try again.';
     this.setState('no-data');
   }

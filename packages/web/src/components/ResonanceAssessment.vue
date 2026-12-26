@@ -807,6 +807,7 @@ async function startSensor(): Promise<MeasurementStartOutcome> {
     },
   });
 
+  const onError = (error: Error) => measurementSession?.reportSensorError(error);
   if (selectedSensorMode.value === 'dual') {
     sensorFusionService.reset();
     sensorFusionService.setCallbacks({
@@ -820,6 +821,7 @@ async function startSensor(): Promise<MeasurementStartOutcome> {
       onIBI: (sample: IBISample) => sensorFusionService.addPPGSample(sample),
       onHeartRateEstimate: (estimate: HeartRateEstimate) => measurementSession?.addHeartRateEstimate(estimate),
       onQualityChange: (q: number) => sensorFusionService.setSourceQuality('ppg', q),
+      onError,
     };
     scgService.setCallbacks({
       onIBI: (sample) => sensorFusionService.addSCGSample(sample),
@@ -843,6 +845,7 @@ async function startSensor(): Promise<MeasurementStartOutcome> {
       onQualityChange: (q: number) => {
         sensorQuality.value = q;
       },
+      onError,
     };
 
     if (selectedSensorMode.value === 'camera') {
