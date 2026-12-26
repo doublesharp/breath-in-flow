@@ -23,7 +23,9 @@
               <FlowIcon name="x" />
             </button>
           </header>
-          <slot />
+          <div class="header-dialog-body">
+            <slot />
+          </div>
         </div>
       </div>
     </Transition>
@@ -78,20 +80,29 @@ useModalIsolation(dialogRef, open, {
   overflow: hidden;
   border: 1px solid var(--line-subtle);
 }
-/* On a very short screen everything scrolls under the title, so the content keeps most of the height. */
+.header-dialog-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+/* The part of the content that scrolls. */
+.dialog-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--line-subtle);
+}
+/* On a very short screen everything under the title scrolls together, so the content keeps most of the height. */
 @media (max-height: 31rem) {
-  .header-dialog {
+  .header-dialog-body {
+    display: block;
     overflow-y: auto;
     overscroll-behavior: contain;
+    border-top: 1px solid var(--line-subtle);
   }
-  .header-dialog > .dialog-header {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-  }
-  .header-dialog > :not(.dialog-header, .flow-overlay) {
-    flex: none;
+  .dialog-scroll {
     overflow: visible;
+    border-top: 0;
   }
 }
 

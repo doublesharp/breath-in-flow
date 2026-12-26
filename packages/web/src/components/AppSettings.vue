@@ -1,5 +1,5 @@
 <template>
-  <div class="min-h-0 overflow-y-auto overscroll-contain border-t border-line-subtle p-4 sm:p-6">
+  <div class="dialog-scroll p-4 sm:p-6">
     <div data-testid="app-settings" class="app-settings">
       <section aria-labelledby="backup-title">
         <h3 id="backup-title" class="section-title">Backup</h3>

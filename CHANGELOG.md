@@ -11,7 +11,7 @@
 - Stopping early offers to save, keep practicing, or discard in plain words, and short messages confirm a save without waiting for a tap.
 - Practice settings group the rhythm, sound, extended holds, and sets, with one kind of switch and larger step buttons. A timed hold starts at 15 seconds, and a new routine asks for its own name.
 - Every screen uses the same names for the same things: routines, breaths, beat, and the tabs themselves. Help is shorter and follows those names.
-- Settings has its own button at the top for backups, your goal, reminders, privacy, and erasing your data. Every Help topic now fits on screen, with new ones for Routines and the Journal.
+- Settings has its own button at the top for backups, your goal, reminders, privacy, and erasing your data. Every Help topic now fits on screen, with new ones for Routines and the Journal, and both screens give their text more room when you turn a phone sideways.
 - A Sound button under Start practice opens the sound and voice settings, and a timer icon hides the countdown during a practice.
 - Searching your routines on an iPhone no longer zooms the page.
 - The tab bar and dialog buttons stay fully in view on narrow Android phones once you have Morning Readiness results.

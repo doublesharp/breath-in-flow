@@ -14,7 +14,7 @@
     </div>
 
     <!-- A new container per topic starts at the top. -->
-    <div :key="topic" class="help-content">
+    <div :key="topic" class="help-content dialog-scroll">
       <template v-if="topic === 'start'">
         <h3 class="section-title">Getting started</h3>
 
@@ -384,7 +384,14 @@ const phases = [
 @reference "../style.css";
 
 .help-topics {
-  @apply flex shrink-0 flex-wrap gap-1.5 border-b border-line-subtle bg-surface-card px-3 pb-3 sm:px-6 sm:pb-4;
+  @apply flex shrink-0 flex-wrap gap-1.5 bg-surface-card px-3 pb-3 sm:px-6 sm:pb-4;
+}
+
+/* On a very short screen the topics scroll under the title's line. */
+@media (max-height: 31rem) {
+  .help-topics {
+    padding-top: 0.5rem;
+  }
 }
 
 .help-topics .choice-chip {
@@ -393,7 +400,7 @@ const phases = [
 
 /* The same height for every topic, so the topics above it stay put. */
 .help-content {
-  @apply min-h-0 shrink grow basis-[100rem] space-y-4 overflow-y-auto overscroll-contain p-4 sm:basis-[36rem] sm:p-6;
+  @apply shrink grow basis-[100rem] space-y-4 p-4 sm:basis-[36rem] sm:p-6;
 }
 
 .help-list {
