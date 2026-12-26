@@ -460,31 +460,14 @@ class SCGService {
       this.estimateHRFromAutocorrelation();
     }
 
-    // ── 7. Continuous quality monitoring ──
-    // Use FILTERED signal variance to detect motion — the high-pass filter removes
-    // gravity and breathing, so only cardiac vibrations and actual motion remain.
-    // Large motion produces huge filtered variance; resting cardiac signal is small.
-    if (this.filteredHistory.length >= 20) {
-      // Use last ~0.5s of filtered data
+    // Debug: log every ~2 seconds with more detail
+    if (SCG_DEBUG && this.sampleCount % Math.round(this.sampleRateHz * 2) < 1) {
       const recentFiltered = this.filteredHistory.slice(-Math.round(this.sampleRateHz * 0.5));
       const filteredVariance =
         recentFiltered.length > 1 ? standardDeviation(recentFiltered) ** 2 : 0;
-
-      // Debug: log every ~2 seconds with more detail
-      if (this.sampleCount % Math.round(this.sampleRateHz * 2) < 1) {
-        const env =
-          this.envelopeBuffer.length > 0 ? this.envelopeBuffer[this.envelopeBuffer.length - 1] : 0;
-        this.debug(
-          `SCG: fltVar=${filteredVariance.toFixed(4)} flt=${filtered.toFixed(4)} env=${env.toFixed(4)} z=${z.toFixed(1)} peaks=${this.recentIBIs.length} q=${this.currentQuality.toFixed(2)} n=${this.sampleCount}`
-        );
-      }
-
-      // TODO: Re-enable motion gate after tuning with real device data
-      // For now, disabled to debug peak detection with actual accelerometer readings
-      // if (filteredVariance > 10.0) {
-      //   this.updateQuality(0);
-      //   return;
-      // }
+      this.debug(
+        `SCG: fltVar=${filteredVariance.toFixed(4)} flt=${filtered.toFixed(4)} env=${instantEnvelope.toFixed(4)} z=${z.toFixed(1)} peaks=${this.recentIBIs.length} q=${this.currentQuality.toFixed(2)} n=${this.sampleCount}`
+      );
     }
 
     // Set quality to moderate if we have any samples flowing, regardless of peaks
