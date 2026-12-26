@@ -1285,6 +1285,8 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   flex-shrink: 0;
   place-items: center;
   border-radius: 50%;
+  /* The header leaves room for the button, not for a ring set apart from it. */
+  outline-offset: 0;
   color: var(--text-muted);
 }
 @media (hover: hover) {

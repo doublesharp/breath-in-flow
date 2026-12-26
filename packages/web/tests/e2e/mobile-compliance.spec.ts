@@ -348,6 +348,19 @@ test('preset editing and local data erasure stay usable on a narrow phone', asyn
 
   await openSettings.click();
   const settings = page.getByRole('dialog', { name: 'Settings' });
+  // The dialog cuts off whatever reaches past its edge, a focus ring included.
+  const close = settings.getByRole('button', { name: 'Close settings' });
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await expect(close).toBeFocused();
+  await expect(close).toHaveCSS('outline-style', 'solid');
+  const ringTop = await close.evaluate((button) => {
+    const { outlineOffset, outlineWidth } = getComputedStyle(button);
+    return (
+      button.getBoundingClientRect().top - parseFloat(outlineOffset) - parseFloat(outlineWidth)
+    );
+  });
+  expect(ringTop).toBeGreaterThan((await settings.boundingBox())!.y);
   const policy = settings.getByRole('link', { name: 'Read the privacy policy' });
   await checkTarget(policy);
   const [policyPage] = await Promise.all([page.waitForEvent('popup'), policy.click()]);
