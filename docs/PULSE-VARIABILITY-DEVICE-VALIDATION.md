@@ -19,8 +19,10 @@ Every row in this document belongs to exactly one evidence tier. Tiers do not su
 
 | Platform | Project support floor | Intended build target                                         | Release expectation                                                                                                        |
 | -------- | --------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| iOS      | iOS 16.0              | Xcode 26.2, iOS 26.2 platform, iPhone 16 Pro simulator target | Launch and complete supported flows on iOS 16 and a current supported iOS version                                          |
+| iOS      | iOS 16.4              | Xcode 26.2, iOS 26.2 platform, iPhone 16 Pro simulator target | Launch and complete supported flows on iOS 16.4 and a current supported iOS version                                        |
 | Android  | Android 7.0 / API 24  | Android API 36                                                | Launch and complete supported flows on API 24 and API 36 hardware, or the nearest available versions with any gap recorded |
+
+The web build needs Safari 16.4 or Chrome 111. An Android phone with an older System WebView opens to a page that explains how to update it.
 
 Camera, flash/torch, and motion sampling remain capability-dependent even on a supported operating-system version. A device that cannot supply a required sensor must receive an actionable unavailable state rather than a false successful measurement.
 
@@ -56,7 +58,7 @@ Use exact model, operating-system build, app commit, build identifier, and refer
 
 | Physical device   | OS                               | Camera and flash        | Motion sampling         | Background interruption | Permission denial and recovery | Thermal behavior        | Trusted reference comparison | Status    |
 | ----------------- | -------------------------------- | ----------------------- | ----------------------- | ----------------------- | ------------------------------ | ----------------------- | ---------------------------- | --------- |
-| iPhone model TBD  | iOS 16.x support floor           | ☐ Not run — no hardware | ☐ Not run — no hardware | ☐ Not run — no hardware | ☐ Not run — no hardware        | ☐ Not run — no hardware | ☐ Not run — no hardware      | ☐ Pending |
+| iPhone model TBD  | iOS 16.4 support floor           | ☐ Not run — no hardware | ☐ Not run — no hardware | ☐ Not run — no hardware | ☐ Not run — no hardware        | ☐ Not run — no hardware | ☐ Not run — no hardware      | ☐ Pending |
 | iPhone model TBD  | Current supported iOS            | ☐ Not run — no hardware | ☐ Not run — no hardware | ☐ Not run — no hardware | ☐ Not run — no hardware        | ☐ Not run — no hardware | ☐ Not run — no hardware      | ☐ Pending |
 | Android model TBD | Android 7 / API 24 support floor | ☐ Not run — no hardware | ☐ Not run — no hardware | ☐ Not run — no hardware | ☐ Not run — no hardware        | ☐ Not run — no hardware | ☐ Not run — no hardware      | ☐ Pending |
 | Android model TBD | Android 16 / API 36 target       | ☐ Not run — no hardware | ☐ Not run — no hardware | ☐ Not run — no hardware | ☐ Not run — no hardware        | ☐ Not run — no hardware | ☐ Not run — no hardware      | ☐ Pending |

@@ -404,6 +404,22 @@ test('Configure Practice remains usable in landscape with enlarged text', async 
   await assertMobileCompliance(page, 'Landscape Configure Practice');
 });
 
+test('an engine too old for the styles says how to update instead of opening a broken app', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const { supports } = CSS;
+    CSS.supports = (...condition: string[]) =>
+      !condition.join(' ').includes('color-mix') &&
+      supports.apply(CSS, condition as [string, string]);
+  });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Update to start breathing' })).toBeVisible();
+  await expect(page.getByText('update Chrome and Android System WebView')).toBeInViewport();
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
 test('Help tabs fit in one row on tablet and desktop', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop-chromium', 'Tablet and desktop widths');
   await completeOnboarding(page);

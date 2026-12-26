@@ -34,6 +34,17 @@
   </head>
   <body>
     <div id="app"></div>
+    <script>
+      // The styles need Chrome 111 or Safari 16.4, and an Android phone can run an older WebView until it is updated.
+      // This also has to work where the app's own code can't be read, so it stays plain.
+      if (!CSS.registerProperty || !CSS.supports('color', 'color-mix(in srgb, red, red)')) {
+        document.getElementById('app').outerHTML =
+          '<main style="display: flex; min-height: 100vh; flex-direction: column; justify-content: center; padding: 2rem; background: #103d35; color: #faf7ee; font: 1.1rem/1.5 sans-serif; text-align: center">' +
+          '<h1 style="margin: 0 0 0.75rem; font-size: 1.6rem">Update to start breathing</h1>' +
+          '<p style="margin: 0 auto; max-width: 24rem">Breath in Flow needs a newer browser engine. On Android, update Chrome and Android System WebView in Google Play, then open the app again.</p>' +
+          '</main>';
+      }
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
