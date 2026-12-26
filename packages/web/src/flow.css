@@ -44,6 +44,16 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
 .app-shell {
   background: var(--surface-page);
 }
+/* Scrolled content passes behind this strip instead of under the clock and the camera housing.
+   Practice keeps its artwork there. */
+.app-shell:not(.at-home)::before {
+  content: '';
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 40;
+  height: env(safe-area-inset-top, 0px);
+  background: var(--surface-page);
+}
 .app-brand {
   font-weight: 650;
   letter-spacing: -0.045em;
@@ -604,7 +614,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   .lake-cover {
     width: 100%;
     min-height: 0;
-    height: calc(clamp(12rem, min(89vw, 42svh), 30rem) + env(safe-area-inset-top, 0px));
+    height: calc(clamp(12rem, min(89vw, 42svh), 30rem) + env(safe-area-inset-top, 0px) * 0.4);
     background-position: center bottom;
   }
   .at-home .app-header {

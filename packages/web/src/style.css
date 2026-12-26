@@ -606,14 +606,14 @@ button:disabled {
 .pinned-routines button {
   display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.4rem;
   background: var(--surface-raised);
   color: var(--fir);
   font-weight: 550;
-  font-size: 0.875rem;
+  font-size: 0.86rem;
   border-radius: 1.5rem;
   overflow-wrap: anywhere;
-  padding: 0.5rem 0.95rem;
+  padding: 0.5rem 0.75rem;
 }
 @media (hover: hover) {
   .pinned-routines button:hover {

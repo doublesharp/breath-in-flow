@@ -65,7 +65,7 @@ Show the app itself, without device frames or added text.
 
 Everything but Google Play’s icon must have no transparency. App Store Connect needs the medium iPhone and 13-inch iPad images. Google Play needs at least three foldable images from April 2027. Apple needs iPhone Duo images from April 2027 for a build made with the iOS 27.1 SDK or later. [App Store screenshot sizes](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications) · [Google Play preview assets](https://support.google.com/googleplay/android-developer/answer/9866151)
 
-On an iPhone 17, iPhone 17 Pro Max, or 13-inch iPad simulator, `xcrun simctl io booted screenshot image.png` saves the exact size. On an Android emulator, set the shape first, then capture and restore it:
+On an iPhone 17, iPhone 17 Pro Max, or 13-inch iPad simulator, `xcrun simctl io booted screenshot --type=jpeg image.jpg` saves the exact size without the transparency channel a PNG would have. On an Android emulator, set the shape first, then capture and restore it:
 
 ```sh
 adb shell wm size 1080x1920 && adb shell wm density 400

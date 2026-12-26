@@ -9,9 +9,10 @@
       }}
     </p>
     <div v-for="(id, i) in slots" :key="id" class="mt-3 flex flex-wrap items-end gap-2">
-      <label class="text-sm font-medium text-primary">
+      <label class="w-36 text-sm font-medium text-primary">
         {{ native ? 'Reminder ' + (i + 1) : 'Daily at' }}
-        <input type="time" v-model="times[id]" required class="form-input block mt-1" :disabled="locked" />
+        <!-- iOS sizes a time field its own way, past the edge of its label, unless its appearance is reset. -->
+        <input type="time" v-model="times[id]" required class="form-input mt-1 appearance-none" :disabled="locked" />
       </label>
       <button
         type="button"
