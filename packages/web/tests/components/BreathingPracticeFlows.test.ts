@@ -1513,7 +1513,7 @@ describe('BreathingPractice with real timer and storage', () => {
     };
     const saved = () => JSON.parse(localStorage.getItem(PREFERENCES_STORAGE_KEY)!);
 
-    // A practice under way keeps its own view.
+    // A practice under way keeps its own view, and the next one follows the change.
     await saveElsewhere(PREFERENCES_STORAGE_KEY, { ...saved(), horizon: true });
     expect(vm.horizon).toBe(false);
     vm.volume = 60;
@@ -1522,9 +1522,82 @@ describe('BreathingPractice with real timer and storage', () => {
 
     await clickCheckInControl('session-header-exit');
     await clickBodyButton('Discard practice');
+    expect(vm.horizon).toBe(true);
     await saveElsewhere(PREFERENCES_STORAGE_KEY, { ...saved(), prepare: true });
     expect(vm.prepare).toBe(true);
     expect(saved()).toMatchObject({ horizon: true, prepare: true, ambienceVolume: 60 });
+  });
+
+  describe('with practice settings saved in another window', () => {
+    const elsewhere = {
+      ...DEFAULT_BREATHING_CONFIG,
+      name: 'Evening',
+      inhaleTime: 9,
+      ttsVoice: undefined,
+    };
+    const saved = () => JSON.parse(localStorage.getItem(LAST_CONFIG_STORAGE_KEY)!);
+    const settings = () => (wrapper!.vm as unknown as { config: BreathingConfig }).config;
+    async function mountPractice(props = {}) {
+      wrapper = mount(BreathingPractice, { props, global: { stubs: ['BreathingVisualizer'] } });
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(400);
+    }
+
+    it('follows them at once, so a change here adds to them', async () => {
+      await mountPractice();
+      settings().ttsVoice = 'chosen-here';
+      await vi.advanceTimersByTimeAsync(400);
+      await saveElsewhere(LAST_CONFIG_STORAGE_KEY, elsewhere);
+      expect(settings()).toMatchObject({ name: 'Evening', inhaleTime: 9, ttsVoice: undefined });
+      expect(wrapper!.get('#practice-title').text()).toBe('Evening');
+
+      // Following saves nothing. A late copy could undo the next change made over there.
+      const write = vi.spyOn(localStorage, 'setItem');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(write).not.toHaveBeenCalled();
+
+      settings().exhaleTime = 7;
+      await vi.advanceTimersByTimeAsync(400);
+      expect(saved()).toMatchObject({ name: 'Evening', inhaleTime: 9, exhaleTime: 7 });
+
+      // Text that is not a valid setup changes nothing.
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await saveElsewhere(LAST_CONFIG_STORAGE_KEY, { inhaleTime: 'long' });
+      expect(settings()).toMatchObject({ inhaleTime: 9, exhaleTime: 7 });
+    });
+
+    it('keeps the settings of a practice until it closes', async () => {
+      const vm = await startRealPractice({ inhaleTime: 2 });
+      await vi.advanceTimersByTimeAsync(400);
+      await saveElsewhere(LAST_CONFIG_STORAGE_KEY, elsewhere);
+      expect(settings().inhaleTime).toBe(2);
+      expect(vm.timer.isRunning.value).toBe(true);
+
+      await clickCheckInControl('session-header-exit');
+      await clickBodyButton('Discard practice');
+      expect(settings()).toMatchObject({ name: 'Evening', inhaleTime: 9 });
+    });
+
+    it('keeps a routine being edited, and a name being typed', async () => {
+      const routine = useStorage().createConfig({ ...DEFAULT_BREATHING_CONFIG, name: 'Mine' })!;
+      const typedName = () => document.body.querySelector<HTMLInputElement>('#routine-name')!;
+      localStorage.setItem(LAST_CONFIG_STORAGE_KEY, JSON.stringify(routine));
+      await mountPractice({ openSettings: true, editingPresetId: routine.id });
+      await saveElsewhere(LAST_CONFIG_STORAGE_KEY, elsewhere);
+      expect(settings()).toMatchObject({ name: 'Mine', inhaleTime: 4 });
+      await clickBodyButton('Save routine');
+      expect(useStorage().getAllConfigs()).toMatchObject([{ name: 'Mine', inhaleTime: 4 }]);
+      await clickBodyButton('Use these settings');
+      expect(settings()).toMatchObject({ name: 'Mine', inhaleTime: 4 });
+      wrapper!.unmount();
+
+      await mountPractice({ openSettings: true });
+      typedName().value = 'New one';
+      typedName().dispatchEvent(new Event('input'));
+      await saveElsewhere(LAST_CONFIG_STORAGE_KEY, elsewhere);
+      expect(settings()).toMatchObject({ name: 'Evening', inhaleTime: 9 });
+      expect(typedName().value).toBe('New one');
+    });
   });
 
   it.each([0, 1])(

@@ -837,21 +837,25 @@ const config = reactive<BreathingConfig>({
 });
 const configName = ref('');
 
-// Restore persisted defaults before applying an explicit preset selection.
-const savedConfig = readPreference(LAST_CONFIG_STORAGE_KEY);
-if (savedConfig) {
+function readSavedConfig(): BreathingConfig | undefined {
+  const saved = readPreference(LAST_CONFIG_STORAGE_KEY);
+  if (!saved) return undefined;
   try {
-    const parsed = JSON.parse(savedConfig, (key, value) =>
+    const parsed = JSON.parse(saved, (key, value) =>
       (key === 'createdAt' || key === 'updatedAt') && typeof value === 'string' ? new Date(value) : value
     );
-    // Validate config with Zod schema before applying
-    const validatedConfig = BreathingConfigSchema.parse({ ...DEFAULT_BREATHING_CONFIG, ...parsed });
-    Object.assign(config, validatedConfig);
-    configName.value = validatedConfig.name || '';
+    return BreathingConfigSchema.parse({ ...DEFAULT_BREATHING_CONFIG, ...parsed });
   } catch (error) {
-    // Invalid saved config, use defaults and log error
-    console.warn('Invalid saved config in localStorage, using defaults:', error);
+    console.warn('Ignoring invalid saved practice settings:', error);
+    return undefined;
   }
+}
+
+// Restore persisted defaults before applying an explicit preset selection.
+const savedConfig = readSavedConfig();
+if (savedConfig) {
+  Object.assign(config, savedConfig);
+  configName.value = savedConfig.name;
 }
 
 // Built-in routines have no id or dates. Remove the previous preset's, or sessions
@@ -1094,6 +1098,7 @@ if (!savedConfig && !selectedConfig?.value && !props.openSettings) {
 // Register browser lifecycle and refresh voice availability on mount
 onMounted(async () => {
   window.addEventListener('keydown', handleKeydown);
+  window.addEventListener('storage', handleStorage);
 
   refreshVoices();
 
@@ -1113,14 +1118,19 @@ onMounted(async () => {
 let saveConfigTimeout: ReturnType<typeof setTimeout> | null = null;
 const configSaveError = ref('');
 
-function persistCurrentConfig() {
+function cancelConfigSave() {
   if (saveConfigTimeout !== null) clearTimeout(saveConfigTimeout);
   saveConfigTimeout = null;
+}
+
+function persistCurrentConfig() {
+  cancelConfigSave();
   if (storage.practiceResetVersion.value !== initialPracticeResetVersion) return;
   const validConfig = getValidatedConfig();
   if (!validConfig) return;
   try {
     localStorage.setItem(LAST_CONFIG_STORAGE_KEY, JSON.stringify(validConfig));
+    newerElsewhere.delete('settings');
     configSaveError.value = '';
   } catch {
     configSaveError.value = 'Your settings could not be saved. Free some device storage and try again.';
@@ -1130,8 +1140,11 @@ function persistCurrentConfig() {
 watch(
   config,
   () => {
-    if (saveConfigTimeout !== null) {
-      clearTimeout(saveConfigTimeout);
+    cancelConfigSave();
+    // Settings taken from another window are already saved. A late copy could undo its next change.
+    if (JSON.stringify(getValidatedConfig()) === readPreference(LAST_CONFIG_STORAGE_KEY)) {
+      configSaveError.value = '';
+      return;
     }
     saveConfigTimeout = setTimeout(persistCurrentConfig, 300);
   },
@@ -1261,13 +1274,6 @@ for (const [key, choice] of choiceEntries) {
     if (preferences.value?.[key] !== value) updatePractice({ [key]: value });
   });
 }
-// Follows a choice made in another window, except during a practice.
-watch(preferences, (saved, previous) => {
-  if (!saved || isSessionVisible.value) return;
-  for (const [key, choice] of choiceEntries) {
-    if (saved[key] !== undefined && saved[key] !== previous?.[key]) choice.value = saved[key];
-  }
-});
 const muted = ref(false);
 watch(
   () => timer.isRunning.value,
@@ -1343,6 +1349,7 @@ useAppLifecycle({
 // Cleanup watchers and services on unmount
 onUnmounted(() => {
   window.removeEventListener('keydown', handleKeydown);
+  window.removeEventListener('storage', handleStorage);
   clearTimeout(confirmationTimeout);
   persistSessionNotes();
   document.body.style.overflow = bodyOverflowBeforeSession;
@@ -1392,6 +1399,44 @@ watch(
 );
 
 const isSessionVisible = computed(() => isRunning.value || isComplete.value);
+
+// All windows share the practice settings and view choices, so this one follows a change made in
+// another. A practice, or a routine being edited, keeps its own until it closes.
+const newerElsewhere = new Set<SavedChoice | 'settings'>();
+const inUse = computed(() => isSessionVisible.value || !!pendingStartConfig.value || !!editingPresetId.value);
+
+function followOtherWindows() {
+  if (inUse.value) return;
+  for (const [key, choice] of choiceEntries) {
+    if (newerElsewhere.has(key)) choice.value = preferences.value?.[key] ?? choice.value;
+  }
+  const settings = newerElsewhere.has('settings') && readSavedConfig();
+  if (settings) {
+    // A name typed for a new routine stays.
+    if (!showConfigModal.value || configName.value === config.name) configName.value = settings.name;
+    replaceConfig({ ...settings, ttsVoice: settings.ttsVoice });
+  }
+  newerElsewhere.clear();
+}
+
+watch(inUse, () => {
+  // An edit made just before closing is newer than what another window saved.
+  if (saveConfigTimeout !== null) persistCurrentConfig();
+  followOtherWindows();
+});
+watch(preferences, (saved, previous) => {
+  for (const [key, choice] of choiceEntries) {
+    if (saved?.[key] !== previous?.[key] && saved?.[key] !== choice.value) newerElsewhere.add(key);
+  }
+  followOtherWindows();
+});
+
+function handleStorage({ key }: StorageEvent) {
+  if (key !== LAST_CONFIG_STORAGE_KEY) return;
+  newerElsewhere.add('settings');
+  followOtherWindows();
+}
+
 useSurfaceTone(() => {
   if (!isSessionVisible.value) return undefined;
   return showHorizon.value && landscape.value !== 'moon' ? 'light' : 'dark';
@@ -1840,6 +1885,7 @@ function applyConfigAndClose() {
   const validatedConfig = getValidatedConfig();
   if (!validatedConfig) return;
   Object.assign(config, validatedConfig);
+  persistCurrentConfig();
   showConfigModal.value = false;
 }
 
