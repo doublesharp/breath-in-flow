@@ -167,25 +167,25 @@
             <p>{{ preset.guidance.purpose }}</p>
 
             <div>
-              <h5 class="font-semibold text-white">Set up</h5>
+              <h5 class="font-semibold text-primary">Set up</h5>
               <ul class="mt-2 list-disc space-y-1 pl-5">
                 <li v-for="item in preset.guidance.setup" :key="item">{{ item }}</li>
               </ul>
             </div>
 
             <div>
-              <h5 class="font-semibold text-white">Technique</h5>
+              <h5 class="font-semibold text-primary">Technique</h5>
               <ol class="mt-2 list-decimal space-y-1 pl-5">
                 <li v-for="item in preset.guidance.steps" :key="item">{{ item }}</li>
               </ol>
             </div>
 
-            <div class="grid gap-3 sm:grid-cols-2">
-              <div class="rounded-lg bg-white/5 p-3">
+            <div v-if="preset.guidance.progression" class="grid gap-3 sm:grid-cols-2">
+              <div class="rounded-lg bg-surface-inset p-3">
                 <h5 class="font-semibold text-sage">Endurance</h5>
                 <p class="mt-1">{{ preset.guidance.progression.endurance }}</p>
               </div>
-              <div class="rounded-lg bg-white/5 p-3">
+              <div class="rounded-lg bg-surface-inset p-3">
                 <h5 class="font-semibold text-sand">Strengthening</h5>
                 <p class="mt-1">{{ preset.guidance.progression.strengthening }}</p>
               </div>

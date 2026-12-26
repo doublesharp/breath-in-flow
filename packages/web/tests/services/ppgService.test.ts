@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 // Mock Capacitor and Torch plugin before importing service
 vi.mock('@capacitor/core', () => ({
-  Capacitor: { isNativePlatform: () => false },
+  Capacitor: { isNativePlatform: () => false, getPlatform: () => 'web' },
 }));
 vi.mock('@capawesome/capacitor-torch', () => ({
   Torch: {
@@ -731,7 +731,7 @@ describe('ppgService', () => {
       const result = await ppgService.start({ onError: (e) => errors.push(e) });
 
       expect(ppgService.getStatus()).toBe('error');
-      expect(errors[0].message).toMatch(/permission/i);
+      expect(errors[0].message).toMatch(/camera access is off/i);
       expect(result).toMatchObject({ ok: false, reason: 'permission-denied' });
     });
 
@@ -760,7 +760,7 @@ describe('ppgService', () => {
     });
 
     it.each([
-      ['PermissionDeniedError', 'permission-denied', /permission/i],
+      ['PermissionDeniedError', 'permission-denied', /camera access is off/i],
       ['DevicesNotFoundError', 'unavailable', /no camera/i],
       ['TrackStartError', 'device-busy', /in use/i],
     ] as const)(

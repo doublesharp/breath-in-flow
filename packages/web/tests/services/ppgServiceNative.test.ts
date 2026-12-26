@@ -7,7 +7,7 @@ const nativeMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@capacitor/core', () => ({
-  Capacitor: { isNativePlatform: () => true },
+  Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android' },
 }));
 
 vi.mock('@capawesome/capacitor-torch', () => ({

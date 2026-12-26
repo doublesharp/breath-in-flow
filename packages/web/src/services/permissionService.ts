@@ -89,21 +89,34 @@ export async function requestSensorPermissions(
   return { camera, motion };
 }
 
-/**
- * Get a user-friendly message for denied permissions.
- */
+/** Explain which access is off and how to turn it on for this platform. */
 export function getPermissionDeniedMessage(perms: {
   camera: PermissionStatus;
   motion: PermissionStatus;
 }): string | null {
-  const denied: string[] = [];
-  if (perms.camera === 'denied') denied.push('Camera');
-  if (perms.motion === 'denied') denied.push('Motion sensor');
+  const camera = perms.camera === 'denied';
+  const motion = perms.motion === 'denied';
+  if (!camera && !motion) return null;
 
-  if (denied.length === 0) return null;
-
-  if (Capacitor.isNativePlatform()) {
-    return `${denied.join(' and ')} permission denied. Go to Settings -> Apps -> Breath in Flow -> Permissions to enable.`;
+  const off =
+    camera && motion
+      ? 'Camera and motion access are off.'
+      : `${camera ? 'Camera' : 'Motion'} access is off.`;
+  switch (Capacitor.getPlatform()) {
+    case 'ios':
+      // Settings lists the camera. WebKit asks about motion again after a restart.
+      return [
+        off,
+        camera && 'In the Settings app, find Breath in Flow and turn on Camera.',
+        motion && 'Close and reopen the app, then allow motion when asked.',
+      ]
+        .filter(Boolean)
+        .join(' ');
+    case 'android':
+      return `${off} In the Settings app, open Apps, Breath in Flow, then Permissions.`;
+    default:
+      return navigator.userAgent.includes('Electron/')
+        ? `${off} Allow it for Breath in Flow in your computer's privacy settings, then try again.`
+        : `${off} Reload the page and allow access when asked, or check the permissions for this site in your browser.`;
   }
-  return `${denied.join(' and ')} permission denied. Please allow access in your browser settings and reload.`;
 }

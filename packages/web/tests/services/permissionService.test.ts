@@ -2,11 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const capacitorState = vi.hoisted(() => ({
   isNativePlatform: vi.fn(() => false),
+  getPlatform: vi.fn(() => 'web'),
 }));
 
 vi.mock('@capacitor/core', () => ({
   Capacitor: {
     isNativePlatform: capacitorState.isNativePlatform,
+    getPlatform: capacitorState.getPlatform,
   },
 }));
 
@@ -233,17 +235,42 @@ describe('permissionService', () => {
     expect(getPermissionDeniedMessage({ camera: 'granted', motion: 'granted' })).toBeNull();
   });
 
-  it('formats browser denied permission guidance', () => {
-    expect(getPermissionDeniedMessage({ camera: 'denied', motion: 'unknown' })).toBe(
-      'Camera permission denied. Please allow access in your browser settings and reload.'
-    );
+  it.each([
+    [
+      'the iPhone camera switch',
+      'ios',
+      { camera: 'denied', motion: 'granted' },
+      'Camera access is off. In the Settings app, find Breath in Flow and turn on Camera.',
+    ],
+    [
+      'the iPhone motion prompt, which has no switch in Settings',
+      'ios',
+      { camera: 'granted', motion: 'denied' },
+      'Motion access is off. Close and reopen the app, then allow motion when asked.',
+    ],
+    [
+      'the Android app permissions',
+      'android',
+      { camera: 'denied', motion: 'unknown' },
+      'Camera access is off. In the Settings app, open Apps, Breath in Flow, then Permissions.',
+    ],
+    [
+      'the browser prompt',
+      'web',
+      { camera: 'denied', motion: 'denied' },
+      'Camera and motion access are off. Reload the page and allow access when asked, or check the permissions for this site in your browser.',
+    ],
+  ] as const)('points to %s', (_name, platform, permissions, message) => {
+    capacitorState.getPlatform.mockReturnValue(platform);
+    expect(getPermissionDeniedMessage(permissions)).toBe(message);
   });
 
-  it('formats native denied permission guidance', () => {
-    capacitorState.isNativePlatform.mockReturnValue(true);
-
-    expect(getPermissionDeniedMessage({ camera: 'denied', motion: 'denied' })).toBe(
-      'Camera and Motion sensor permission denied. Go to Settings -> Apps -> Breath in Flow -> Permissions to enable.'
+  it('points desktop app users to the privacy settings of their computer', () => {
+    capacitorState.getPlatform.mockReturnValue('web');
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 Chrome/144.0 Electron/45.2.1' });
+    expect(getPermissionDeniedMessage({ camera: 'denied', motion: 'unknown' })).toBe(
+      "Camera access is off. Allow it for Breath in Flow in your computer's privacy settings, then try again."
     );
+    vi.unstubAllGlobals();
   });
 });

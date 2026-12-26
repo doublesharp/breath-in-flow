@@ -3,6 +3,7 @@ import { DEFAULT_BREATHING_CONFIG, type BreathingConfig } from '@breath-in-flow/
 import {
   formatSessionPattern,
   getPracticeSummary,
+  practiceCaution,
   practiceLengths,
   remainingPracticeTime,
 } from '../../src/utils/practiceSummary';
@@ -25,6 +26,24 @@ describe('formatSessionPattern', () => {
       ).toBe(expected);
     }
   );
+});
+
+describe('practiceCaution', () => {
+  it.each([
+    ['fast breathing', { inhaleTime: 2, exhaleTime: 2 }],
+    ['a hold at your own pace', { extendedHoldEnabled: true, extendedHoldMode: 'TOLERANCE' }],
+    ['a long hold inside each breath', { exhaleHoldTime: 15 }],
+  ] as const)('warns before %s', (_name, overrides) => {
+    expect(practiceCaution(config(overrides))).toMatch(/water.*driving.*light-headed/);
+  });
+
+  it.each([
+    ['box breathing', { inhaleTime: 4, inhaleHoldTime: 4, exhaleTime: 4, exhaleHoldTime: 4 }],
+    ['4-7-8', { inhaleTime: 4, inhaleHoldTime: 7, exhaleTime: 8, exhaleHoldTime: 0 }],
+    ['a field being edited', { inhaleTime: NaN }],
+  ])('stays quiet for %s', (_name, overrides) => {
+    expect(practiceCaution(config(overrides))).toBeNull();
+  });
 });
 
 describe('getPracticeSummary', () => {

@@ -20,16 +20,18 @@
     <p v-if="config.restBetweenSetsSeconds > 0 && config.targetSets !== 1" class="pattern-holds">
       {{ config.restBetweenSetsSeconds }}s rest between sets
     </p>
+    <p v-if="caution" data-testid="pattern-caution" class="pattern-caution">{{ caution }}</p>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { BreathingConfig, ExtendedHoldMode, ExtendedHoldType } from '@breath-in-flow/shared';
-import { getPracticeSummary } from '@/utils/practiceSummary';
+import { getPracticeSummary, practiceCaution } from '@/utils/practiceSummary';
 
 const props = defineProps<{ config: BreathingConfig; compact?: boolean }>();
 const summary = computed(() => getPracticeSummary(props.config));
+const caution = computed(() => practiceCaution(props.config));
 const phases = computed(() =>
   [
     { id: 'inhale', kind: 'inhale', label: 'Inhale', seconds: props.config.inhaleTime },

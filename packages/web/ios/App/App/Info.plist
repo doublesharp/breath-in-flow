@@ -50,7 +50,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>The optional Pulse Variability check uses the camera and torch only to estimate pulse on this device. No photos or video are recorded, stored, or uploaded.</string>
 	<key>NSMotionUsageDescription</key>
-	<string>The optional Pulse Variability check uses motion sensors only to estimate heartbeat timing on this device. No photos or video are recorded, stored, or uploaded.</string>
+	<string>The optional Pulse Variability check uses motion sensors only to estimate heartbeat timing. Readings stay on this device and are never uploaded.</string>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

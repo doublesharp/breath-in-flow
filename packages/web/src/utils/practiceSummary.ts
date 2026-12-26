@@ -54,6 +54,21 @@ export function getPracticeSummary(config: BreathingConfig): PracticeSummary | n
   return { duration, detail: detailParts.join(' · ') };
 }
 
+// Fast breathing and long holds are the patterns that can make someone faint.
+const FAST_BREATH_SECONDS = 4;
+const LONG_HOLD_SECONDS = 15;
+
+export function practiceCaution(config: BreathingConfig): string | null {
+  const { inhaleTime, inhaleHoldTime, exhaleTime, exhaleHoldTime } = config;
+  const intense =
+    config.extendedHoldEnabled ||
+    Math.max(inhaleHoldTime, exhaleHoldTime) >= LONG_HOLD_SECONDS ||
+    inhaleTime + inhaleHoldTime + exhaleTime + exhaleHoldTime <= FAST_BREATH_SECONDS;
+  return intense
+    ? 'Sit or lie down. Never practice this in water or while driving, and stop if you feel light-headed.'
+    : null;
+}
+
 export function formatSessionPattern({
   inhaleTime,
   inhaleHoldTime = 0,

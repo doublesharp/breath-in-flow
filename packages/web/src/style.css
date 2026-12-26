@@ -638,6 +638,15 @@ textarea:focus-visible {
   line-height: 1.6;
   margin-top: 0.4rem;
 }
+.pattern-caution {
+  margin-top: 0.75rem;
+  padding: 0.6rem 0.8rem;
+  border-radius: 0.8rem;
+  background: color-mix(in srgb, var(--accent-clay) 9%, transparent);
+  color: var(--text-primary);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
 .pattern-summary-compact .pattern-phases > div {
   padding: 0 0.8rem;
 }

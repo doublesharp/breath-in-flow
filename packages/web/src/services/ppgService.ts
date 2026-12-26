@@ -9,6 +9,7 @@ import {
 import type { SOSFilter } from '@breath-in-flow/shared';
 import { Capacitor } from '@capacitor/core';
 import { Torch } from '@capawesome/capacitor-torch';
+import { getPermissionDeniedMessage } from './permissionService';
 import {
   sensorStartFailure,
   type SensorStartFailureReason,
@@ -449,7 +450,7 @@ class PPGService {
       let message = error.message;
       let reason: SensorStartFailureReason = 'start-failed';
       if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
-        message = 'Camera permission denied. Please allow camera access and try again.';
+        message = getPermissionDeniedMessage({ camera: 'denied', motion: 'unknown' })!;
         reason = 'permission-denied';
       } else if (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError') {
         message = 'No camera found on this device. A rear camera is required for PPG capture.';

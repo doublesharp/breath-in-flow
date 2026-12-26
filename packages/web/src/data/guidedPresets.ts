@@ -8,7 +8,7 @@ export interface RoutineGuidance {
   purpose: string;
   setup: string[];
   steps: string[];
-  progression: {
+  progression?: {
     endurance: string;
     strengthening: string;
   };
@@ -78,6 +78,24 @@ export const guidedPresets: GuidedPreset[] = [
       targetSets: 3,
       soundTheme: 'wind',
       ttsEnabled: true,
+    },
+    guidance: {
+      purpose:
+        'Each set is 30 fast breaths, a hold with empty lungs for as long as it stays comfortable, then a 15-second hold with full lungs.',
+      setup: [
+        'Sit or lie down somewhere soft, away from water and traffic.',
+        'Start with one set. The routine is set to three.',
+      ],
+      steps: [
+        'Breathe in fully, then let the air go without forcing it out. Follow the cues for 30 breaths.',
+        'After the last exhale, rest with empty lungs. Release the hold as soon as you want to breathe.',
+        'Breathe in, hold until the timer ends, then let go.',
+      ],
+      precautions: [
+        'Fast breathing can cause tingling, light-headedness, or fainting. Stop and breathe normally if you feel unwell.',
+        'Never practice in or near water, while driving, or standing up.',
+        'Avoid this routine if you are pregnant or have epilepsy, a heart or lung condition, high blood pressure, or a history of fainting, unless your doctor agrees.',
+      ],
     },
   },
   {

@@ -238,7 +238,7 @@ describe('scgService', () => {
 
       expect(scgService.getStatus()).toBe('error');
       expect(errors).toHaveLength(1);
-      expect(errors[0].message).toMatch(/denied/i);
+      expect(errors[0].message).toMatch(/motion access is off/i);
       expect(result).toMatchObject({ ok: false, reason: 'permission-denied' });
     });
 

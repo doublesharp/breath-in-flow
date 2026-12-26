@@ -31,6 +31,7 @@ import type { SOSFilter } from '@breath-in-flow/shared';
 import { Capacitor } from '@capacitor/core';
 import { Motion } from '@capacitor/motion';
 import { AdaptiveMotionGate } from './adaptiveMotionGate';
+import { getPermissionDeniedMessage } from './permissionService';
 import { sensorStartFailure, type SensorStartResult } from './sensorTypes';
 
 // ─── Public types ─────────────────────────────────────────────────────────────
@@ -259,8 +260,7 @@ class SCGService {
         ).requestPermission();
         if (generation !== this.startGeneration) return cancelled();
         if (permission !== 'granted') {
-          const message =
-            'Motion sensor permission denied. Please enable in iOS Settings > Privacy > Motion & Fitness.';
+          const message = getPermissionDeniedMessage({ camera: 'unknown', motion: 'denied' })!;
           this.emitError(new Error(message));
           return sensorStartFailure('permission-denied', message);
         }

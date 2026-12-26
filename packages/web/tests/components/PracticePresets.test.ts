@@ -302,6 +302,25 @@ describe('PracticePresets.vue', () => {
     expect(emittedConfig.description).toBeUndefined();
   });
 
+  it('shows the risks of cyclic hyperventilation before it can be loaded', async () => {
+    useStorageMock.mockReturnValue({ getAllConfigs: () => [] });
+    const wrapper = mount(PracticePresets);
+    const card = wrapper
+      .findAll('article')
+      .find((article) => article.get('h4').text() === 'Cyclic Hyperventilation Method')!;
+    expect(card.get('[data-testid="pattern-caution"]').text()).toContain(
+      'Never practice this in water'
+    );
+
+    await card.get('[data-testid="guidance-cyclic-hyperventilation"]').trigger('click');
+    expect(card.findAll('h5').map((heading) => heading.text())).toEqual([
+      'Set up',
+      'Technique',
+      'Precautions',
+    ]);
+    expect(card.text()).toMatch(/pregnant.*epilepsy.*heart/);
+  });
+
   it('gives the recommended coherent-breathing routine a finite completion target', async () => {
     const { guidedPresets } = await import('../../src/data/guidedPresets');
     const coherent = guidedPresets.find((preset) => preset.id === 'coherent-breathing');

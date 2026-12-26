@@ -6,6 +6,9 @@
 - The Practice artwork reaches the top of the screen on iPhone, and the clock and battery icons stay readable over light and dark screens. Android phones show the app's green behind their system bars.
 - Turning a phone sideways keeps text and controls clear of the camera housing, and Start Practice stays above the tab bar.
 - Buttons no longer look pressed after a tap turns them off on touch screens.
+- Routines with fast breathing or long holds show a short safety note, and Cyclic Hyperventilation explains its technique and precautions.
+- When camera or motion access is off, the message names the right place to turn it on for iPhone, Android, desktop, or your browser.
+- The Android launch logo keeps its shape, the app icon fits inside round launcher icons, and Android 13 and later can tint it to match your wallpaper.
 
 ## 0.2.1
 
