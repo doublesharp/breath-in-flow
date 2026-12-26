@@ -233,11 +233,7 @@ describe('PracticePresets.vue', () => {
 
     const wrapper = mount(PracticePresets);
 
-    const saved = wrapper.get('[data-testid="saved-routine"]');
-    await saved
-      .findAll('button')
-      .find((button) => button.text().startsWith('Use routine'))!
-      .trigger('click');
+    await wrapper.get(`button[aria-label="Use routine ${mockConfig.name}"]`).trigger('click');
     expect(wrapper.emitted('loadConfig')).toEqual([[mockConfig]]);
   });
 
@@ -246,7 +242,9 @@ describe('PracticePresets.vue', () => {
 
     const wrapper = mount(PracticePresets);
 
-    await wrapper.get('[data-testid="load-coherent-breathing"]').trigger('click');
+    const use = wrapper.get('[data-testid="load-coherent-breathing"]');
+    expect(use.attributes('aria-label')).toBe('Use routine Coherent Breathing');
+    await use.trigger('click');
     expect(wrapper.emitted('loadConfig')).toEqual([
       [
         expect.objectContaining({
@@ -309,6 +307,7 @@ describe('PracticePresets.vue', () => {
     const scrollIntoView = vi.fn();
     const wrapper = mount(PracticePresets, { attachTo: document.body });
     const toggle = wrapper.get('[data-testid="guidance-cyclic-hyperventilation"]');
+    expect(toggle.attributes('aria-label')).toBe('How to use Cyclic Hyperventilation Method');
     toggle.element.closest('article')!.scrollIntoView = scrollIntoView;
 
     await toggle.trigger('click');

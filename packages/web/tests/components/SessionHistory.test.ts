@@ -106,6 +106,7 @@ describe('SessionHistory.vue', () => {
       'Extended practice Today, 6:30 PM · 3m 19s · 1m 8s hold ' +
         'Felt uncomfortable before. Felt comfortable after. Felt easier by the end Window open'
     );
+    expect(rows()[0].element.textContent).toContain('comfortable after.\u00a0Felt easier');
 
     (rows()[0].element as HTMLElement).focus();
     await rows()[0].trigger('click');

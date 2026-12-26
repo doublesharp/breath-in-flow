@@ -17,6 +17,7 @@
       <button
         type="button"
         class="btn-secondary"
+        :aria-label="native ? `${saved[id] ? 'Update' : 'Set'} reminder ${i + 1}` : undefined"
         :disabled="locked || !times[id] || saved[id] === times[id]"
         @click="save(id)"
       >

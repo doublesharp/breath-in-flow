@@ -106,7 +106,10 @@
                   />
                   <template v-if="session.checkIn.after">
                     <FlowIcon :name="feelings[session.checkIn.after].icon" />
-                    <span class="sr-only">Felt {{ feelings[session.checkIn.after].label.toLowerCase() }} after.</span>
+                    <!-- VoiceOver would run this into your words without the space at its end. -->
+                    <span class="sr-only"
+                      >Felt {{ feelings[session.checkIn.after].label.toLowerCase() }} after.&nbsp;</span
+                    >
                   </template>
                 </span>
                 <span class="line-clamp-2 wrap-anywhere">{{ ownWords(session) }}</span>

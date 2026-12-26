@@ -77,7 +77,13 @@
           </div>
           <PatternSummary :config="config" compact />
           <div class="routine-actions">
-            <button @click="emit('loadConfig', config)" class="btn-secondary">Use routine</button>
+            <button
+              :aria-label="'Use routine ' + config.name"
+              class="btn-secondary"
+              @click="emit('loadConfig', config)"
+            >
+              Use routine
+            </button>
             <button
               type="button"
               :aria-label="'Edit ' + config.name"
@@ -118,7 +124,12 @@
           <p class="routine-description">{{ preset.description }}</p>
           <PatternSummary :config="preset.config" compact />
           <div class="routine-actions">
-            <button :data-testid="'load-' + preset.id" class="btn-secondary" @click="loadPreset(preset)">
+            <button
+              :data-testid="'load-' + preset.id"
+              :aria-label="'Use routine ' + preset.config.name"
+              class="btn-secondary"
+              @click="loadPreset(preset)"
+            >
               Use routine
             </button>
             <button
@@ -127,6 +138,9 @@
               class="btn-ghost"
               :aria-expanded="expandedGuidanceId === preset.id"
               :aria-controls="'guidance-panel-' + preset.id"
+              :aria-label="
+                (expandedGuidanceId === preset.id ? 'Hide guidance for ' : 'How to use ') + preset.config.name
+              "
               @click="toggleGuidance(preset.id)"
             >
               {{ expandedGuidanceId === preset.id ? 'Hide guidance' : 'How to use' }}

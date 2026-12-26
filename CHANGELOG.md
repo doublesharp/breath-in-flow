@@ -31,7 +31,8 @@
 - The iPhone app needs iOS 16.4 or later. An Android phone whose WebView is too old now explains how to update it.
 - The Android launch logo keeps its shape, the app icon fits inside round launcher icons, and Android 13 and later can tint it to match your wallpaper.
 - The Journal lists each session in a short row with its time, longest hold, how it felt, and your words. Tap one to see it in full, write notes that save when you close it, practice it again, or delete it.
-- Closing a dialog on iPhone or in Safari returns VoiceOver to the control that opened it, and the Journal opens as quickly as the other tabs.
+- Closing a dialog on iPhone or in Safari returns VoiceOver to the control that opened it. Screen readers say which routine or reminder a button belongs to.
+- The Journal opens as quickly as the other tabs.
 - A new Journal starts with a button to your first practice, and search appears once there are enough sessions to need it.
 - Analytics matches the Journal's light design. Choose 4, 8, or 12 weeks or a year for both charts, read each week's count on its bar, and follow inhale and exhale holds on separate lines.
 - Weekly averages in Analytics start from your first session, and the hold chart counts only the sessions that include a hold.

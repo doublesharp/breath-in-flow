@@ -301,7 +301,10 @@ describe('AppSettings.vue', () => {
       const setButtons = wrapper
         .findAll('button')
         .filter((button) => button.text().trim() === 'Set reminder');
-      expect(setButtons.length).toBeGreaterThanOrEqual(1);
+      expect(setButtons.map((button) => button.attributes('aria-label'))).toEqual([
+        'Set reminder 1',
+        'Set reminder 2',
+      ]);
       expect((setButtons[0].element as HTMLButtonElement).disabled).toBe(false);
 
       await setButtons[0].trigger('click');
