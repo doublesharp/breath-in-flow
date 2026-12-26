@@ -38,7 +38,7 @@
 - Open a saved pulse result to see its full analysis, edit its notes, or delete it.
 - When a pulse reading stops early, the reason stays in view with ways to try again. A reading ends at once when a sensor fails. With the camera and chest sensors together, the signal level now drops when both lose your pulse.
 - Estimated Breathing Response shows your progress through its five trials and the time left in each, and its charts shade each inhale where it happened. Every step opens at its top, and the result lists how each rate felt and marks the best match.
-- An assessment is saved as soon as you reach its result, with or without a routine. Saving one as a routine updates the routine from your last assessment and leaves your other routines alone.
+- An assessment is saved as soon as you reach its result, with or without a routine. If it can't be saved, the page says so and lets you try again. Saving one as a routine updates the routine from your last assessment and leaves your other routines alone.
 - On desktop, dropping a file on the window or following an outside link no longer replaces the app and ends your session.
 - On desktop, the scrollbar matches the light screens.
 

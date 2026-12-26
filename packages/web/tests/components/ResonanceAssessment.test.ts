@@ -943,8 +943,8 @@ describe('ResonanceAssessment', () => {
         expect(preset.id).toBeDefined();
         if (prior) expect(preset.id).toBe(prior.id);
         expect(preset.name).toBe('My Resonance Frequency — 4.5 breaths/min');
-        // On reaching the result, before the routine, and with its link: always the same assessment.
-        expect(saveAssessment).toHaveBeenCalledTimes(3);
+        // On reaching the result, and with the link to its routine: always the same assessment.
+        expect(saveAssessment).toHaveBeenCalledTimes(2);
         const [assessment] = saveAssessment.mock.calls[0];
         expect(saveAssessment).toHaveBeenLastCalledWith({
           ...assessment,
@@ -1023,7 +1023,6 @@ describe('ResonanceAssessment', () => {
     it('retries linking a saved routine without creating a second assessment or routine', async () => {
       saveAssessment
         .mockResolvedValueOnce(undefined)
-        .mockResolvedValueOnce(undefined)
         .mockRejectedValueOnce(new Error('IndexedDB unavailable'));
       const { wrapper, save } = await rateTrialsAndShowResult();
 
@@ -1051,6 +1050,103 @@ describe('ResonanceAssessment', () => {
       );
     });
 
+    it('leaves the routine it just saved alone once another window has changed it', async () => {
+      saveAssessment
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error('IndexedDB unavailable'));
+      const { wrapper, save } = await rateTrialsAndShowResult();
+      await save.trigger('click');
+      await flushPromises();
+
+      const [routine] = JSON.parse(localStorage.getItem(CONFIGS_STORAGE_KEY)!);
+      const changed = {
+        ...routine,
+        name: 'Evening breathing',
+        inhaleTime: 9,
+        updatedAt: new Date(Date.now() + 60_000).toISOString(),
+      };
+      localStorage.setItem(CONFIGS_STORAGE_KEY, JSON.stringify([changed]));
+      window.dispatchEvent(new StorageEvent('storage', { key: CONFIGS_STORAGE_KEY }));
+
+      await save.trigger('click');
+      await flushPromises();
+      const routines = useStorage().getAllConfigs();
+      expect(routines).toHaveLength(2);
+      expect(routines.find(({ id }) => id === routine.id)).toMatchObject({
+        name: 'Evening breathing',
+        inhaleTime: 9,
+      });
+      const made = routines.find(({ id }) => id !== routine.id)!;
+      expect(made.name).toBe('My Resonance Frequency — 4.5 breaths/min');
+      expect(wrapper.emitted('complete')).toEqual([[made]]);
+    });
+
+    it('says when the result could not be saved on arrival, and saves it on another try', async () => {
+      saveAssessment.mockRejectedValueOnce(new Error('IndexedDB unavailable'));
+      const { wrapper } = await rateTrialsAndShowResult();
+      await flushPromises();
+      expect(wrapper.get('[role="alert"]').text()).toContain('assessment could not be saved');
+      const leave = wrapper.get('[data-testid="cancel-btn"]');
+      expect(leave.text()).toBe('Close without saving');
+      expect(buttonNamed(wrapper, 'Save as routine')).toBeUndefined();
+
+      await buttonNamed(wrapper, 'Try again').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+      expect(buttonNamed(wrapper, 'Save as routine')).toBeDefined();
+      expect(leave.text()).toBe('Done');
+      await leave.trigger('click');
+      expect(saveAssessment).toHaveBeenCalledTimes(2);
+      expect(wrapper.emitted('complete')).toEqual([[]]);
+    });
+
+    it('asks before dropping a new choice that could not be saved, and keeps the saved result', async () => {
+      const { wrapper } = await rateTrialsAndShowResult();
+      await flushPromises();
+      const pick = (index: number) =>
+        wrapper.findAll('[aria-label="Practice rate"] button')[index].trigger('click');
+      const leave = wrapper.get('[data-testid="cancel-btn"]');
+      saveAssessment.mockRejectedValueOnce(new Error('IndexedDB unavailable'));
+      await pick(1);
+      await leave.trigger('click');
+      await flushPromises();
+      expect(wrapper.get('[role="alert"]').text()).toContain('assessment could not be saved');
+
+      await leave.trigger('click');
+      expect(wrapper.get('[data-testid="cancel-assessment-dialog"]').text()).toContain(
+        'Your latest changes will be lost. The result saved earlier stays.'
+      );
+      await buttonNamed(wrapper, 'Keep going').trigger('click');
+
+      // Going back to the saved rate leaves nothing to lose, or to report.
+      await pick(4);
+      expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+      await pick(1);
+      await leave.trigger('click');
+      await flushPromises();
+      expect(saveAssessment).toHaveBeenLastCalledWith(expect.objectContaining({ selectedRate: 6 }));
+      expect(wrapper.emitted('complete')).toEqual([[]]);
+    });
+
+    it('leaves the ratings at once unless they changed since the result was saved', async () => {
+      const { wrapper } = await rateTrialsAndShowResult();
+      await flushPromises();
+      await buttonNamed(wrapper, 'Edit ratings').trigger('click');
+      const comfort = trialCards(wrapper)[0].findAll('[data-testid="comfort-rating"] button');
+      await comfort[3].trigger('click');
+      await wrapper.get('[data-testid="cancel-btn"]').trigger('click');
+      expect(wrapper.get('[data-testid="cancel-assessment-dialog"]').text()).toContain(
+        'The result saved earlier stays.'
+      );
+      await buttonNamed(wrapper, 'Keep going').trigger('click');
+
+      await comfort[0].trigger('click');
+      await wrapper.get('[data-testid="cancel-btn"]').trigger('click');
+      expect(wrapper.find('[data-testid="cancel-assessment-dialog"]').exists()).toBe(false);
+      expect(wrapper.emitted('complete')).toEqual([[]]);
+      expect(saveAssessment).toHaveBeenCalledOnce();
+    });
+
     it('can return to the ratings or leave when the result cannot be saved', async () => {
       let rejectAssessment!: (error: Error) => void;
       saveAssessment.mockRejectedValueOnce(new Error('IndexedDB unavailable')).mockReturnValueOnce(
@@ -1059,14 +1155,14 @@ describe('ResonanceAssessment', () => {
         })
       );
       const { wrapper } = await rateTrialsAndShowResult();
+      await flushPromises();
       const leave = wrapper.get('[data-testid="cancel-btn"]');
-      expect(leave.text()).toBe('Done');
-      await leave.trigger('click');
+      await buttonNamed(wrapper, 'Try again').trigger('click');
       expect(leave.attributes('disabled')).toBeDefined();
       rejectAssessment(new Error('IndexedDB unavailable'));
       await flushPromises();
       expect(wrapper.get('[role="alert"]').text()).toContain('assessment could not be saved');
-      expect(leave.text()).toBe('Cancel');
+      expect(leave.text()).toBe('Close without saving');
 
       await buttonNamed(wrapper, 'Edit ratings').trigger('click');
       expect(wrapper.text()).toContain('Rate your trials');
@@ -1079,18 +1175,18 @@ describe('ResonanceAssessment', () => {
       expect(wrapper.emitted('cancel')).toHaveLength(1);
     });
 
-    it('says the assessment is kept when leaving after only its routine failed', async () => {
+    it('leaves without asking when only the routine failed, because the assessment is saved', async () => {
       vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
         throw new Error('Storage full');
       });
       const { wrapper, save } = await rateTrialsAndShowResult();
       await save.trigger('click');
       await flushPromises();
+      expect(wrapper.get('[role="alert"]').text()).toContain('Your assessment was saved');
 
-      await wrapper.get('[data-testid="cancel-btn"]').trigger('click');
-      expect(wrapper.get('[data-testid="cancel-assessment-dialog"]').text()).toContain(
-        'Your assessment is saved'
-      );
+      await buttonNamed(wrapper, 'Done').trigger('click');
+      expect(wrapper.find('[data-testid="cancel-assessment-dialog"]').exists()).toBe(false);
+      expect(wrapper.emitted('complete')).toEqual([[]]);
     });
 
     it('does not create a routine when authoritative assessment persistence fails', async () => {

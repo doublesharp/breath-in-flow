@@ -371,7 +371,7 @@
                 class="choice-row"
                 :disabled="isSavingResult"
                 :aria-pressed="selectedRate === trial.rate"
-                @click="selectedRate = trial.rate"
+                @click="chooseRate(trial.rate)"
               >
                 <FlowIcon name="check" :class="{ invisible: selectedRate !== trial.rate }" />
                 <span>
@@ -397,7 +397,7 @@
         <p v-if="phase === 'SCORING' && !allTrialsRated">Rate comfort for all 5 trials to continue</p>
         <p v-if="phase === 'RESULT' && resultSaveError" class="!text-danger" role="alert">{{ resultSaveError }}</p>
         <button data-testid="cancel-btn" class="btn-secondary" :disabled="isSavingResult" @click="requestCancel">
-          {{ phase === 'RESULT' && !resultSaveError ? 'Done' : 'Cancel' }}
+          {{ phase !== 'RESULT' ? 'Cancel' : isResultUnsaved ? 'Close without saving' : 'Done' }}
         </button>
         <button
           v-if="phase === 'INTRO'"
@@ -420,8 +420,13 @@
         >
           See your result
         </button>
-        <button v-else-if="phase === 'RESULT'" class="btn-primary" :disabled="isSavingResult" @click="saveAsRoutine">
-          Save as routine
+        <button
+          v-else-if="phase === 'RESULT'"
+          class="btn-primary"
+          :disabled="isSavingResult"
+          @click="isResultUnsaved ? saveResult() : saveAsRoutine()"
+        >
+          {{ isResultUnsaved ? 'Try again' : 'Save as routine' }}
         </button>
       </div>
     </div>
@@ -442,8 +447,8 @@
         <h3 id="cancel-assessment-title" class="mb-2">End the assessment?</h3>
         <p id="cancel-assessment-description" class="text-secondary">
           {{
-            isAssessmentSaved
-              ? 'Your assessment is saved, but it has no practice routine yet.'
+            savedResult
+              ? 'Your latest changes will be lost. The result saved earlier stays.'
               : 'Your progress so far will be lost.'
           }}
         </p>
@@ -1099,9 +1104,13 @@ function requestCancel() {
     emit('cancel');
     return;
   }
-  // The result is kept. Only a result that could not be saved asks before it goes.
-  if (phase.value === 'RESULT' && !resultSaveError.value) {
-    void finishWithoutRoutine();
+  // Everything here is saved, so nothing is lost by leaving.
+  if (savedResult.value === currentResult()) {
+    emit('complete');
+    return;
+  }
+  if (phase.value === 'RESULT' && !isResultUnsaved.value) {
+    void saveResult().then((saved) => saved && emit('complete'));
     return;
   }
   showCancelConfirm.value = true;
@@ -1178,18 +1187,68 @@ const selectedRate = ref<number>(5.5);
 const selectedTrial = computed(() => trials.value.find((trial) => trial.rate === selectedRate.value)!);
 const resultSaveError = ref('');
 const isSavingResult = ref(false);
-const isAssessmentSaved = ref(false);
+// The last save of the assessment itself failed.
+const isResultUnsaved = ref(false);
+// The ratings and rate in the saved copy, to tell whether leaving would lose any.
+const savedResult = ref('');
+const currentResult = () => JSON.stringify([trials.value, selectedRate.value]);
 // One ID for the whole assessment, so saving it again replaces the earlier copy.
 const assessmentId = uuidv4();
 let assessedAt: Date | undefined;
-let savedRoutineId: string | undefined;
 
 function calculateResult() {
-  selectedRate.value = suggestedRate.value;
-  resultSaveError.value = '';
+  chooseRate(suggestedRate.value);
   phase.value = 'RESULT';
-  // Closing the app here should not cost 25 minutes of trials. Leaving saves again and reports any problem.
-  void saveAssessment().catch(() => undefined);
+  // Closing the app here should not cost 25 minutes of trials. The buttons need not wait for it.
+  void storeResult();
+}
+
+function chooseRate(rate: number) {
+  selectedRate.value = rate;
+  resultSaveError.value = '';
+  isResultUnsaved.value = false;
+}
+
+async function saveAssessment(createdPresetId?: string) {
+  assessedAt ??= new Date();
+  const result = currentResult();
+  await hrvStorage.saveAssessment({
+    id: assessmentId,
+    trials: trials.value,
+    selectedRate: selectedRate.value,
+    completedAt: assessedAt,
+    config: { ...assessmentConfig },
+    ...(createdPresetId ? { createdPresetId } : {}),
+  });
+  savedResult.value = result;
+}
+
+async function storeResult(): Promise<boolean> {
+  resultSaveError.value = '';
+  let saved = true;
+  try {
+    if (savedResult.value !== currentResult()) await saveAssessment();
+  } catch {
+    saved = false;
+  }
+  isResultUnsaved.value = !saved;
+  resultSaveError.value = saved ? '' : 'Your assessment could not be saved. Please try again.';
+  return saved;
+}
+
+async function saveResult(): Promise<boolean> {
+  isSavingResult.value = true;
+  const saved = await storeResult();
+  isSavingResult.value = false;
+  return saved;
+}
+
+async function saveAsRoutine() {
+  if (isSavingResult.value) return;
+  isSavingResult.value = true;
+  // The assessment comes first, because it can't be made again as easily as its routine.
+  if (await storeResult()) await storeRoutine();
+  isSavingResult.value = false;
 }
 
 const routineName = (rate: number) => `My Resonance Frequency \u2014 ${rate} breaths/min`;
@@ -1203,35 +1262,15 @@ async function findEarlierRoutine(): Promise<BreathingConfig | undefined> {
   return undefined;
 }
 
-async function saveAssessment(createdPresetId?: string) {
-  assessedAt ??= new Date();
-  await hrvStorage.saveAssessment({
-    id: assessmentId,
-    trials: trials.value,
-    selectedRate: selectedRate.value,
-    completedAt: assessedAt,
-    config: { ...assessmentConfig },
-    ...(createdPresetId ? { createdPresetId } : {}),
-  });
-  isAssessmentSaved.value = true;
+// The routine from an earlier try, whose link to the assessment failed.
+let savedRoutine: BreathingConfig | undefined;
+function findSavedRoutine({ id, updatedAt }: BreathingConfig): BreathingConfig | undefined {
+  const routine = storage.getConfig(id!);
+  // One that another window has changed since then belongs to the person too.
+  return Number(routine?.updatedAt) === Number(updatedAt) ? routine : undefined;
 }
 
-async function finishWithoutRoutine() {
-  isSavingResult.value = true;
-  try {
-    await saveAssessment();
-    emit('complete');
-  } catch {
-    resultSaveError.value = 'Your assessment could not be saved. Please try again.';
-  } finally {
-    isSavingResult.value = false;
-  }
-}
-
-async function saveAsRoutine() {
-  if (isSavingResult.value) return;
-  isSavingResult.value = true;
-  resultSaveError.value = '';
+async function storeRoutine() {
   const selected = selectedTrial.value;
   const routineInput = {
     ...DEFAULT_BREATHING_CONFIG,
@@ -1250,24 +1289,18 @@ async function saveAsRoutine() {
     ttsVoice: props.ttsVoice,
   };
 
-  let saveError = 'Your assessment could not be saved. Please try again.';
+  let problem = 'Your assessment was saved, but the practice routine could not be saved. Please try again.';
   try {
-    // The assessment comes first, because it can't be made again as easily as its routine.
-    await saveAssessment();
-
-    saveError = 'Your assessment was saved, but the practice routine could not be saved. Please try again.';
-    const existing = savedRoutineId ? storage.getConfig(savedRoutineId) : await findEarlierRoutine();
+    const existing = savedRoutine ? findSavedRoutine(savedRoutine) : await findEarlierRoutine();
     const routine = existing?.id ? storage.updateConfig(existing.id, routineInput) : storage.createConfig(routineInput);
     if (!routine?.id) throw new Error('Routine unavailable after saving');
-    savedRoutineId = routine.id;
+    savedRoutine = routine;
 
-    saveError = 'Your routine was saved, but it could not be linked to the assessment. Please try again.';
+    problem = 'Your routine was saved, but it could not be linked to the assessment. Please try again.';
     await saveAssessment(routine.id);
     emit('complete', routine);
   } catch {
-    resultSaveError.value = saveError;
-  } finally {
-    isSavingResult.value = false;
+    resultSaveError.value = problem;
   }
 }
 
