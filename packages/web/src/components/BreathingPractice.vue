@@ -156,7 +156,8 @@
                 </span>
                 <span v-if="remaining && !focusMode">{{ remaining }} left</span>
                 <span :class="{ 'sr-only': config.targetSets === 1 || inBreath }">
-                  <span data-testid="completed-set-count">{{ currentSession?.completedSets || 0 }}</span> sets complete
+                  <span data-testid="completed-set-count">{{ currentSession?.completedSets || 0 }}</span>
+                  {{ currentSession?.completedSets === 1 ? 'set' : 'sets' }} complete
                 </span>
               </div>
               <div

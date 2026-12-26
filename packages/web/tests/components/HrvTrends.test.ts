@@ -280,6 +280,27 @@ describe('HrvTrends', () => {
     );
   });
 
+  it('writes axis dates in the order the device uses', async () => {
+    const { DateTimeFormat } = Intl;
+    vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function (_locale, options) {
+      return new DateTimeFormat('en-GB', options);
+    } as typeof Intl.DateTimeFormat);
+    const wrapper = mount(HrvTrends, {
+      props: {
+        measurements: [makeMeasurement({ completedAt: new Date(2026, 6, 18, 6) })],
+        days: 0,
+      },
+    });
+    await flushPromises();
+
+    const context = wrapper
+      .get<HTMLCanvasElement>('[data-testid="rmssd-canvas"]')
+      .element.getContext('2d')!;
+    const labels = vi.mocked(context.fillText).mock.calls.map(([text]) => text);
+    expect(labels).toContain('18/07');
+    expect(labels).not.toContain('7/18');
+  });
+
   it('thins the date labels so that a long history stays readable on a phone', async () => {
     const width = 300;
     vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue({

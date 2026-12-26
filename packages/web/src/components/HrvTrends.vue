@@ -354,6 +354,7 @@ function computeMovingAverage(data: { date: Date; value: number }[], window: num
 }
 
 const DATE_LABEL_WIDTH = 40;
+const axisDate = new Intl.DateTimeFormat(undefined, { month: 'numeric', day: 'numeric' });
 
 /** Local midnights to mark, far enough apart to label. Readings from one day mark the first reading instead. */
 function dateTicks(xMin: number, xMax: number, plotWidth: number): number[] {
@@ -541,8 +542,7 @@ function drawTrendChart(ctx: CanvasRenderingContext2D, options: TrendChartOption
   // X-axis date labels
   ctx.textAlign = 'center';
   for (const t of ticks) {
-    const d = new Date(t);
-    ctx.fillText(`${d.getMonth() + 1}/${d.getDate()}`, toX(t), padT + plotH + 20);
+    ctx.fillText(axisDate.format(t), toX(t), padT + plotH + 20);
   }
 
   // Y-axis label

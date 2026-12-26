@@ -68,6 +68,14 @@ function savePreferences(next: UserPreferences | null): boolean {
 
 preferences.value = readPreferencesFromStorage();
 
+// Every tab writes the whole record, so a stale copy here would erase what another tab
+// saved. Browsers send this event only to the other tabs; a null key means a full clear.
+window.addEventListener('storage', ({ key }) => {
+  if (key === null || key === PREFERENCES_STORAGE_KEY) {
+    preferences.value = readPreferencesFromStorage();
+  }
+});
+
 // Re-reads storage into the singleton; used by tests to simulate an app reload.
 export function reloadPreferencesForTesting(): void {
   preferences.value = readPreferencesFromStorage();

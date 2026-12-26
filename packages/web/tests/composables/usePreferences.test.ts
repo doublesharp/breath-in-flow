@@ -71,6 +71,25 @@ describe('usePreferences', () => {
     expect(usePreferences().needsOnboarding.value).toBe(true);
   });
 
+  it('picks up a change from another tab, so the next save here keeps it', () => {
+    const state = usePreferences();
+    state.setGoal('RELAX');
+    localStorage.setItem(
+      PREFERENCES_STORAGE_KEY,
+      JSON.stringify({ version: 1, goal: 'RELAX', pinnedRoutineIds: ['box-breathing'] })
+    );
+    window.dispatchEvent(new StorageEvent('storage', { key: 'another-app-key' }));
+    expect(state.pinnedIds.value.size).toBe(0);
+
+    window.dispatchEvent(new StorageEvent('storage', { key: PREFERENCES_STORAGE_KEY }));
+    expect([...state.pinnedIds.value]).toEqual(['box-breathing']);
+    state.togglePin('coherent');
+    expect(JSON.parse(localStorage.getItem(PREFERENCES_STORAGE_KEY)!).pinnedRoutineIds).toEqual([
+      'box-breathing',
+      'coherent',
+    ]);
+  });
+
   it('leaves the previous in-memory value untouched when persistence fails', () => {
     const state = usePreferences();
     state.setGoal('RELAX');

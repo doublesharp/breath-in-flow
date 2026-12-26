@@ -65,7 +65,7 @@
     </div>
 
     <!-- Stats Summary -->
-    <div v-if="sessions.length > 0" class="mt-auto grid grid-cols-3 gap-3 pt-4">
+    <div v-if="holdData.length" class="mt-auto grid grid-cols-3 gap-3 pt-4">
       <div class="bg-surface-inset rounded-lg p-2 sm:p-3 text-center">
         <div class="text-xs text-muted uppercase tracking-wider">Average</div>
         <div class="text-lg font-semibold tabular-nums text-primary mt-1">
@@ -81,7 +81,7 @@
       <div class="bg-surface-inset rounded-lg p-2 sm:p-3 text-center">
         <div class="text-xs text-muted uppercase tracking-wider">Sessions</div>
         <div class="text-lg font-semibold tabular-nums text-primary mt-1">
-          {{ sessions.length }}
+          {{ sessionsWithHolds }}
         </div>
       </div>
     </div>
@@ -154,6 +154,10 @@ const holdData = computed<HoldDataPoint[]>(() => {
     (a, b) => a.date.getTime() - b.date.getTime() || a.completedAt.getTime() - b.completedAt.getTime()
   );
 });
+
+const sessionsWithHolds = computed(
+  () => props.sessions.filter(({ sets }) => sets.some(({ extendedHolds }) => extendedHolds.length)).length
+);
 
 const dateTicks = computed(() => {
   const points = holdData.value;

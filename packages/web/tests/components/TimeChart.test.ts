@@ -495,6 +495,26 @@ describe('HoldTimeChart.vue', () => {
     expect(statValue(wrapper, 'Sessions')).toBe('2');
   });
 
+  it('counts only the sessions that contain a hold, and hides empty statistics', () => {
+    const steady = makeSession('steady', new Date(2026, 8, 1, 9));
+    const held = makeSession('held', new Date(2026, 8, 2, 9));
+    held.sets = [
+      {
+        setNumber: 1,
+        completedRepetitions: 1,
+        startedAt: held.startedAt,
+        extendedHolds: [
+          { completedAt: held.startedAt, actualDuration: 20, type: 'EXHALE', mode: 'TOLERANCE' },
+        ],
+      },
+    ];
+    const wrapper = shallowMount(HoldTimeChart, { props: { sessions: [steady, held] } });
+    expect(statValue(wrapper, 'Sessions')).toBe('1');
+
+    const withoutHolds = shallowMount(HoldTimeChart, { props: { sessions: [steady] } });
+    expect(withoutHolds.text()).not.toContain('Average');
+  });
+
   it('renders with INHALE hold type', () => {
     const sessions: Session[] = [
       {
