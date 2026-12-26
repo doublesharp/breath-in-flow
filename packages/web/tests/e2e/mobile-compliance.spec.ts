@@ -154,13 +154,19 @@ async function assertMobileCompliance(page: Page, surface: string) {
       if (isField && parseFloat(style.fontSize) < 16) report('zooms on focus');
     }
 
-    return {
-      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      violations,
-    };
+    // A dialog's own scroll area must not move sideways either.
+    const movesSideways = [...document.querySelectorAll('html, body *')]
+      .filter(
+        (element) =>
+          element.scrollWidth > element.clientWidth + 1 &&
+          (element === document.documentElement ||
+            /(auto|scroll)/.test(getComputedStyle(element).overflowX))
+      )
+      .map((element) => element.className || element.tagName);
+    return { movesSideways, violations };
   });
 
-  expect(result.overflow, `${surface}: horizontal overflow`).toBeLessThanOrEqual(1);
+  expect(result.movesSideways, `${surface}: scrolls sideways`).toEqual([]);
   expect(result.violations, `${surface}: controls`).toEqual([]);
 }
 
@@ -581,6 +587,8 @@ test('a breathing trial held sideways shows its whole guide beside its name', as
       await page.clock.runFor(5_000);
       await expect(heading).toBeVisible({ timeout: 100 });
     }).toPass();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await assertMobileCompliance(page, step);
     for (const [width, height] of [
       [844, 390],
       [667, 375],

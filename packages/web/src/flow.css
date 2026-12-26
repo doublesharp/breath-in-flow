@@ -2026,7 +2026,8 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
 .task-body {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
+  /* The breathing circle is as wide as the screen, which must not let the page move sideways. */
+  overflow: hidden auto;
   overscroll-behavior: contain;
   padding-right: max(1.25rem, env(safe-area-inset-right, 0px));
   padding-left: max(1.25rem, env(safe-area-inset-left, 0px));
