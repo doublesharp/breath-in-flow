@@ -89,13 +89,13 @@ test('first recommended session completes, saves its check-in, and returns to Pr
   const afterCheckIn = page.getByRole('dialog', { name: 'How did that feel?' });
   await expect(afterCheckIn).toBeVisible();
   await afterCheckIn.getByTestId('feeling-score-4').check();
-  await afterCheckIn.getByTestId('checkin-comment').fill('Steady and comfortable');
   await reviewScreenshot(page, testInfo, '04-after-check-in');
   await afterCheckIn.getByTestId('checkin-submit').click();
 
   await expect(session).toContainText('Practice complete');
   await expect(session.getByTestId('completion-mark')).toBeVisible();
   await expect(session.getByTestId('back-to-practice')).toBeVisible();
+  await session.getByLabel('Notes').fill('Steady and comfortable');
   await reviewScreenshot(page, testInfo, '05-session-complete');
 
   await session.getByTestId('back-to-practice').click();
@@ -111,11 +111,8 @@ test('first recommended session completes, saves its check-in, and returns to Pr
   expect(storedSessions[0]).toMatchObject({
     status: 'COMPLETED',
     completedSets: 1,
-    checkIn: {
-      before: 3,
-      after: 4,
-      comment: 'Steady and comfortable',
-    },
+    checkIn: { before: 3, after: 4 },
+    notes: 'Steady and comfortable',
   });
 
   // Tab transitions use animation frames, so return control to the browser clock.

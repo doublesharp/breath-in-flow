@@ -57,13 +57,11 @@ body {
   background: var(--surface-page);
   color: var(--text-primary);
   background-attachment: fixed;
-}
-
-/* Keep a paragraph's last line from holding a single word. */
-p,
-li,
-small {
+  /* Keeps the last line of a paragraph from holding a single word. */
   text-wrap: pretty;
+}
+textarea {
+  text-wrap: wrap;
 }
 
 /* Keep every native action comfortably tappable across phone layouts. */
@@ -551,6 +549,7 @@ button:disabled {
 .routine-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
   gap: 1rem;
 }
 .routine-card {
@@ -650,7 +649,6 @@ button:disabled {
   align-items: center;
   flex-wrap: wrap;
   gap: 0.5rem;
-  margin-top: auto;
   padding-top: 0.25rem;
 }
 .routine-delete {
@@ -675,10 +673,11 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 .configuration-summary {
+  grid-column: 1/-1;
+  align-self: start;
   padding: 1.25rem;
   border: 1px solid var(--line-subtle);
   border-radius: 1rem;
-  margin-top: 1.75rem;
 }
 
 @media (max-width: 639px) {

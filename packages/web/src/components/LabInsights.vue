@@ -4,7 +4,7 @@
       v-for="insight in insights"
       :key="insight.id"
       :data-testid="`insight-card-${insight.id}`"
-      class="flex gap-3 rounded-xl border border-line-subtle bg-surface-inset p-4 text-sm"
+      class="flex gap-3 rounded-xl border border-line-subtle bg-surface-inset p-4 text-sm only:col-span-full"
     >
       <FlowIcon :name="insight.icon" class="shrink-0 text-muted" />
       <div>

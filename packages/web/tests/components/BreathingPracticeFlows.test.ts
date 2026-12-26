@@ -210,17 +210,6 @@ async function clickCheckInControl(testId: string) {
   await nextTick();
 }
 
-async function setCheckInComment(value: string) {
-  const comment = document.body.querySelector<HTMLTextAreaElement>(
-    '[data-testid="checkin-comment"]'
-  );
-  expect(comment).not.toBeNull();
-  if (!comment) return;
-  comment.value = value;
-  comment.dispatchEvent(new Event('input', { bubbles: true }));
-  await nextTick();
-}
-
 async function startPracticeAndSkip(wrapper: Wrapper) {
   const startBtn = findByText(wrapper, 'start practice');
   if (startBtn) await startBtn.trigger('click');
@@ -871,13 +860,9 @@ describe('BreathingPractice flows', () => {
     expect(completeSessionMock).toHaveBeenCalledTimes(1);
 
     await clickCheckInControl('feeling-score-4');
-    await setCheckInComment('Felt easier');
     await clickCheckInControl('checkin-submit');
 
-    expect(setSessionCheckInMock).toHaveBeenCalledWith('post-save', {
-      after: 4,
-      comment: 'Felt easier',
-    });
+    expect(setSessionCheckInMock).toHaveBeenCalledWith('post-save', { after: 4 });
     // Dismissing the prompt must never re-run completion.
     expect(completeSessionMock).toHaveBeenCalledTimes(1);
     wrapper.unmount();
@@ -903,7 +888,6 @@ describe('BreathingPractice flows', () => {
     ).timer.triggerSessionComplete();
     await nextTick();
     await clickCheckInControl('feeling-score-4');
-    await setCheckInComment('Keep this note');
     await clickCheckInControl('checkin-submit');
 
     expect(document.body.querySelector('[data-testid="feeling-checkin"]')).not.toBeNull();
@@ -913,6 +897,7 @@ describe('BreathingPractice flows', () => {
 
     await clickCheckInControl('checkin-submit');
     expect(setSessionCheckInMock).toHaveBeenCalledTimes(2);
+    expect(setSessionCheckInMock).toHaveBeenLastCalledWith('post-retry', { after: 4 });
     expect(document.body.querySelector('[data-testid="feeling-checkin"]')).toBeNull();
     wrapper.unmount();
   });
@@ -1118,17 +1103,17 @@ describe('BreathingPractice with real timer and storage', () => {
     expect(persistedSession()).toMatchObject({ status: 'COMPLETED', notes: 'Quiet room' });
   });
 
-  it('does not ask for a second note after one was written in the check-in', async () => {
+  it('asks how it felt, then offers one place for notes', async () => {
     localStorage.removeItem(SKIP_CHECK_INS_STORAGE_KEY);
     await startRealPractice({ targetSets: 1 });
     await clickCheckInControl('checkin-skip');
     await vi.advanceTimersByTimeAsync(2100);
-    expect(document.body.querySelector('#session-notes')).not.toBeNull();
+    expect(document.body.querySelectorAll('textarea')).toHaveLength(1);
     await clickCheckInControl('feeling-score-4');
-    await setCheckInComment('Lighter');
     await clickCheckInControl('checkin-submit');
-    expect(persistedSession().checkIn).toMatchObject({ after: 4, comment: 'Lighter' });
-    expect(document.body.querySelector('#session-notes')).toBeNull();
+    await typeNotes('Lighter');
+    await clickCheckInControl('back-to-practice');
+    expect(persistedSession()).toMatchObject({ checkIn: { after: 4 }, notes: 'Lighter' });
   });
 
   it('pauses and resumes with Space, but not from a button or behind a dialog', async () => {

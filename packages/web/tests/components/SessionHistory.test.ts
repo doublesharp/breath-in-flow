@@ -121,7 +121,9 @@ describe('SessionHistory.vue', () => {
       ['Felt before', 'Uncomfortable'],
       ['Felt after', 'Comfortable'],
     ]);
-    expect(page.get('blockquote').text()).toBe('“Felt easier by the end”');
+    const comment = page.get('blockquote');
+    expect(comment.text()).toBe('“Felt easier by the end”');
+    expect(comment.element.previousElementSibling?.textContent).toBe('Check-in note');
     expect(notes().element.value).toBe('Window open');
 
     await button('Done').trigger('click');

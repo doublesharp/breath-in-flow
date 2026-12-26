@@ -203,8 +203,7 @@
               <template v-if="currentSession">
                 <SessionTotals :sets="currentSession.sets" :config="config" />
                 <p>Saved to your Journal</p>
-                <!-- A note written in the check-in is enough; the Journal can add more later. -->
-                <div v-if="!currentSession.checkIn?.comment" class="session-notes">
+                <div class="session-notes">
                   <label for="session-notes" class="form-label">Notes</label>
                   <textarea
                     id="session-notes"
@@ -380,7 +379,10 @@
               </div>
             </div>
 
-            <div class="settings-grid settings-section">
+            <div
+              class="settings-grid settings-section"
+              :class="{ 'holds-open': config.extendedHoldEnabled || config.secondExtendedHoldEnabled }"
+            >
               <section aria-labelledby="extended-hold-title">
                 <h3 id="extended-hold-title" class="section-title">Extended hold</h3>
                 <template v-for="hold in holds" :key="hold.id">
@@ -435,10 +437,10 @@
                   />
                 </div>
               </section>
-            </div>
 
-            <div v-if="canUseConfig" class="configuration-summary">
-              <PatternSummary :config="config" compact />
+              <div v-if="canUseConfig" class="configuration-summary">
+                <PatternSummary :config="config" compact />
+              </div>
             </div>
 
             <section class="settings-grid settings-section" aria-labelledby="during-practice-title">
@@ -472,7 +474,7 @@
             </section>
           </div>
 
-          <div class="border-t border-line-subtle bg-surface-card px-4 py-2 sm:px-6 sm:py-3">
+          <div class="practice-settings-footer border-t border-line-subtle bg-surface-card px-4 py-2 sm:px-6 sm:py-3">
             <div v-if="configSaveError" data-testid="config-save-error" role="alert" class="mb-4 text-sm text-sand">
               {{ configSaveError }}
               <button
@@ -494,7 +496,7 @@
             </div>
 
             <div class="flex flex-wrap items-end gap-2">
-              <div class="w-full sm:min-w-40 sm:flex-1">
+              <div class="routine-name w-full sm:min-w-40 sm:flex-1">
                 <div class="mb-1 flex justify-between gap-3 text-xs font-medium">
                   <label for="routine-name" class="text-muted">Routine name</label>
                   <span role="status" class="text-sage">{{ confirmation }}</span>
@@ -617,7 +619,7 @@
         :error-message="beforeCheckInError || checkInPreferenceError"
         :skip-every-time="skipEveryTime"
         @update:skip-every-time="setSkipEveryTime"
-        @submit="submitBeforeCheckIn"
+        @submit="continueSessionStart"
         @skip="continueSessionStart()"
         @cancel="cancelSessionStart"
       />
@@ -681,7 +683,6 @@ import {
   type BreathingConfig,
   type FeelingScore,
   type Session,
-  type SessionCheckIn,
   type SessionSet,
   type BreathingPhase,
   type TimerState,
@@ -1595,10 +1596,6 @@ function cancelSessionStart() {
   pendingStartConfig.value = null;
 }
 
-function submitBeforeCheckIn(payload: { score: FeelingScore }) {
-  continueSessionStart(payload.score);
-}
-
 function refreshCurrentSession(id: string) {
   const saved = storage.getSession(id);
   if (saved && saved.id === currentSession.value?.id) currentSession.value = saved;
@@ -1658,13 +1655,11 @@ function finalizeCompletedSession(id: string): boolean {
   return true;
 }
 
-function saveAfterCheckIn(payload: { score: FeelingScore; comment?: string }) {
+function saveAfterCheckIn(after: FeelingScore) {
   const id = completedSessionId.value;
   if (!id) return;
-  const updates: Partial<SessionCheckIn> = { after: payload.score };
-  if (payload.comment) updates.comment = payload.comment;
   try {
-    const saved = storage.setSessionCheckIn(id, updates);
+    const saved = storage.setSessionCheckIn(id, { after });
     if (!saved) throw new Error('Your check-in could not be saved. Please try again.');
   } catch (error) {
     afterCheckInError.value =

@@ -25,7 +25,11 @@
               <dd><FlowIcon v-if="icon" :name="icon" /> {{ value }}</dd>
             </div>
           </dl>
-          <blockquote v-if="session.checkIn?.comment">“{{ session.checkIn.comment }}”</blockquote>
+          <!-- Check-ins could hold a comment of their own until version 0.2.1. -->
+          <template v-if="session.checkIn?.comment">
+            <p class="form-label">Check-in note</p>
+            <blockquote>“{{ session.checkIn.comment }}”</blockquote>
+          </template>
 
           <label for="journal-note" class="form-label">Notes</label>
           <textarea

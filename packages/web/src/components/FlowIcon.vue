@@ -175,13 +175,13 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       <path d="m22 15-3 3-3-3" />
       <path d="M11 6h6a2 2 0 0 1 2 2v10" />
     </g>
-    <g v-else-if="name === 'angry'">
+    <g v-else-if="name === 'worried'">
       <circle cx="12" cy="12" r="10" />
       <path d="M16 16s-1.5-2-4-2-4 2-4 2" />
-      <path d="M7.5 8 10 9" />
-      <path d="m14 9 2.5-1" />
-      <path d="M9 10h.01" />
-      <path d="M15 10h.01" />
+      <path d="M7.25 8.25 9.75 7" />
+      <path d="m14.25 7 2.5 1.25" />
+      <path d="M9 10.25h.01" />
+      <path d="M15 10.25h.01" />
     </g>
     <g v-else-if="name === 'frown'">
       <circle cx="12" cy="12" r="10" />

@@ -70,35 +70,16 @@ describe('FeelingCheckIn', () => {
     await wrapper.get('[data-testid="feeling-score-2"]').setValue();
     await wrapper.get('[data-testid="checkin-submit"]').trigger('click');
 
-    expect(wrapper.emitted('submit')).toEqual([[{ score: 2 }]]);
+    expect(wrapper.emitted('submit')).toEqual([[2]]);
   });
 
-  it('does not render a comment field in before mode', () => {
-    const wrapper = mount(FeelingCheckIn, { props: { open: true, stage: 'before' } });
-    expect(wrapper.find('[data-testid="checkin-comment"]').exists()).toBe(false);
-  });
-
-  it('renders a 500-character-limited comment field in after mode', async () => {
+  it('names both ends of the scale, then the chosen feeling', async () => {
     const wrapper = mount(FeelingCheckIn, { props: { open: true, stage: 'after' } });
-
-    const comment = wrapper.get('[data-testid="checkin-comment"]');
-    expect(comment.attributes('maxlength')).toBe('500');
-
-    await wrapper.get('[data-testid="feeling-score-4"]').setValue();
-    await comment.setValue('Felt easier');
-    await wrapper.get('[data-testid="checkin-submit"]').trigger('click');
-
-    expect(wrapper.emitted('submit')).toEqual([[{ score: 4, comment: 'Felt easier' }]]);
-  });
-
-  it('omits an empty comment from the after-mode submission', async () => {
-    const wrapper = mount(FeelingCheckIn, { props: { open: true, stage: 'after' } });
+    const caption = wrapper.get('.feeling-caption');
+    expect(caption.text()).toBe('Very uncomfortable Very comfortable');
 
     await wrapper.get('[data-testid="feeling-score-3"]').setValue();
-    await wrapper.get('[data-testid="checkin-comment"]').setValue('   ');
-    await wrapper.get('[data-testid="checkin-submit"]').trigger('click');
-
-    expect(wrapper.emitted('submit')).toEqual([[{ score: 3 }]]);
+    expect(caption.text()).toBe('Neutral');
   });
 
   it('shows a retryable storage error without clearing the selected response', async () => {

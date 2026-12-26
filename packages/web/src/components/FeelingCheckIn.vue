@@ -36,22 +36,13 @@
             <span class="sr-only">{{ option.label }}</span>
           </label>
         </fieldset>
-        <p class="feeling-caption">
-          {{ selectedScore ? options[selectedScore - 1].label : 'Optional · Choose a feeling or skip' }}
+        <!-- Each face has its own name for screen readers, so this line is only for the eye. -->
+        <p class="feeling-caption" aria-hidden="true">
+          <b v-if="selectedScore">{{ feelings[selectedScore].label }}</b>
+          <template v-else>
+            <span>{{ feelings[1].label }}</span> <span>{{ feelings[5].label }}</span>
+          </template>
         </p>
-
-        <div v-if="stage === 'after'" class="mt-5">
-          <label for="feeling-checkin-comment" class="form-label">Add a note (optional)</label>
-          <textarea
-            id="feeling-checkin-comment"
-            v-model="comment"
-            data-testid="checkin-comment"
-            rows="3"
-            :maxlength="MAX_CHECK_IN_COMMENT_LENGTH"
-            class="form-input resize-none w-full"
-            placeholder="Anything you noticed about this practice"
-          ></textarea>
-        </div>
 
         <label class="mt-5 flex min-h-11 items-start gap-3 cursor-pointer text-sm">
           <input
@@ -90,7 +81,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue';
-import { MAX_CHECK_IN_COMMENT_LENGTH, type FeelingScore } from '@breath-in-flow/shared';
+import type { FeelingScore } from '@breath-in-flow/shared';
 import FlowIcon from './FlowIcon.vue';
 import { useModalIsolation } from '../composables/useModalIsolation';
 import { feelings } from '../utils/feelings';
@@ -104,7 +95,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  submit: [{ score: FeelingScore; comment?: string }];
+  submit: [score: FeelingScore];
   skip: [];
   cancel: [];
   'update:skipEveryTime': [value: boolean];
@@ -113,7 +104,6 @@ const emit = defineEmits<{
 const options = ([1, 2, 3, 4, 5] as const).map((score) => ({ score, ...feelings[score] }));
 
 const selectedScore = ref<FeelingScore | null>(props.initialScore ?? null);
-const comment = ref('');
 
 const title = computed(() => (props.stage === 'before' ? 'How do you feel right now?' : 'How did that feel?'));
 const submitLabel = computed(() => (props.stage === 'before' ? 'Continue' : 'Save'));
@@ -122,19 +112,12 @@ const submitLabel = computed(() => (props.stage === 'before' ? 'Continue' : 'Sav
 watch(
   () => props.open,
   (open) => {
-    if (open) {
-      selectedScore.value = props.initialScore ?? null;
-      comment.value = '';
-    }
+    if (open) selectedScore.value = props.initialScore ?? null;
   }
 );
 
 function submit() {
-  if (selectedScore.value === null) return;
-  const payload: { score: FeelingScore; comment?: string } = { score: selectedScore.value };
-  const trimmed = comment.value.trim();
-  if (props.stage === 'after' && trimmed) payload.comment = trimmed;
-  emit('submit', payload);
+  if (selectedScore.value !== null) emit('submit', selectedScore.value);
 }
 
 function skip() {

@@ -4,9 +4,10 @@
 
 - App Store and Google Play builds update through their store and leave out the GitHub update checks and download links.
 - The Practice artwork reaches the top of the screen on iPhone, and the clock and battery icons stay readable over light and dark screens. Android phones show the app's green behind their system bars.
-- Turning a phone sideways keeps text and controls clear of the camera housing, and Start practice stays above the tab bar.
+- Turning a phone sideways keeps text and controls clear of the camera housing, and Start practice and the buttons under it stay above the tab bar.
 - Buttons no longer look pressed after a tap turns them off on touch screens, and a button you can't use yet looks dimmed.
-- Finishing a practice shows its time, breaths, sets, and longest hold. Notes save themselves as you type, and a practice you finish by hand between sets ends on the same page.
+- Finishing a practice shows its time, breaths, sets, and longest hold, with one place for notes that save themselves as you type. A practice you finish by hand between sets ends on the same page.
+- Check-ins name both ends of the comfort scale and the feeling you choose.
 - Stopping early offers to save, keep practicing, or discard in plain words, and short messages confirm a save without waiting for a tap.
 - Practice settings group the rhythm, sound, extended holds, and sets, with one kind of switch and larger step buttons. A timed hold starts at 15 seconds, and a new routine asks for its own name.
 - Every screen uses the same names for the same things: routines, breaths, beat, and the tabs themselves. Help is shorter and follows those names.
@@ -33,6 +34,7 @@
 - Weekly averages in Analytics start from your first session, and the hold chart counts only the sessions that include a hold.
 - A routine starred or a setting changed in one browser tab carries over to your other open tabs.
 - Pulse Variability has a clearer design. Pick a sensor and a reading from one list, see the latest value above each trend, and tap a trend to read any point. Dates follow your device's day and month order.
+- On a computer, Pulse Variability offers the camera alone, with steps for bright light instead of a flash, and a breathing response assessment starts without a sensor.
 - Open a saved pulse result to see its full analysis, edit its notes, or delete it.
 - When a pulse reading stops early, the reason stays in view with ways to try again. A reading ends at once when a sensor fails. With the camera and chest sensors together, the signal level now drops when both lose your pulse.
 - Estimated Breathing Response shows your progress through its five trials and the time left in each, and its charts shade each inhale where it happened. The result lists how each rate felt and marks the best match.
