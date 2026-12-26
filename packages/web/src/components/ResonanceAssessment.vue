@@ -720,6 +720,11 @@ function previewAssessmentAudio() {
 const timer = useBreathingTimer(timerConfig, {
   onPhaseChange: (breathingPhase, state) => {
     if (phase.value !== 'WARMUP' && phase.value !== 'TRIAL_BREATHING') return;
+    // The timer pauses itself only after a sleep or suspension, which breaks the trial.
+    if (breathingPhase === 'PAUSED' && !isPaused.value) {
+      interruptAssessment();
+      return;
+    }
     if (breathingPhase !== 'INHALE' && breathingPhase !== 'EXHALE') return;
 
     if (timerConfig.ttsEnabled) {

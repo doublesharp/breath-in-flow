@@ -8,6 +8,7 @@
 - Buttons no longer look pressed after a tap turns them off on touch screens.
 - Routines with fast breathing or long holds show a short safety note, and Cyclic Hyperventilation explains its technique and precautions.
 - When camera or motion access is off, the message names the right place to turn it on for iPhone, Android, desktop, or your browser.
+- A session now pauses where the guide stopped when your computer or phone sleeps, instead of finishing on its own and recording the sleep as a breath hold. A guided assessment trial goes back to its setup step.
 - The Android launch logo keeps its shape, the app icon fits inside round launcher icons, and Android 13 and later can tint it to match your wallpaper.
 
 ## 0.2.1

@@ -286,6 +286,79 @@ describe('useBreathingTimer', () => {
       expect(click).toHaveBeenCalledTimes(1);
     });
 
+    describe('after the computer sleeps or the tab is suspended', () => {
+      // Time passes on the clock while no timer callback can run.
+      function suspendable() {
+        const clock = performance.now.bind(performance);
+        let asleep = 0;
+        vi.spyOn(performance, 'now').mockImplementation(() => clock() + asleep);
+        return (seconds: number) => {
+          asleep += seconds * 1000;
+          vi.advanceTimersByTime(100);
+        };
+      }
+
+      it('pauses where the guide stopped instead of finishing the session alone', () => {
+        const suspend = suspendable();
+        const onSetComplete = vi.fn();
+        const onSessionComplete = vi.fn();
+        const timer = useBreathingTimer(
+          { ...config, repetitions: 8, targetSets: 1 },
+          { onSetComplete, onSessionComplete }
+        );
+        timer.start();
+        vi.advanceTimersByTime(6500);
+        expect(timer.currentRepetition.value).toBe(2);
+        suspend(3600);
+
+        expect(timer.isPaused.value).toBe(true);
+        expect(timer.pausedPhase.value).toBe('INHALE');
+        expect(timer.currentRepetition.value).toBe(2);
+        expect(timer.currentTime.value).toBeCloseTo(1.5, 6);
+        expect(onSetComplete).not.toHaveBeenCalled();
+        expect(onSessionComplete).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(0);
+
+        timer.resume();
+        vi.advanceTimersByTime(1500);
+        expect(timer.phase.value).toBe('INHALE_HOLD');
+      });
+
+      it('leaves the time asleep out of a breath hold', () => {
+        const suspend = suspendable();
+        const onExtendedHoldEnd = vi.fn();
+        const timer = useBreathingTimer(
+          {
+            ...config,
+            repetitions: 1,
+            extendedHoldEnabled: true,
+            extendedHoldType: 'EXHALE',
+            extendedHoldMode: 'TOLERANCE',
+          },
+          { onExtendedHoldEnd }
+        );
+        timer.start();
+        vi.advanceTimersByTime(6000 + 5000);
+        expect(timer.phase.value).toBe('EXTENDED_EXHALE_HOLD');
+        suspend(7200);
+        expect(timer.isPaused.value).toBe(true);
+
+        timer.resume();
+        vi.advanceTimersByTime(1000);
+        timer.endExtendedHold();
+        expect(onExtendedHoldEnd.mock.calls[0][0]).toBeCloseTo(6, 1);
+      });
+
+      it('keeps going when a background tab only wakes once a minute', () => {
+        const suspend = suspendable();
+        const timer = useBreathingTimer({ ...config, repetitions: 20 });
+        timer.start();
+        suspend(60);
+        expect(timer.isPaused.value).toBe(false);
+        expect(timer.currentRepetition.value).toBe(11);
+      });
+    });
+
     it('preserves phase overflow when pausing between its deadline and next tick', () => {
       const timer = useBreathingTimer({
         ...config,

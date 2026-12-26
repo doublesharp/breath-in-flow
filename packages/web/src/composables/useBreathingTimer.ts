@@ -9,6 +9,10 @@ import {
 } from '@breath-in-flow/shared';
 import { soundService } from '../services/soundService';
 
+// Browsers wake a quiet background tab about once a minute. A longer gap means that the
+// computer slept or the tab was suspended, so nobody was following the guide.
+const SUSPENDED_AFTER_MS = 90_000;
+
 export interface UseBreathingTimerOptions {
   onPhaseChange?: (phase: BreathingPhase, state: TimerState) => void;
   onRepetitionComplete?: (repetition: number, state: TimerState) => void;
@@ -25,6 +29,7 @@ export function useBreathingTimer(config: BreathingConfig, options: UseBreathing
   let phaseStartTime = 0; // Timestamp when current phase started
   let pausedElapsedMs = 0; // Preserve elapsed time, including any unsampled phase overflow
   let nextBeatAt = 0;
+  let lastTickAt = 0;
 
   const phase = computed(() => state.value.phase);
   const currentTime = computed(() => state.value.currentTime);
@@ -68,6 +73,7 @@ export function useBreathingTimer(config: BreathingConfig, options: UseBreathing
   });
 
   function startInterval() {
+    lastTickAt = performance.now();
     if (intervalId) return;
     intervalId = setInterval(() => tick(), 100); // 10fps - sufficient for breathing timer without excessive CPU usage
   }
@@ -123,6 +129,11 @@ export function useBreathingTimer(config: BreathingConfig, options: UseBreathing
 
   function tick() {
     const now = performance.now();
+    if (now - lastTickAt > SUSPENDED_AFTER_MS) {
+      pauseAt(lastTickAt);
+      return;
+    }
+    lastTickAt = now;
     // The metronome follows elapsed session time independently of the countdown.
     // If a callback is delayed, play one beat and advance past missed beats.
     if (hasActivePhase() && now >= nextBeatAt) {
@@ -340,12 +351,15 @@ export function useBreathingTimer(config: BreathingConfig, options: UseBreathing
   }
 
   function pause() {
+    pauseAt(performance.now());
+  }
+
+  function pauseAt(time: number) {
     if (!state.value.isRunning || state.value.isPaused) return;
 
-    const now = performance.now();
-    if (hasActivePhase()) updateTime(now);
+    if (hasActivePhase()) updateTime(time);
     pausedPhase.value = state.value.phase;
-    pausedElapsedMs = Math.max(0, now - phaseStartTime);
+    pausedElapsedMs = Math.max(0, time - phaseStartTime);
     state.value = { ...state.value, isPaused: true, phase: 'PAUSED' };
     stopInterval();
     options.onPhaseChange?.('PAUSED', state.value);

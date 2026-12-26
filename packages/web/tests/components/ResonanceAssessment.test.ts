@@ -524,6 +524,25 @@ describe('ResonanceAssessment', () => {
     expect(wrapper.text()).toContain('interrupted');
   });
 
+  it('returns to a restart state when the computer slept through part of a trial', async () => {
+    const wrapper = mount(ResonanceAssessment);
+    await wrapper.find('[data-testid="start-btn"]').trigger('click');
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(125_000);
+    await flushPromises();
+    expect(ppgService.start).toHaveBeenCalledOnce();
+
+    const afterSleep = performance.now() + 3_600_000;
+    vi.spyOn(performance, 'now').mockImplementation(() => afterSleep);
+    await vi.advanceTimersByTimeAsync(100);
+    await flushPromises();
+
+    expect(ppgService.stop).toHaveBeenCalledOnce();
+    expect(saveAssessment).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain('Start Assessment');
+    expect(wrapper.text()).toContain('interrupted');
+  });
+
   it('does not resume a trial when sensor startup finishes after background interruption', async () => {
     let finishSensorStart!: (result: { ok: true }) => void;
     vi.mocked(ppgService.start).mockReturnValueOnce(
