@@ -26,6 +26,7 @@ import {
   LAB_ASSESSMENT_CARD_DISMISSED_STORAGE_KEY,
   LAB_CTA_DISMISSED_STORAGE_KEY,
   LAST_CONFIG_STORAGE_KEY,
+  RESTART_SIGNAL_KEY,
   SESSIONS_STORAGE_KEY,
   SKIP_CHECK_INS_STORAGE_KEY,
   SOUND_THEME_STORAGE_KEY,
@@ -171,7 +172,11 @@ reconcileInterruptedSessions();
 // Every tab keeps its own copy of these records and writes whole lists. Reload when
 // another tab saves, or the next write here would erase what it added. Browsers send
 // this event only to the other tabs; a null key means storage was cleared.
-window.addEventListener('storage', ({ key }) => {
+window.addEventListener('storage', ({ key, newValue }) => {
+  if (key === RESTART_SIGNAL_KEY && newValue) {
+    window.location.reload();
+    return;
+  }
   const isPracticeData =
     key === null ||
     key === CONFIGS_STORAGE_KEY ||
@@ -179,6 +184,17 @@ window.addEventListener('storage', ({ key }) => {
     key === SOUND_THEME_STORAGE_KEY;
   if (isPracticeData) loadFromStorage();
 });
+
+// Erasing or restoring replaces everything at once. Another window may still hold an unfinished
+// practice, assessment, or note from before, so it starts over instead of writing that back.
+export function restartOtherWindows(): void {
+  try {
+    localStorage.setItem(RESTART_SIGNAL_KEY, uuidv4());
+    localStorage.removeItem(RESTART_SIGNAL_KEY);
+  } catch (error) {
+    console.warn('Unable to restart the other windows:', error);
+  }
+}
 
 // For testing: reset the storage state
 export function resetStorageForTesting() {

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from 
 import {
   useStorage,
   resetStorageForTesting,
+  restartOtherWindows,
   type PracticeStorageSnapshot,
 } from '../../src/composables/useStorage';
 import type {
@@ -671,6 +672,23 @@ describe('useStorage', () => {
         sessionId,
         mine.id,
       ]);
+    });
+
+    it('starts over when another window erases or replaces everything', () => {
+      const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {});
+      onTestFinished(() => reload.mockRestore());
+      const signals = vi.spyOn(localStorageMock, 'setItem');
+      restartOtherWindows();
+      const [key, newValue] = signals.mock.lastCall!;
+      expect(localStorageMock.getItem(key), 'the signal leaves nothing behind').toBeNull();
+
+      window.dispatchEvent(
+        new StorageEvent('storage', { key: 'breath-in-flow-sessions', newValue })
+      );
+      window.dispatchEvent(new StorageEvent('storage', { key, newValue: null }));
+      expect(reload).not.toHaveBeenCalled();
+      window.dispatchEvent(new StorageEvent('storage', { key, newValue }));
+      expect(reload).toHaveBeenCalledOnce();
     });
 
     it('does not recreate the legacy assessment key while saving normal app state', () => {

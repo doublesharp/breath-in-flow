@@ -18,6 +18,7 @@ import {
   SOUND_THEME_STORAGE_KEY,
   PREFERENCES_STORAGE_KEY,
   LAST_CONFIG_STORAGE_KEY,
+  RESTART_SIGNAL_KEY,
 } from '../../src/constants/storageKeys';
 import { DEFAULT_BREATHING_CONFIG, type AssessmentResult } from '@breath-in-flow/shared';
 
@@ -124,7 +125,12 @@ describe('appBackupService integration (real repositories)', () => {
 
     // restoreBackup throws (stage 'verify') if the read-back does not match what
     // was written; a clean resolve is the symmetry guarantee we care about.
+    const save = vi.spyOn(localStorage, 'setItem');
     await expect(service.restoreBackup(parsed)).resolves.toBeUndefined();
+    expect(save, 'other windows start over').toHaveBeenLastCalledWith(
+      RESTART_SIGNAL_KEY,
+      expect.any(String)
+    );
 
     expect(prefs.selectedGoal.value).toBe('BUILD_CONSISTENCY');
     expect(storage.getSoundTheme()).toBe('water');
@@ -192,7 +198,9 @@ describe('appBackupService integration (real repositories)', () => {
     });
     onTestFinished(() => clear.mockRestore());
 
+    const save = vi.spyOn(localStorage, 'setItem');
     await expect(service.restoreBackup(emptyBackup)).rejects.toMatchObject({ stage: 'write' });
+    expect(save.mock.calls.map(([key]) => key)).not.toContain(RESTART_SIGNAL_KEY);
 
     expect(clear).toHaveBeenCalledTimes(1);
     expect(readDurable()).toEqual(durable);

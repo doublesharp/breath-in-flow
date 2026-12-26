@@ -237,15 +237,18 @@ describe('supportService', () => {
       mocks.isNativePlatform.mockReturnValue(true);
       mocks.writeFile.mockResolvedValue({ uri: 'file:///cache/backup.json' });
       mocks.share.mockResolvedValue(undefined);
-      const parts = ['a', 'b', 'c', 'd'].map((letter) => letter.repeat(600_000));
+      // The third part alone is longer than one write, and an emoji sits where it has to be split.
+      const parts = [
+        'a'.repeat(600_000),
+        'b'.repeat(600_000),
+        `${'c'.repeat(799_999)}🌅${'d'.repeat(900_000)}`,
+      ];
 
-      await shareBackupFile([...parts, 'e'], FILENAME);
-      expect(mocks.appendFile.mock.calls.map(([{ data }]) => data.length)).toEqual([
-        1_200_000, 1_200_000, 1,
-      ]);
-      expect(mocks.appendFile.mock.calls.map(([{ data }]) => data).join('')).toBe(
-        `${parts.join('')}e`
-      );
+      await shareBackupFile(parts, FILENAME);
+      const writes = mocks.appendFile.mock.calls.map(([{ data }]) => data);
+      expect(writes.map((data) => data.length)).toEqual([1_000_000, 1_000_001, 900_000]);
+      expect(writes.join('')).toBe(parts.join(''));
+      expect(writes[1].endsWith('🌅')).toBe(true);
 
       mocks.share.mockClear();
       mocks.deleteFile.mockClear();

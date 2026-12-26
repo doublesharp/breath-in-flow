@@ -101,12 +101,17 @@ async function writeToCache(path: string, parts: string[]): Promise<string> {
   const file = { path, directory: Directory.Cache, encoding: Encoding.UTF8 };
   const { uri } = await Filesystem.writeFile({ ...file, data: '' });
   let data = '';
-  for (const [index, part] of parts.entries()) {
+  for (const part of parts) {
     data += part;
-    if (data.length < WRITE_LENGTH && index < parts.length - 1) continue;
-    await Filesystem.appendFile({ ...file, data });
-    data = '';
+    while (data.length > WRITE_LENGTH) {
+      // An emoji takes two places in a string. Keep both in one write.
+      const splitsPair = /[\uD800-\uDBFF]/.test(data[WRITE_LENGTH - 1]);
+      const end = splitsPair ? WRITE_LENGTH + 1 : WRITE_LENGTH;
+      await Filesystem.appendFile({ ...file, data: data.slice(0, end) });
+      data = data.slice(end);
+    }
   }
+  if (data) await Filesystem.appendFile({ ...file, data });
   return uri;
 }
 

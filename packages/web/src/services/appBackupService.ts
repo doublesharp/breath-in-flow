@@ -2,7 +2,7 @@ import type { BreathingConfig } from '@breath-in-flow/shared';
 import { BreathingConfigSchema } from '@breath-in-flow/shared';
 import { usePreferences } from '@/composables/usePreferences';
 import { useHrvStorage } from '@/composables/useHrvStorage';
-import { useStorage } from '@/composables/useStorage';
+import { restartOtherWindows, useStorage } from '@/composables/useStorage';
 import { LAST_CONFIG_STORAGE_KEY } from '@/constants/storageKeys';
 import { createBackupService, type BackupRepositories, type BackupService } from './backupService';
 
@@ -81,6 +81,7 @@ export function createDefaultBackupService(): BackupService {
     async restoreBackup(parsed) {
       try {
         await service.restoreBackup(parsed);
+        restartOtherWindows();
       } finally {
         // The open screen still holds the replaced settings and readings. Reload it
         // so its next save cannot write them back over the restored ones.

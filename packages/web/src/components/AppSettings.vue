@@ -13,7 +13,7 @@
             data-testid="export-backup"
             class="btn-primary"
             :disabled="exporting || erasing"
-            @click="handleExport"
+            @click="exportBackup"
           >
             Export backup
           </button>
@@ -257,6 +257,7 @@
 <script setup lang="ts">
 import ReminderSettings from './ReminderSettings.vue';
 import SwitchRow from './SwitchRow.vue';
+import { useBackupExport } from '@/composables/useBackupExport';
 import { useBackupReminder, clearBackupReminder } from '@/composables/useBackupReminder';
 import { cancelReminders } from '@/services/reminders';
 import FlowIcon from './FlowIcon.vue';
@@ -266,13 +267,12 @@ import { AppConfig, type UserGoal } from '@breath-in-flow/shared';
 import { clearUpdateSettings, downloadsUrl, selfDistributed, useReleaseUpdates } from '@/composables/useReleaseUpdates';
 import { usePreferences } from '@/composables/usePreferences';
 import { useHrvStorage } from '@/composables/useHrvStorage';
-import { useStorage } from '@/composables/useStorage';
+import { restartOtherWindows, useStorage } from '@/composables/useStorage';
 import { useModalIsolation } from '@/composables/useModalIsolation';
 import { createDefaultBackupService } from '@/services/appBackupService';
-import { BackupRestoreError, BackupTooLargeError, type ParsedBackup } from '@/services/backupService';
-import { sendSupportMessage, shareBackupFile } from '@/services/supportService';
+import { BackupRestoreError, type ParsedBackup } from '@/services/backupService';
+import { sendSupportMessage } from '@/services/supportService';
 import { goals } from '@/constants/goals';
-import { formatLocalDate } from '@/utils/localDate';
 
 const { selectedGoal, setGoal, replacePreferences } = usePreferences();
 const { enabled, setEnabled, checking, check, error: updateError, available, latest } = useReleaseUpdates();
@@ -286,7 +286,8 @@ function openPrivacyPolicy(event: MouseEvent) {
 }
 
 // Built once; wiring is lazy, so no storage/native work happens until an action runs.
-const { reminderEnabled, reminderError, setReminder, lastExport, recordExport } = useBackupReminder();
+const { reminderEnabled, reminderError, setReminder, lastExport } = useBackupReminder();
+const { exporting, exportStatus, exportBackup } = useBackupExport();
 const backupService = createDefaultBackupService();
 
 const goalError = ref('');
@@ -297,34 +298,6 @@ function chooseGoal(event: Event) {
   goalError.value = isSaved ? '' : 'Your goal could not be saved. Please try again.';
   // The browser already shows the new choice. Go back to the goal that was kept, so choosing again retries.
   if (!isSaved) select.value = selectedGoal.value ?? '';
-}
-
-// --- Export ---
-const exporting = ref(false);
-const exportStatus = ref<{ ok: boolean; text: string } | null>(null);
-
-async function handleExport() {
-  exporting.value = true;
-  exportStatus.value = null;
-  try {
-    const backup = await backupService.createBackup();
-    const filename = `breath-in-flow-backup-${formatLocalDate(new Date())}.json`;
-    const result = await shareBackupFile(backup, filename);
-    // The user dismissing the share sheet is a quiet no-op — no status to show.
-    if (result.method === 'cancel') return;
-    recordExport();
-    exportStatus.value = {
-      ok: true,
-      text: result.method === 'download' ? 'Backup downloaded.' : 'Backup ready to share.',
-    };
-  } catch (error) {
-    exportStatus.value = {
-      ok: false,
-      text: error instanceof BackupTooLargeError ? error.message : 'Could not export your backup. Please try again.',
-    };
-  } finally {
-    exporting.value = false;
-  }
 }
 
 // --- Restore ---
@@ -446,6 +419,7 @@ async function confirmErase() {
   try {
     // A slow or failed notification request must not delay clearing the journal.
     const results = await Promise.allSettled(steps.map(async (step) => step()));
+    restartOtherWindows();
     eraseStatus.value = results.some((result) => result.status === 'rejected')
       ? { ok: false, text: 'Some local data could not be erased. Please try again.' }
       : { ok: true, text: 'All local data was erased.' };

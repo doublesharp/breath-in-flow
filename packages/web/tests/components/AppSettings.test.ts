@@ -180,11 +180,17 @@ describe('AppSettings.vue', () => {
     });
 
     const wrapper = mount(AppSettings);
+    const save = vi.spyOn(localStorage, 'setItem');
     await wrapper.get('[data-testid="erase-all-data"]').trigger('click');
     await wrapper.get('[data-testid="confirm-erase"]').trigger('click');
     await vi.waitFor(() =>
       expect(wrapper.get('[data-testid="erase-status"]').text()).toBe('All local data was erased.')
     );
+    expect(save, 'other windows start over').toHaveBeenCalledExactlyOnceWith(
+      storageKeys.RESTART_SIGNAL_KEY,
+      expect.any(String)
+    );
+    save.mockRestore();
 
     expect(storage.getAllConfigs()).toEqual([]);
     expect(storage.getAllSessions()).toEqual([]);
@@ -532,6 +538,31 @@ describe('AppSettings.vue', () => {
 
     expect(backupServiceMock.createBackup).toHaveBeenCalledTimes(1);
     expect(wrapper.find('[data-testid="export-status"]').exists()).toBe(false);
+  });
+
+  it('keeps one export going when Settings closes and opens again', async () => {
+    let finish = (_result: { method: string }) => {};
+    supportMocks.shareBackupFile.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    const first = mount(AppSettings);
+    await first.get('[data-testid="export-backup"]').trigger('click');
+    await flushPromises();
+    first.unmount();
+
+    const second = mount(AppSettings);
+    const button = second.get('[data-testid="export-backup"]');
+    expect(button.attributes('disabled')).toBeDefined();
+    finish({ method: 'download' });
+    await flushPromises();
+    expect(button.attributes('disabled')).toBeUndefined();
+    expect(second.get('[data-testid="export-status"]').text()).toBe('Backup downloaded.');
+    expect(supportMocks.shareBackupFile).toHaveBeenCalledOnce();
+    second.unmount();
+
+    expect(mount(AppSettings).find('[data-testid="export-status"]').exists()).toBe(false);
   });
 
   it('previews an imported backup without restoring it', async () => {

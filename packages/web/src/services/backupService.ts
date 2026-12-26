@@ -211,16 +211,19 @@ export function createBackupService(repositories: BackupRepositories): BackupSer
       },
       data,
     };
+    const parts: string[] = [];
+    let bytes = 0;
+    const add = (part: string) => {
+      bytes += byteLength(part);
+      if (bytes > MAX_BACKUP_BYTES) throw new BackupTooLargeError();
+      parts.push(part);
+    };
     // Reopens the two closing braces to add the readings, which are nearly all of a backup, one by one.
-    const parts = [
-      `${JSON.stringify(envelope).slice(0, -2)},"measurements":[`,
-      ...measurements.map(
-        (measurement, index) => `${index ? ',' : ''}${JSON.stringify(measurement)}`
-      ),
-      ']}}',
-    ];
-    const bytes = parts.reduce((total, part) => total + byteLength(part), 0);
-    if (bytes > MAX_BACKUP_BYTES) throw new BackupTooLargeError();
+    add(`${JSON.stringify(envelope).slice(0, -2)},"measurements":[`);
+    for (const [index, measurement] of measurements.entries()) {
+      add(`${index ? ',' : ''}${JSON.stringify(measurement)}`);
+    }
+    add(']}}');
     return parts;
   }
 
