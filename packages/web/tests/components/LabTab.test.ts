@@ -220,6 +220,30 @@ describe('LabTab.vue', () => {
     expect(wrapper.text()).not.toMatch(/\bBeta\b/i);
   });
 
+  it('takes a reading with the camera alone on a computer, and asks for bright light instead of a flash', async () => {
+    const touchPoints = vi.spyOn(navigator, 'maxTouchPoints', 'get').mockReturnValue(0);
+    const wrapper = mount(LabTab, { global: { stubs: chartStubs } });
+    expect(wrapper.find('[data-testid="sensor-selection"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="sensor-description"]').text()).toContain(
+      'Readings are steadiest on a phone'
+    );
+
+    await wrapper.get('[data-testid="protocol-quick-check"]').trigger('click');
+    await flushPromises();
+    const preparation = document.body.querySelector('[data-testid="prep-dialog"]')!.textContent;
+    expect(preparation).toContain('Sit beside a bright window or lamp.');
+    expect(preparation).not.toMatch(/flash|rear|chest/i);
+    clickBodyButton('Start');
+    await flushPromises();
+    expect(ppgService.start).toHaveBeenCalledWith(expect.objectContaining({ torchEnabled: false }));
+
+    clickBodyButton('Stop measurement');
+    await flushPromises();
+    expect(wrapper.text()).toContain('Try again');
+    expect(wrapper.text()).not.toContain('Change sensor');
+    touchPoints.mockRestore();
+  });
+
   it('labels and isolates the preparation dialog, then restores focus on safe Escape', async () => {
     const wrapper = mount(LabTab, { attachTo: document.body });
     const trigger = wrapper.get<HTMLElement>('[data-testid="protocol-quick-check"]');

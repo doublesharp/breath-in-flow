@@ -80,7 +80,7 @@
               >
                 Test audio
               </button>
-              <p class="text-sm text-muted">Make sure you can hear the cue before positioning your phone.</p>
+              <p class="text-sm text-muted">Make sure you can hear the cue before you start.</p>
             </div>
 
             <p
@@ -509,7 +509,7 @@ import {
   type HeartRateEstimate,
   type SoundTheme,
 } from '@breath-in-flow/shared';
-import { oneSensorNotice, pulseSensors, type PulseSensor } from '../constants/pulseSensors';
+import { getPulseSensors, isComputer, oneSensorNotice, type PulseSensor } from '../constants/pulseSensors';
 import { ppgService } from '../services/ppgService';
 import { scgService } from '../services/scgService';
 import { sensorFusionService } from '../services/sensorFusion';
@@ -545,10 +545,10 @@ type SensorMode = PulseSensor | 'none';
 
 // ======================== Sensor Mode ========================
 
-const selectedSensorMode = ref<SensorMode>('camera');
+const selectedSensorMode = ref<SensorMode>(isComputer() ? 'none' : 'camera');
 
 const sensorModes = [
-  ...pulseSensors,
+  ...getPulseSensors(),
   {
     value: 'none' as const,
     label: 'None',

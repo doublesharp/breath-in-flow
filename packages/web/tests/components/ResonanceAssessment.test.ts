@@ -553,6 +553,19 @@ describe('ResonanceAssessment', () => {
     expect(description()).toContain('flat on your chest');
     await chooseSensor(wrapper, 'none');
     expect(description()).toContain('Rate each trial by how it feels');
+
+    // A computer can't lie on a chest and has no flash, so it starts without a sensor.
+    vi.spyOn(navigator, 'maxTouchPoints', 'get').mockReturnValue(0);
+    const onComputer = mount(ResonanceAssessment);
+    expect(
+      onComputer
+        .get('[data-testid="sensor-selection"]')
+        .findAll('button')
+        .map((button) => [button.text(), button.attributes('aria-pressed')])
+    ).toEqual([
+      ['Camera', 'false'],
+      ['None', 'true'],
+    ]);
   });
 
   it('isolates and names the cancel confirmation while focusing the safe action', async () => {

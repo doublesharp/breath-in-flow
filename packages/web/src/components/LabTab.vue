@@ -5,6 +5,7 @@
     <section class="chart-card" aria-labelledby="take-reading-title">
       <h3 id="take-reading-title">Take a reading</h3>
       <div
+        v-if="pulseSensors.length > 1"
         ref="sensorSelectionRef"
         class="duration-strip !mt-4 sm:max-w-sm"
         data-testid="sensor-selection"
@@ -34,7 +35,9 @@
         <p class="text-sm text-primary" :class="{ 'pr-8': showRecoveryActions }">{{ permissionError }}</p>
         <div v-if="showRecoveryActions" class="mt-3 flex flex-wrap gap-2">
           <button class="btn-primary" @click="retryMeasurement">Try again</button>
-          <button class="btn-secondary" @click="chooseAnotherSensor">Change sensor</button>
+          <button v-if="pulseSensors.length > 1" class="btn-secondary" @click="chooseAnotherSensor">
+            Change sensor
+          </button>
           <button class="btn-ghost absolute top-1 right-1 size-11 p-0" aria-label="Dismiss" @click="dismissRecovery">
             <FlowIcon name="x" />
           </button>
@@ -122,17 +125,20 @@
               </ol>
             </div>
 
-            <div v-if="selectedSensor !== 'accelerometer'" class="space-y-4">
+            <div
+              v-if="selectedSensor !== 'accelerometer' && (!onComputer || availableCameras.length > 1)"
+              class="space-y-4"
+            >
               <div v-if="availableCameras.length > 1">
                 <label for="measurement-camera" class="form-label">Camera</label>
                 <select id="measurement-camera" v-model="selectedCameraId" class="form-select">
-                  <option value="">Default (rear)</option>
+                  <option value="">{{ onComputer ? 'Default' : 'Default (rear)' }}</option>
                   <option v-for="camera in availableCameras" :key="camera.deviceId" :value="camera.deviceId">
                     {{ camera.label }}
                   </option>
                 </select>
               </div>
-              <SwitchRow v-model="useTorch">Use the flash</SwitchRow>
+              <SwitchRow v-if="!onComputer" v-model="useTorch">Use the flash</SwitchRow>
             </div>
 
             <p
@@ -299,8 +305,8 @@
                 </ul>
                 <MetricRows class="mt-3" :rows="qualityRows" />
                 <p class="mt-3 text-sm text-muted">
-                  This is a phone-derived wellness estimate, not a medical measurement. Results with limited coverage or
-                  elevated corrections remain in your history but are not used for trend comparisons.
+                  This is a wellness estimate, not a medical measurement. Results with limited coverage or elevated
+                  corrections remain in your history but are not used for trend comparisons.
                 </p>
               </section>
 
@@ -472,7 +478,7 @@ import { sensorFusionService } from '../services/sensorFusion';
 import { MeasurementSession, type MeasurementStartOutcome } from '../services/measurementSession';
 import { requestSensorPermissions, getPermissionDeniedMessage } from '../services/permissionService';
 import { BreathingConfigSchema, analyzeHRV, finalizeMeasurement, MAX_PLAUSIBLE_IBI_MS } from '@breath-in-flow/shared';
-import { oneSensorNotice, pulseSensors, type PulseSensor } from '../constants/pulseSensors';
+import { getPulseSensors, isComputer, oneSensorNotice, type PulseSensor } from '../constants/pulseSensors';
 import { LAST_CONFIG_STORAGE_KEY } from '../constants/storageKeys';
 import { useStorage } from '../composables/useStorage';
 import { useHrvStorage, type HrvMeasurement } from '../composables/useHrvStorage';
@@ -548,6 +554,8 @@ const showAssessment = ref(false);
 const currentAnalysis = ref<HRVAnalysis | null>(null);
 const sensorQuality = ref(0);
 const elapsedSeconds = ref(0);
+const onComputer = isComputer();
+const pulseSensors = getPulseSensors();
 const selectedSensor = ref<PulseSensor>('camera');
 const activeSensor = computed(() => pulseSensors.find((sensor) => sensor.value === selectedSensor.value)!);
 const selectedProtocol = ref<Protocol | null>(null);
@@ -561,7 +569,7 @@ const sensorSelectionRef = ref<HTMLElement | null>(null);
 const prepProtocol = ref<Protocol | null>(null);
 const availableCameras = ref<{ deviceId: string; label: string }[]>([]);
 const selectedCameraId = ref('');
-const useTorch = ref(true);
+const useTorch = ref(!onComputer);
 const customDuration = ref(120); // seconds, adjustable in prep screen
 const collectedIBIs = ref<IBISample[]>([]);
 /** The saved result on screen. A new, unsaved result leaves this empty. */
@@ -657,7 +665,7 @@ const signalGuidance = computed(() => {
       ? 'Too much movement — keep the phone still on your chest'
       : 'Signal is weak — reposition your finger over the camera';
   }
-  if (sensorQuality.value < 0.6) return 'Reposition your finger or phone for a steadier signal';
+  if (sensorQuality.value < 0.6) return 'Hold still for a steadier signal';
   return 'Pulse detected — keep still';
 });
 

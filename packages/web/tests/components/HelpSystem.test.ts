@@ -3,7 +3,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import AppSettings from '../../src/components/AppSettings.vue';
 import HeaderDialog from '../../src/components/HeaderDialog.vue';
 import HelpSystem from '../../src/components/HelpSystem.vue';
-import { pulseSensors } from '../../src/constants/pulseSensors';
+import { getPulseSensors } from '../../src/constants/pulseSensors';
 
 enableAutoUnmount(afterEach);
 
@@ -124,12 +124,12 @@ describe('HelpSystem.vue', () => {
 
     expect(dialog.textContent).toContain('Pulse Variability');
     const sensorCard = Array.from(dialog.querySelectorAll('.help-card')).find((card) =>
-      card.textContent?.includes('Sensor choices')
+      card.textContent?.includes('Pulse sensors')
     )!;
     // Help uses the names people see on the Pulse tab.
     expect(
       Array.from(sensorCard.querySelectorAll('strong')).map((name) => name.textContent)
-    ).toEqual(pulseSensors.map(({ label }) => `${label}:`));
+    ).toEqual(getPulseSensors().map(({ label }) => `${label}:`));
     expect(dialog.textContent).toContain('pulse-rate variability (PRV)');
     expect(dialog.textContent).not.toMatch(/\b(?:experimental|beta)\b/i);
     expect(dialog.textContent).toContain('five minutes');

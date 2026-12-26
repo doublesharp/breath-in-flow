@@ -36,6 +36,8 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'happy-dom',
+    // A touch screen, as on a phone. Tests of the computer version set this to 0.
+    environmentOptions: { happyDOM: { settings: { navigator: { maxTouchPoints: 5 } } } },
     setupFiles: './tests/setup.ts',
     exclude: ['tests/e2e/**', 'node_modules/**', 'dist/**'],
     // The component suite performs several isolated Vue module imports. Capping

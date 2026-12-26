@@ -460,7 +460,8 @@ class PPGService {
         message = getPermissionDeniedMessage({ camera: 'denied', motion: 'unknown' })!;
         reason = 'permission-denied';
       } else if (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError') {
-        message = 'No camera found on this device. A rear camera is required for PPG capture.';
+        message =
+          'No camera was found on this device. Connect one, or take the reading on your phone.';
         reason = 'unavailable';
       } else if (error.name === 'NotReadableError' || error.name === 'TrackStartError') {
         message =

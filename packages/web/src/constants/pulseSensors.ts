@@ -1,7 +1,17 @@
-/** The ways to read a pulse, and what to tell the person before and during a reading. */
-export const pulseSensors = [
+export type PulseSensor = 'camera' | 'accelerometer' | 'dual';
+
+/** A way to read a pulse, and what to tell the person before and during a reading. */
+interface PulseSensorOption {
+  value: PulseSensor;
+  label: string;
+  description: string;
+  reminder: string;
+  steps: string[];
+}
+
+const phoneSensors: PulseSensorOption[] = [
   {
-    value: 'camera' as const,
+    value: 'camera',
     label: 'Camera',
     description: 'Recommended. Rest a fingertip over the rear camera.',
     reminder: 'Keep your fingertip over the rear camera and stay still.',
@@ -13,7 +23,7 @@ export const pulseSensors = [
     ],
   },
   {
-    value: 'accelerometer' as const,
+    value: 'accelerometer',
     label: 'Chest',
     description: 'Lie back with the phone flat on your chest.',
     reminder: 'Keep the phone flat on your chest and breathe normally.',
@@ -24,7 +34,7 @@ export const pulseSensors = [
     ],
   },
   {
-    value: 'dual' as const,
+    value: 'dual',
     label: 'Both',
     description: 'Phone on your chest, with a fingertip over the camera.',
     reminder: 'Keep the phone on your chest and your fingertip over the camera.',
@@ -37,7 +47,29 @@ export const pulseSensors = [
   },
 ];
 
-export type PulseSensor = (typeof pulseSensors)[number]['value'];
+// A computer has no flash to light a finger, and can't lie on a chest.
+const computerSensors: PulseSensorOption[] = [
+  {
+    value: 'camera',
+    label: 'Camera',
+    description:
+      'Readings are steadiest on a phone, which has a flash. Here, cover the camera with a fingertip in bright light.',
+    reminder: 'Keep your fingertip over the camera and stay still.',
+    steps: [
+      'Sit beside a bright window or lamp.',
+      'Rest a fingertip over the camera lens, so that light shines through it.',
+      'Press lightly, without squeezing, and relax your hand.',
+      'Stay still until the timer ends.',
+    ],
+  },
+];
+
+/** Phones and tablets are driven by touch, and computers by a mouse or trackpad. */
+export const isComputer = (): boolean => window.matchMedia('(pointer: fine)').matches;
+
+/** The ways this device can read a pulse. */
+export const getPulseSensors = (): PulseSensorOption[] =>
+  isComputer() ? computerSensors : phoneSensors;
 
 /** Says which sensor is left when "Both" starts with only one of them. */
 export function oneSensorNotice(missing: ('ppg' | 'scg')[]): string {

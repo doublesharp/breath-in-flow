@@ -200,18 +200,13 @@
         </div>
 
         <div class="help-card">
-          <h4 class="help-card-title">Sensor choices</h4>
+          <h4 class="help-card-title">Pulse sensors</h4>
           <ul class="help-list">
-            <li><strong>Camera:</strong> Cover the rear lens lightly with one fingertip and stay still.</li>
-            <li>
-              <strong>Chest:</strong> Rest the phone flat on your chest and stay still so movement does not mask pulse
-              timing.
-            </li>
-            <li>
-              <strong>Both:</strong> Keep the phone steady on your chest with a fingertip over the rear lens so both
-              signals stay clean.
+            <li v-for="{ value, label, description } in getPulseSensors()" :key="value">
+              <strong>{{ label }}:</strong> {{ description }}
             </li>
           </ul>
+          <p class="mt-2 text-sm text-secondary">Stay still for the whole reading, because movement hides the pulse.</p>
         </div>
 
         <div class="help-card">
@@ -330,6 +325,7 @@
 import { ref } from 'vue';
 import FlowIcon from './FlowIcon.vue';
 import HeaderDialog from './HeaderDialog.vue';
+import { getPulseSensors } from '../constants/pulseSensors';
 
 const open = defineModel<boolean>('open', { default: false });
 const topic = ref('start');
