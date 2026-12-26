@@ -608,7 +608,10 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
     width: 100%;
     min-height: 0;
     height: calc(clamp(12rem, min(89vw, 42svh), 30rem) + env(safe-area-inset-top, 0px) * 0.4);
-    background-position: center bottom;
+    /* The birds start a quarter of the way down the picture. This size keeps them below the app name. */
+    background-size: auto max(100%, 89vw, (env(safe-area-inset-top, 0px) + 3.2rem) * 4.15);
+    background-position: center top;
+    mask-image: linear-gradient(black 76%, transparent);
   }
   .at-home .app-header {
     background: transparent !important;
@@ -656,8 +659,13 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
 @media (min-width: 640px) and (max-width: 1023px) {
   .lake-cover {
     background-size: cover;
-    background-position: center 59%;
-    mask-image: linear-gradient(black 76%, transparent);
+    background-position: center 30%;
+  }
+}
+/* From here on, the birds fit beside the app name. The sun stays whole, and the name stays over the sky. */
+@media (min-width: 720px) and (max-width: 1023px) {
+  .lake-cover {
+    background-position: center 44%;
   }
 }
 @media (max-width: 365px) {
@@ -682,6 +690,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   .lake-cover {
     height: auto;
     background-size: cover;
+    background-position: center 59%;
   }
   .practice-choice {
     padding: 0.5rem max(1rem, env(safe-area-inset-right, 0px)) 0.5rem 1rem;

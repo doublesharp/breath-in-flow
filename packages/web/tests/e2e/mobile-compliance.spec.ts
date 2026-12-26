@@ -208,6 +208,56 @@ test('practice starts above the fold and the routine library opens settings dire
   expect(artwork?.y, 'the artwork meets the top edge on a tablet').toBe(0);
 });
 
+test('the birds in the artwork stay clear of the app name, with and without a notch', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'android-phone', 'On desktop the name is above the artwork');
+  // A stand-in picture of the same size, with only the area around the birds painted.
+  await page.route('**/alpine-dawn*', (route) =>
+    route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="960" height="852"><rect x="237" y="207" width="114" height="83" fill="#f0f"/></svg>',
+    })
+  );
+  await completeOnboarding(page);
+  const devtools = await page.context().newCDPSession(page);
+
+  for (const [width, height, notch] of [
+    [320, 568, 0],
+    [375, 667, 20],
+    [390, 844, 47],
+    [402, 874, 62],
+    [440, 956, 62],
+    [640, 900, 24],
+    [744, 1133, 24],
+    [1000, 1300, 24],
+  ]) {
+    await devtools.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: notch } });
+    await page.setViewportSize({ width, height });
+    await waitForLayout(page);
+    const name = (await page.locator('.app-brand').boundingBox())!;
+    const clip = { x: name.x, y: name.y, width: name.width + 6, height: name.height };
+    const painted = await page.evaluate(
+      async (source) => {
+        const picture = new Image();
+        picture.src = source;
+        await picture.decode();
+        const canvas = new OffscreenCanvas(picture.width, picture.height);
+        const context = canvas.getContext('2d')!;
+        context.drawImage(picture, 0, 0);
+        const { data } = context.getImageData(0, 0, picture.width, picture.height);
+        let count = 0;
+        for (let at = 0; at < data.length; at += 4) {
+          if (data[at] > 170 && data[at + 1] < 110 && data[at + 2] > 170) count += 1;
+        }
+        return count;
+      },
+      `data:image/png;base64,${(await page.screenshot({ clip })).toString('base64')}`
+    );
+    expect(painted, `${width} by ${height} with a ${notch} px notch`).toBe(0);
+  }
+});
+
 test('preset editing and local data erasure stay usable on a narrow phone', async ({
   page,
 }, testInfo) => {
