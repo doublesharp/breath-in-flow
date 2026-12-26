@@ -379,22 +379,38 @@ export function calculateTotalCycleTime(config: BreathingConfig): number {
   return config.inhaleTime + config.inhaleHoldTime + config.exhaleTime + config.exhaleHoldTime;
 }
 
+/** An inhale leads into every inhale hold, and an exhale separates an inhale hold from an exhale hold. */
+export function calculateHoldLeadInTime(
+  config: BreathingConfig,
+  holdTypes: ReadonlyArray<BreathingConfig['extendedHoldType']>
+): number {
+  return holdTypes.reduce((sum, type, index) => {
+    if (type === 'INHALE') return sum + config.inhaleTime;
+    return holdTypes[index - 1] === 'INHALE' ? sum + config.exhaleTime : sum;
+  }, 0);
+}
+
 export function calculateSetTime(config: BreathingConfig): number {
-  const cycleTime = calculateTotalCycleTime(config);
-  let totalTime = cycleTime * config.repetitions;
+  const breathingTime = calculateTotalCycleTime(config) * config.repetitions;
+  if (!config.extendedHoldEnabled) return breathingTime;
 
-  if (config.extendedHoldEnabled) {
-    if (config.extendedHoldType === 'INHALE') totalTime += config.inhaleTime;
-    if (config.extendedHoldMode === 'TIMED') totalTime += config.extendedHoldDuration;
-
-    if (config.secondExtendedHoldEnabled) {
-      if (config.secondExtendedHoldType === 'INHALE') totalTime += config.inhaleTime;
-      else if (config.extendedHoldType === 'INHALE') totalTime += config.exhaleTime;
-      if (config.secondExtendedHoldMode === 'TIMED') totalTime += config.secondExtendedHoldDuration;
-    }
+  const holds = [
+    {
+      type: config.extendedHoldType,
+      seconds: config.extendedHoldMode === 'TIMED' ? config.extendedHoldDuration : 0,
+    },
+  ];
+  if (config.secondExtendedHoldEnabled) {
+    holds.push({
+      type: config.secondExtendedHoldType,
+      seconds: config.secondExtendedHoldMode === 'TIMED' ? config.secondExtendedHoldDuration : 0,
+    });
   }
-
-  return totalTime;
+  const leadIns = calculateHoldLeadInTime(
+    config,
+    holds.map(({ type }) => type)
+  );
+  return holds.reduce((sum, { seconds }) => sum + seconds, breathingTime + leadIns);
 }
 
 export function calculateSessionTime(config: BreathingConfig): number {

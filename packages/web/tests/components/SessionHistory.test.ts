@@ -103,7 +103,7 @@ describe('SessionHistory.vue', () => {
     );
     mountJournal();
     expect(text(rows()[0])).toBe(
-      'Extended practice Today, 6:30 PM · 3m 11s · 1m 8s hold ' +
+      'Extended practice Today, 6:30 PM · 3m 19s · 1m 8s hold ' +
         'Felt uncomfortable before. Felt comfortable after. Felt easier by the end Window open'
     );
 
@@ -113,7 +113,7 @@ describe('SessionHistory.vue', () => {
     expect(sheet().attributes('aria-modal')).toBe('true');
     expect(document.activeElement).toBe(page.get('#session-details-title').element);
     expect(text(page.get('#session-details-title + p'))).toBe('Today, 6:30 PM');
-    expect(text(page.get('.session-totals'))).toBe('Time 3m 11s Breaths 4 Longest hold 1m 8s');
+    expect(text(page.get('.session-totals'))).toBe('Time 3m 19s Breaths 4 Longest hold 1m 8s');
     expect(details()).toEqual([
       ['Rhythm', '4s in · 3s hold · 4s out · 2s hold'],
       ['Inhale hold', '25s'],

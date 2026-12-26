@@ -9,9 +9,10 @@ import {
 } from '@breath-in-flow/shared';
 import { soundService } from '../services/soundService';
 
-// Browsers wake a quiet background tab about once a minute. A longer gap means that the
-// computer slept or the tab was suspended, so nobody was following the guide.
-const SUSPENDED_AFTER_MS = 90_000;
+// The guide ticks ten times a second, so a longer gap means that the device slept or the page was
+// suspended, and nobody was following. Browsers wake a quiet background tab only about once a minute.
+const SUSPENDED_AFTER_MS = 10_000;
+const SUSPENDED_IN_BACKGROUND_AFTER_MS = 90_000;
 
 export interface UseBreathingTimerOptions {
   onPhaseChange?: (phase: BreathingPhase, state: TimerState) => void;
@@ -30,6 +31,7 @@ export function useBreathingTimer(config: BreathingConfig, options: UseBreathing
   let pausedElapsedMs = 0; // Preserve elapsed time, including any unsampled phase overflow
   let nextBeatAt = 0;
   let lastTickAt = 0;
+  let wasHidden = false;
 
   const phase = computed(() => state.value.phase);
   const currentTime = computed(() => state.value.currentTime);
@@ -74,6 +76,7 @@ export function useBreathingTimer(config: BreathingConfig, options: UseBreathing
 
   function startInterval() {
     lastTickAt = performance.now();
+    wasHidden = document.hidden;
     if (intervalId) return;
     intervalId = setInterval(() => tick(), 100); // 10fps - sufficient for breathing timer without excessive CPU usage
   }
@@ -129,11 +132,13 @@ export function useBreathingTimer(config: BreathingConfig, options: UseBreathing
 
   function tick() {
     const now = performance.now();
-    if (now - lastTickAt > SUSPENDED_AFTER_MS) {
+    const inBackground = wasHidden || document.hidden;
+    if (now - lastTickAt > (inBackground ? SUSPENDED_IN_BACKGROUND_AFTER_MS : SUSPENDED_AFTER_MS)) {
       pauseAt(lastTickAt);
       return;
     }
     lastTickAt = now;
+    wasHidden = document.hidden;
     // The metronome follows elapsed session time independently of the countdown.
     // If a callback is delayed, play one beat and advance past missed beats.
     if (hasActivePhase() && now >= nextBeatAt) {

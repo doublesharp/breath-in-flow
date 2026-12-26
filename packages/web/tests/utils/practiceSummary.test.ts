@@ -314,6 +314,22 @@ describe('sessionTotals', () => {
       'Longest hold 1m 3s',
     ]);
   });
+
+  it.each([
+    ['EXHALE', 'INHALE', 'Time 29s'], // 4 s in before the second hold
+    ['INHALE', 'EXHALE', 'Time 35s'], // 4 s in before the first hold, 6 s out before the second
+  ] as const)('counts the breath that leads into each hold: %s, then %s', (first, second, time) => {
+    const held = set(1, 10, 5);
+    const extendedHolds = held.extendedHolds.map((hold, index) => ({
+      ...hold,
+      type: index ? second : first,
+    }));
+    const [total] = sessionTotals(
+      [{ ...held, extendedHolds }],
+      config({ inhaleTime: 4, exhaleTime: 6, targetSets: 1 })
+    );
+    expect(`${total.label} ${total.value}`).toBe(time);
+  });
 });
 
 describe('practice duration controls', () => {

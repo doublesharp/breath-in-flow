@@ -377,13 +377,28 @@ describe('useBreathingTimer', () => {
         expect(onExtendedHoldEnd.mock.calls[0][0]).toBeCloseTo(6, 1);
       });
 
-      it('keeps going when a background tab only wakes once a minute', () => {
+      it('notices a short sleep while the guide is in view', () => {
         const suspend = suspendable();
         const timer = useBreathingTimer({ ...config, repetitions: 20 });
+        timer.start();
+        suspend(20);
+        expect(timer.isPaused.value).toBe(true);
+        expect(timer.currentRepetition.value).toBe(1);
+      });
+
+      it('keeps going when a background tab only wakes once a minute, and when it returns', () => {
+        const suspend = suspendable();
+        const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+        const timer = useBreathingTimer({ ...config, repetitions: 40 });
         timer.start();
         suspend(60);
         expect(timer.isPaused.value).toBe(false);
         expect(timer.currentRepetition.value).toBe(11);
+
+        hidden.mockReturnValue(false);
+        suspend(60);
+        expect(timer.isPaused.value).toBe(false);
+        expect(timer.currentRepetition.value).toBe(21);
       });
     });
 

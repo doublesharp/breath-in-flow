@@ -68,6 +68,7 @@ export {
   formatTime,
   formatDuration,
   calculateTotalCycleTime,
+  calculateHoldLeadInTime,
   calculateSetTime,
   calculateSessionTime,
 } from './timer.js';

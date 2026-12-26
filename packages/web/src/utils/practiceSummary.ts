@@ -1,5 +1,6 @@
 import {
   BreathingConfigSchema,
+  calculateHoldLeadInTime,
   calculateSetTime,
   calculateTotalCycleTime,
   formatTime,
@@ -87,11 +88,19 @@ export function formatSessionPattern({
   ].join(' · ');
 }
 
-// The time covers breathing and holds, not rests or pauses.
+// The time covers breathing and holds, with the breath that leads into each hold, but not rests or pauses.
 function addUpSets(sets: SessionSet[], config: BreathingConfig) {
   const breaths = sets.reduce((sum, set) => sum + set.completedRepetitions, 0);
   const holds = sets.flatMap((set) => set.extendedHolds.map((hold) => hold.actualDuration));
-  const breathing = breaths * calculateTotalCycleTime(config);
+  const breathing = sets.reduce(
+    (sum, { extendedHolds }) =>
+      sum +
+      calculateHoldLeadInTime(
+        config,
+        extendedHolds.map(({ type }) => type)
+      ),
+    breaths * calculateTotalCycleTime(config)
+  );
   const seconds = holds.reduce((sum, hold) => sum + hold, breathing);
   return {
     breaths,
