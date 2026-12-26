@@ -201,6 +201,10 @@ test('practice starts above the fold and the routine library opens settings dire
   await page.getByRole('button', { name: 'Practice', exact: true }).click();
   await expect(page.getByTestId('practice-panel')).toBeVisible();
   await expect(configuration).not.toBeVisible();
+
+  await page.setViewportSize({ width: 768, height: 1024 });
+  const artwork = await page.locator('.lake-cover').boundingBox();
+  expect(artwork?.y, 'the artwork meets the top edge on a tablet').toBe(0);
 });
 
 test('preset editing and local data erasure stay usable on a narrow phone', async ({

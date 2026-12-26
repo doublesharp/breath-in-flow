@@ -34,28 +34,31 @@
       Average of the last {{ AVERAGE_READINGS }} readings
     </p>
 
-    <table :id="`${id}-trend-data`" class="sr-only">
-      <caption>
-        {{
-          title
-        }}
-        plotted data
-      </caption>
-      <thead>
-        <tr>
-          <th scope="col">Date</th>
-          <th scope="col">{{ title }} ({{ unit }})</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="point in points" :key="point.id">
-          <td>
-            <time :datetime="point.date.toISOString()">{{ formatLocalDate(point.date) }}</time>
-          </td>
-          <td>{{ format(point.value) }} {{ unit }}</td>
-        </tr>
-      </tbody>
-    </table>
+    <!-- A table grows past the one-pixel box that hides it, and would widen the page on a narrow phone. -->
+    <div class="sr-only">
+      <table :id="`${id}-trend-data`">
+        <caption>
+          {{
+            title
+          }}
+          plotted data
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">Date</th>
+            <th scope="col">{{ title }} ({{ unit }})</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="point in points" :key="point.id">
+            <td>
+              <time :datetime="point.date.toISOString()">{{ formatLocalDate(point.date) }}</time>
+            </td>
+            <td>{{ format(point.value) }} {{ unit }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
   </section>
 </template>
 

@@ -28,14 +28,16 @@
         v-if="permissionError"
         ref="recoveryRef"
         data-testid="measurement-problem"
-        class="mt-4 rounded-xl border border-clay/25 bg-clay/10 p-4"
+        class="relative mt-4 rounded-xl border border-clay/25 bg-clay/10 p-4"
         role="alert"
       >
-        <p class="text-sm text-primary">{{ permissionError }}</p>
+        <p class="text-sm text-primary" :class="{ 'pr-8': showRecoveryActions }">{{ permissionError }}</p>
         <div v-if="showRecoveryActions" class="mt-3 flex flex-wrap gap-2">
           <button class="btn-primary" @click="retryMeasurement">Try again</button>
           <button class="btn-secondary" @click="chooseAnotherSensor">Change sensor</button>
-          <button class="btn-ghost" @click="dismissRecovery">Dismiss</button>
+          <button class="btn-ghost absolute top-1 right-1 size-11 p-0" aria-label="Dismiss" @click="dismissRecovery">
+            <FlowIcon name="x" />
+          </button>
         </div>
       </div>
 

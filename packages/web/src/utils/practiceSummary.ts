@@ -136,11 +136,15 @@ export function sessionLine(session: Session): string {
     holds ? `${longestHold} hold` : '',
     unfinished[session.status],
   ];
-  // A narrow row may only break between the parts.
-  return parts
-    .filter(Boolean)
-    .map((part) => part?.replaceAll(' ', '\u00a0'))
-    .join(' · ');
+  return breakBetweenParts(parts.filter(Boolean).join(' · '));
+}
+
+// Wraps a line only after a dot, so "46s hold" stays together on a narrow screen.
+export function breakBetweenParts(line: string): string {
+  return line
+    .split(' · ')
+    .map((part) => part.replaceAll(' ', '\u00a0'))
+    .join('\u00a0· ');
 }
 
 // "Today, 6:12 PM", then "Tue, Dec 22, 6:12 PM", and the year instead of the weekday once it has passed.

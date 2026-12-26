@@ -11,6 +11,7 @@
 - Practice settings group the rhythm, sound, extended holds, and sets, with one kind of switch and larger step buttons. A timed hold starts at 15 seconds, and a new routine asks for its own name.
 - Every screen uses the same names for the same things: routines, breaths, beat, and the tabs themselves. Help is shorter and follows those names.
 - Searching your routines on an iPhone no longer zooms the page.
+- The tab bar and dialog buttons stay fully in view on narrow Android phones once you have Morning Readiness results.
 - Folding or unfolding a phone during a practice keeps the practice running, and a pulse reading says so when another app takes the camera in split screen.
 - Horizon view fills the screen when you turn your phone sideways, with the controls along the water, and every session control stays in view on small phones.
 - Set breaks show one rest countdown and which set comes next. On a computer, Space pauses and resumes the guide.

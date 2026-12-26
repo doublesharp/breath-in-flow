@@ -434,6 +434,7 @@ button:disabled {
   font-size: 0.75rem;
   color: var(--text-muted);
   line-height: 1.6;
+  text-wrap: balance;
 }
 .pattern-holds {
   font-size: 0.75rem;

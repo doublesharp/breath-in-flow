@@ -821,10 +821,7 @@ describe('LabTab.vue', () => {
     vm.showRecoveryActions = true;
     vm.permissionError = 'Dismiss this message.';
     await flushPromises();
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Dismiss')!
-      .trigger('click');
+    await problem.get('[aria-label="Dismiss"]').trigger('click');
     expect(vm.showRecoveryActions).toBe(false);
     expect(vm.permissionError).toBeNull();
   });

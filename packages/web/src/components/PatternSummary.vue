@@ -8,7 +8,7 @@
     </dl>
     <div v-if="summary" class="pattern-meta">
       <span class="pattern-duration">{{ summary.duration }}</span>
-      <span class="pattern-detail">{{ summary.detail }}</span>
+      <span class="pattern-detail">{{ breakBetweenParts(summary.detail) }}</span>
     </div>
     <p v-if="config.extendedHoldEnabled" class="pattern-holds">
       {{ holdLabel(config.extendedHoldType, config.extendedHoldMode, config.extendedHoldDuration) }}
@@ -27,7 +27,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { BreathingConfig, ExtendedHoldMode, ExtendedHoldType } from '@breath-in-flow/shared';
-import { getPracticeSummary, practiceCaution } from '@/utils/practiceSummary';
+import { breakBetweenParts, getPracticeSummary, practiceCaution } from '@/utils/practiceSummary';
 
 const props = defineProps<{ config: BreathingConfig; compact?: boolean }>();
 const summary = computed(() => getPracticeSummary(props.config));

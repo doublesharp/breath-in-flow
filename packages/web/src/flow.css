@@ -497,6 +497,7 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
 }
 .journal-list .choice-row {
   padding-block: 0.85rem;
+  text-wrap: balance;
 }
 .journal-art {
   flex-shrink: 0;
@@ -589,24 +590,23 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   margin: 0.35rem auto 0;
 }
 @media (max-width: 1023px) {
+  /* The header floats over the artwork, so only the tab bar takes height from the page. */
   .practice-landing {
     display: flex;
     flex-direction: column;
-    min-height: calc(
-      100svh - 138px - env(safe-area-inset-bottom, 0px) - env(safe-area-inset-top, 0px)
-    );
+    min-height: calc(100svh - 72px - env(safe-area-inset-bottom, 0px));
   }
   .lake-cover {
     width: 100%;
     min-height: 0;
     height: calc(clamp(12rem, min(89vw, 42svh), 30rem) + env(safe-area-inset-top, 0px));
     background-position: center bottom;
-    margin-top: calc(-4.1rem - env(safe-area-inset-top, 0px));
   }
   .at-home .app-header {
     background: transparent !important;
     border-color: transparent;
-    position: relative;
+    position: absolute;
+    inset: 0 0 auto;
     z-index: 10;
   }
   .at-home .app-brand img {
@@ -633,7 +633,7 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
     font-size: clamp(1.78rem, 8.55vw, 2.4rem);
   }
   .audio-shortcut {
-    top: calc(0.62rem + env(safe-area-inset-top, 0px));
+    top: calc(10px + env(safe-area-inset-top, 0px));
     right: 4.35rem;
     z-index: 11;
   }
@@ -657,6 +657,7 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
     mask-image: linear-gradient(black 76%, transparent);
   }
   .audio-shortcut {
+    top: calc(12px + env(safe-area-inset-top, 0px));
     right: 8rem;
   }
 }
@@ -681,7 +682,6 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   }
   .lake-cover {
     height: auto;
-    margin-top: 0;
     background-size: cover;
   }
   .audio-shortcut {
@@ -704,6 +704,17 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   }
   .practice-choice .practice-extras {
     margin-top: 0.15rem;
+  }
+}
+/* Sideways, the artwork sits beside the controls, so the header takes its own row again. */
+@media (max-height: 540px) and (min-width: 600px) and (max-width: 1023px) {
+  .practice-landing {
+    min-height: calc(
+      100svh - 138px - env(safe-area-inset-bottom, 0px) - env(safe-area-inset-top, 0px)
+    );
+  }
+  .at-home .app-header {
+    position: relative;
   }
 }
 
@@ -1070,7 +1081,7 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   gap: 0.3rem;
 }
 .horizon-guide .breath-cue [data-testid='phase-time'] {
-  font-size: 1.8rem;
+  font-size: clamp(1.8rem, 4.6dvh, 3rem);
 }
 .landscape,
 .landscape:after {
@@ -1852,6 +1863,9 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
 }
 .metric-rows > div:first-child {
   border-top: 0;
+}
+.metric-rows.chart-card {
+  padding-block: 0.65rem;
 }
 .metric-rows dt {
   color: var(--text-secondary);

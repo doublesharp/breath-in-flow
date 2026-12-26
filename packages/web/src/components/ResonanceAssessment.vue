@@ -48,7 +48,7 @@
               <p data-testid="sensor-description" class="mt-2 text-sm text-muted">{{ activeSensor.description }}</p>
             </div>
 
-            <div class="grid grid-cols-2 gap-4">
+            <div class="grid grid-cols-[1fr_auto] gap-4 sm:grid-cols-2">
               <div>
                 <label for="warmup-duration" class="form-label">Warm-up</label>
                 <select

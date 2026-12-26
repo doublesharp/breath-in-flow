@@ -240,7 +240,9 @@ describe('HrvTrends', () => {
       ).toBe(alternative.tableId);
       const table = wrapper.get(`#${alternative.tableId}`);
       expect(table.element.tagName).toBe('TABLE');
-      expect(table.classes()).toContain('sr-only');
+      // Hiding the table itself leaves it at full width, which widens the page on a narrow phone.
+      expect(table.classes()).not.toContain('sr-only');
+      expect(table.element.parentElement?.className).toBe('sr-only');
       expect(table.get('thead').text()).toContain(alternative.metric);
       expect(table.get('tbody').text()).toContain(alternative.date);
       expect(table.get('tbody').text()).toContain(alternative.value);
