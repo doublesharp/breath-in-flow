@@ -1,0 +1,56 @@
+import { onScopeDispose, toValue, watchEffect, type MaybeRefOrGetter } from 'vue';
+import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
+import { Device } from '@capacitor/device';
+
+export type SurfaceTone = 'light' | 'dark';
+
+const THEME_COLORS: Record<SurfaceTone, string> = { light: '#faf7ee', dark: '#0d2424' };
+
+// Full-screen surfaces stack over the page, so the newest one is behind the status bar.
+const surfaces = new Map<symbol, SurfaceTone>();
+let applied: SurfaceTone | undefined;
+let drawsBehindBars: Promise<boolean> | undefined;
+
+// The page reaches behind the system bars on iOS, and on Android 15 or later with
+// WebView 140 or later. Elsewhere the app theme paints solid bars that need light icons.
+async function pageIsBehindBars(): Promise<boolean> {
+  if (Capacitor.getPlatform() !== 'android') return Capacitor.isNativePlatform();
+  const { androidSDKVersion = 0, webViewVersion = '' } = await Device.getInfo();
+  return androidSDKVersion >= 35 && Number.parseInt(webViewVersion, 10) >= 140;
+}
+
+async function styleSystemBars(tone: SurfaceTone) {
+  try {
+    drawsBehindBars ??= pageIsBehindBars();
+    if (!(await drawsBehindBars) || tone !== applied) return;
+    await SystemBars.setStyle({
+      style: tone === 'dark' ? SystemBarsStyle.Dark : SystemBarsStyle.Light,
+    });
+  } catch {
+    // Bar icons are decorative. The app stays usable with the platform's choice.
+  }
+}
+
+function applyTopSurface() {
+  const tone = [...surfaces.values()].at(-1) ?? 'light';
+  if (tone === applied) return;
+  applied = tone;
+  document.documentElement.dataset.surface = tone;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLORS[tone]);
+  void styleSystemBars(tone);
+}
+
+/** Reports the brightness of a full-screen surface while it is shown. */
+export function useSurfaceTone(tone: MaybeRefOrGetter<SurfaceTone | undefined>) {
+  const id = Symbol('surface');
+  watchEffect(() => {
+    const value = toValue(tone);
+    if (value) surfaces.set(id, value);
+    else surfaces.delete(id);
+    applyTopSurface();
+  });
+  onScopeDispose(() => {
+    surfaces.delete(id);
+    applyTopSurface();
+  });
+}

@@ -392,8 +392,11 @@ test('adjust a rhythm, preview one breath, and change guides without restarting'
   await reviewScreenshot(page, testInfo, '08-horizon');
   await session.getByRole('button', { name: 'Hide countdown' }).click();
   await expect(session.getByTestId('phase-time')).toHaveText('8');
-  await session.getByRole('button', { name: 'Horizon view' }).click();
+  const horizonToggle = session.getByRole('button', { name: 'Horizon view' });
+  await horizonToggle.click();
   await expect(session.getByTestId('breathing-pressure-field')).toBeVisible();
+  // Touch browsers keep :hover after a tap, which must not make an off toggle look on.
+  await expect(horizonToggle).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(session).toContainText('Breath 1 of 18');
 });
 

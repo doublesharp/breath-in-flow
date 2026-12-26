@@ -198,6 +198,24 @@ describe('App.vue', () => {
     wrapper.unmount();
   });
 
+  it('gives the daylight tabs a light surface and the measurement tab a dark one', async () => {
+    usePreferences().setGoal('RELAX');
+    const wrapper = mount(App, { global: { stubs: childStubs } });
+    await flushPromises();
+    const page = () => ({
+      paper: wrapper.classes('flow-paper'),
+      surface: document.documentElement.dataset.surface,
+    });
+    const open = (label: string) =>
+      wrapper.get(`[data-testid="mobile-navigation"] [aria-label="${label}"]`).trigger('click');
+    expect(page()).toEqual({ paper: true, surface: 'light' });
+    await open('Pulse Variability');
+    expect(page()).toEqual({ paper: false, surface: 'dark' });
+    await open('View session history');
+    expect(page()).toEqual({ paper: true, surface: 'light' });
+    wrapper.unmount();
+  });
+
   it('explains a tab that cannot be loaded and offers a reload', async () => {
     vi.resetModules();
     vi.doMock('../../src/components/AnalyticsDashboard.vue', () => {
@@ -320,6 +338,9 @@ describe('App.vue', () => {
       expect.arrayContaining(['lg:hidden'])
     );
     expect(wrapper.get('header h1').classes()).toEqual(expect.arrayContaining(['min-w-0']));
+    // Landscape phones need the header, page, and tab bar clear of the camera housing.
+    for (const part of ['header > div', 'main', '[data-testid="mobile-navigation"] > div'])
+      expect(wrapper.get(part).classes()).toContain('safe-area-x');
   });
 
   it('names both desktop and mobile pulse navigation consistently', () => {

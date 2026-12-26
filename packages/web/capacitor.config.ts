@@ -17,6 +17,10 @@ const config: CapacitorConfig = {
     backgroundColor: '#103d35',
     allowMixedContent: false,
   },
+  plugins: {
+    // The splash and Android's solid bars are dark green, so both start with light icons.
+    SystemBars: { style: 'DARK' },
+  },
 };
 
 export default config;

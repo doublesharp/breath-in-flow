@@ -676,6 +676,30 @@ describe('BreathingPractice.vue', () => {
     trigger.remove();
   });
 
+  it('reports the brightness of the session scene behind the status bar', async () => {
+    const surface = () => document.documentElement.dataset.surface;
+    mount(BreathingPractice, { attachTo: document.body });
+    await flushPromises();
+    expect(surface()).toBe('light');
+
+    isRunning.value = true;
+    timerPhase.value = 'INHALE';
+    await nextTick();
+    expect(surface()).toBe('dark');
+
+    await page.get('[aria-label="Horizon view"]').trigger('click');
+    expect(surface()).toBe('light');
+
+    timerPhase.value = 'SET_COMPLETE';
+    await nextTick();
+    expect(surface()).toBe('dark');
+
+    isRunning.value = false;
+    timerPhase.value = 'IDLE';
+    await nextTick();
+    expect(surface()).toBe('light');
+  });
+
   it('labels the stop confirmation as an alert dialog and focuses the safe action', async () => {
     isRunning.value = true;
     const wrapper = mount(BreathingPractice, {
@@ -797,6 +821,7 @@ describe('BreathingPractice.vue', () => {
     const dialog = document.body.querySelector('[data-testid="session-dialog"]');
     expect(dialog?.classList.contains('safe-area-top')).toBe(true);
     expect(dialog?.classList.contains('safe-area-bottom')).toBe(true);
+    expect(dialog?.classList.contains('safe-area-x')).toBe(true);
 
     wrapper.unmount();
   });

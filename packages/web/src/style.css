@@ -85,6 +85,12 @@ button {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
 }
 
+/* A phone held sideways puts its camera housing over the page's edge. */
+.safe-area-x {
+  padding-left: max(var(--gutter-x, 0px), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--gutter-x, 0px), env(safe-area-inset-right, 0px));
+}
+
 .mobile-action-dock {
   padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
 }
@@ -325,12 +331,14 @@ input[type='number']::-webkit-outer-spin-button {
     box-shadow 0.4s ease;
 }
 
-.card-floating:hover {
-  transform: translateY(-4px);
-  box-shadow:
-    0 40px 80px -20px rgba(0, 0, 0, 0.35),
-    0 20px 40px -10px rgba(0, 0, 0, 0.25),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+@media (hover: hover) {
+  .card-floating:hover {
+    transform: translateY(-4px);
+    box-shadow:
+      0 40px 80px -20px rgba(0, 0, 0, 0.35),
+      0 20px 40px -10px rgba(0, 0, 0, 0.25),
+      inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  }
 }
 
 /* Shared controls */
@@ -370,9 +378,11 @@ textarea:focus-visible {
   border: 1px solid transparent;
 }
 
-.btn-primary:hover,
-.btn-success:hover {
-  background: #c4d8c7;
+@media (hover: hover) {
+  .btn-primary:hover,
+  .btn-success:hover {
+    background: #c4d8c7;
+  }
 }
 
 .btn-secondary {
@@ -382,9 +392,11 @@ textarea:focus-visible {
   background: rgba(229, 220, 197, 0.035);
 }
 
-.btn-secondary:hover {
-  background: rgba(229, 220, 197, 0.09);
-  border-color: rgba(229, 220, 197, 0.3);
+@media (hover: hover) {
+  .btn-secondary:hover {
+    background: rgba(229, 220, 197, 0.09);
+    border-color: rgba(229, 220, 197, 0.3);
+  }
 }
 
 .btn-ghost {
@@ -394,9 +406,11 @@ textarea:focus-visible {
   border: 1px solid transparent;
 }
 
-.btn-ghost:hover {
-  color: var(--text-primary);
-  background: rgba(229, 220, 197, 0.055);
+@media (hover: hover) {
+  .btn-ghost:hover {
+    color: var(--text-primary);
+    background: rgba(229, 220, 197, 0.055);
+  }
 }
 
 .btn-danger {
@@ -406,8 +420,10 @@ textarea:focus-visible {
   border: 1px solid transparent;
 }
 
-.btn-danger:hover {
-  background: #95473e;
+@media (hover: hover) {
+  .btn-danger:hover {
+    background: #95473e;
+  }
 }
 
 .btn-warning {
@@ -417,8 +433,10 @@ textarea:focus-visible {
   border: 1px solid transparent;
 }
 
-.btn-warning:hover {
-  background: #e5cb94;
+@media (hover: hover) {
+  .btn-warning:hover {
+    background: #e5cb94;
+  }
 }
 
 .btn:disabled,
@@ -692,8 +710,10 @@ textarea:focus-visible {
   justify-content: center;
   border-radius: 0.4rem;
 }
-.search-clear:hover {
-  color: var(--text-primary);
+@media (hover: hover) {
+  .search-clear:hover {
+    color: var(--text-primary);
+  }
 }
 .section-heading {
   display: flex;
@@ -735,8 +755,10 @@ textarea:focus-visible {
   padding: 1.5rem;
   transition: border-color 0.16s ease;
 }
-.routine-card:hover {
-  border-color: rgba(229, 220, 197, 0.24);
+@media (hover: hover) {
+  .routine-card:hover {
+    border-color: rgba(229, 220, 197, 0.24);
+  }
 }
 .routine-card h4 {
   font-size: 1rem;
@@ -758,10 +780,15 @@ textarea:focus-visible {
   margin: -0.55rem -0.55rem -0.55rem 0;
   color: var(--text-muted);
 }
-.routine-pin:hover,
 .routine-pin[aria-pressed='true'] {
   background: color-mix(in srgb, var(--accent-clay) 10%, transparent);
   color: var(--accent-clay);
+}
+@media (hover: hover) {
+  .routine-pin:hover {
+    background: color-mix(in srgb, var(--accent-clay) 10%, transparent);
+    color: var(--accent-clay);
+  }
 }
 .routine-pin[aria-pressed='true'] svg,
 .pinned-routines svg {
@@ -786,8 +813,10 @@ textarea:focus-visible {
   overflow-wrap: anywhere;
   padding: 0.5rem 0.95rem;
 }
-.pinned-routines button:hover {
-  background: #deeadf;
+@media (hover: hover) {
+  .pinned-routines button:hover {
+    background: #deeadf;
+  }
 }
 .pinned-routines svg {
   width: 1rem;
@@ -828,9 +857,11 @@ textarea:focus-visible {
   justify-content: center;
   border-radius: 0.5rem;
 }
-.routine-delete:hover {
-  background: rgba(180, 80, 60, 0.1);
-  color: var(--text-danger);
+@media (hover: hover) {
+  .routine-delete:hover {
+    background: rgba(180, 80, 60, 0.1);
+    color: var(--text-danger);
+  }
 }
 .search-empty {
   padding: 3rem 1rem;
@@ -931,8 +962,10 @@ textarea:focus-visible {
   border-color: rgba(229, 220, 197, 0.45);
 }
 
-:is(.form-input, .form-select, select, textarea):hover {
-  border-color: rgba(229, 220, 197, 0.55);
+@media (hover: hover) {
+  :is(.form-input, .form-select, select, textarea):hover {
+    border-color: rgba(229, 220, 197, 0.55);
+  }
 }
 
 :is(.form-input, .form-select, select, textarea):focus {

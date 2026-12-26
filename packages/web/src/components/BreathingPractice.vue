@@ -83,7 +83,7 @@
         aria-modal="true"
         aria-labelledby="session-dialog-title"
         tabindex="-1"
-        class="guided-session fixed inset-0 z-50 overflow-y-auto safe-area-top safe-area-bottom"
+        class="guided-session fixed inset-0 z-50 overflow-y-auto safe-area-top safe-area-bottom safe-area-x"
         :class="{
           'with-horizon': showHorizon,
           [`scene-${landscape}`]: showHorizon,
@@ -1022,6 +1022,7 @@ import { useBreathingTimer, useStorage } from '../composables';
 import { useReleaseUpdates, downloadsUrl } from '../composables/useReleaseUpdates';
 import { usePreferences } from '../composables/usePreferences';
 import { useModalIsolation } from '../composables/useModalIsolation';
+import { useSurfaceTone } from '../composables/useSurfaceTone';
 import { useBackupReminder } from '@/composables/useBackupReminder';
 import { useAppLifecycle } from '../composables/useAppLifecycle';
 import { useHrvStorage } from '../composables/useHrvStorage';
@@ -1688,6 +1689,10 @@ watch(
 );
 
 const isSessionVisible = computed(() => isRunning.value || timer.phase.value === 'SESSION_COMPLETE');
+useSurfaceTone(() => {
+  if (!isSessionVisible.value) return undefined;
+  return showHorizon.value && landscape.value !== 'moon' ? 'light' : 'dark';
+});
 useModalIsolation(sessionDialogRef, isSessionVisible, {
   initialFocus: () => sessionDialogRef.value,
   onEscape: handleSessionEscape,

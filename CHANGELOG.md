@@ -3,6 +3,9 @@
 ## Unreleased
 
 - App Store and Google Play builds update through their store and leave out the GitHub update checks and download links.
+- The Practice artwork reaches the top of the screen on iPhone, and the clock and battery icons stay readable over light and dark screens. Android phones show the app's green behind their system bars.
+- Turning a phone sideways keeps text and controls clear of the camera housing, and Start Practice stays above the tab bar.
+- Buttons no longer look pressed after a tap turns them off on touch screens.
 
 ## 0.2.1
 

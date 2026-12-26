@@ -1,7 +1,7 @@
 <template>
   <div
     class="app-shell min-h-screen relative pb-[calc(72px+env(safe-area-inset-bottom,0px))] lg:pb-0"
-    :class="{ 'flow-paper': activeTab !== 'lab' && activeTab !== 'analytics', 'at-home': activeTab === 'practice' }"
+    :class="{ 'flow-paper': pageTone === 'light', 'at-home': activeTab === 'practice' }"
   >
     <!-- Animated background -->
     <div class="animated-bg"></div>
@@ -18,7 +18,7 @@
     >
       <div
         data-testid="app-header-content"
-        class="app-header-content mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-[16px] gap-y-[8px] px-4 py-[10px] sm:px-6 sm:py-[12px]"
+        class="app-header-content mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-[16px] gap-y-[8px] safe-area-x [--gutter-x:1rem] py-[10px] sm:[--gutter-x:1.5rem] sm:py-[12px]"
       >
         <h1 class="app-brand min-w-0 flex items-center gap-3">
           <img
@@ -55,7 +55,7 @@
       </div>
     </header>
 
-    <main class="max-w-5xl mx-auto app-main px-4 sm:px-6 py-4 sm:py-6">
+    <main class="max-w-5xl mx-auto app-main safe-area-x [--gutter-x:1rem] sm:[--gutter-x:1.5rem] py-4 sm:py-6">
       <button
         v-if="activeTab === 'analytics'"
         class="btn-ghost mb-3 inline-flex items-center gap-2"
@@ -99,7 +99,7 @@
       aria-label="Main"
       class="mobile-nav lg:hidden fixed bottom-0 left-0 right-0 z-50 border-t border-line-subtle"
     >
-      <div class="flex items-stretch gap-1 px-2 pt-1 safe-area-bottom">
+      <div class="flex items-stretch gap-1 pt-1 safe-area-bottom safe-area-x [--gutter-x:0.5rem]">
         <button
           v-for="tab in tabs"
           :key="tab.id"
@@ -120,7 +120,7 @@
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent, ref, provide, onMounted, onUnmounted, type AsyncComponentLoader } from 'vue';
+import { computed, defineAsyncComponent, ref, provide, onMounted, onUnmounted, type AsyncComponentLoader } from 'vue';
 import { App as NativeApp } from '@capacitor/app';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import BreathingPractice from './components/BreathingPractice.vue';
@@ -130,6 +130,7 @@ import HelpSystem from './components/HelpSystem.vue';
 import TabLoadError from './components/TabLoadError.vue';
 import { usePreferences, useStorage } from './composables';
 import { goBackInModal } from './composables/useModalIsolation';
+import { useSurfaceTone } from './composables/useSurfaceTone';
 import { AppConfig, type BreathingConfig, type UserGoal } from '@breath-in-flow/shared';
 import brandMark from '../assets/icon.svg';
 
@@ -158,6 +159,8 @@ function isCurrent(id: string) {
   return id === activeTab.value || (id === 'history' && activeTab.value === 'analytics');
 }
 const activeTab = ref<'practice' | 'lab' | 'history' | 'configs' | 'analytics'>('practice');
+const pageTone = computed(() => (activeTab.value === 'lab' || activeTab.value === 'analytics' ? 'dark' : 'light'));
+useSurfaceTone(pageTone);
 const selectedConfig = ref<BreathingConfig | null>(null);
 const openPracticeSettings = ref(false);
 const editingPresetId = ref<string>();

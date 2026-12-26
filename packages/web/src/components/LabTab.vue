@@ -141,7 +141,7 @@
         aria-modal="true"
         aria-labelledby="pulse-prep-dialog-title"
         tabindex="-1"
-        class="fixed inset-0 z-50 bg-surface-page flex flex-col overflow-y-auto safe-area-top safe-area-bottom"
+        class="fixed inset-0 z-50 bg-surface-page flex flex-col overflow-y-auto safe-area-top safe-area-bottom safe-area-x"
       >
         <div
           data-testid="prep-content"
@@ -297,7 +297,7 @@
         aria-modal="true"
         aria-labelledby="pulse-measurement-dialog-title"
         tabindex="-1"
-        class="fixed inset-0 z-50 bg-surface-page overflow-y-auto safe-area-top safe-area-bottom"
+        class="fixed inset-0 z-50 bg-surface-page overflow-y-auto safe-area-top safe-area-bottom safe-area-x"
       >
         <!-- Measuring view -->
         <div v-if="isMeasuring" class="flex flex-col h-full p-4">
@@ -579,7 +579,7 @@
         aria-modal="true"
         aria-labelledby="resonance-assessment-dialog-title"
         tabindex="-1"
-        class="fixed inset-0 z-50 bg-surface-page overflow-y-auto safe-area-top safe-area-bottom"
+        class="fixed inset-0 z-50 bg-surface-page overflow-y-auto safe-area-top safe-area-bottom safe-area-x"
       >
         <h2 id="resonance-assessment-dialog-title" class="sr-only">Resonance frequency assessment</h2>
         <ResonanceAssessment
