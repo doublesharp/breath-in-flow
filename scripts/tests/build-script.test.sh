@@ -355,7 +355,7 @@ test_android_keeps_running_through_screen_changes() {
   local handled expected change
   handled="$(sed -n 's/.*android:configChanges="\([^"]*\)".*/\1/p' "$web/android/app/src/main/AndroidManifest.xml")"
   expected="$(tar -xOzf "$web/node_modules/@capacitor/cli/assets/android-template.tar.gz" \
-    ./app/src/main/AndroidManifest.xml | sed -n 's/.*android:configChanges="\([^"]*\)".*/\1/p')"
+    app/src/main/AndroidManifest.xml | sed -n 's/.*android:configChanges="\([^"]*\)".*/\1/p')"
   [[ -n "$expected" ]] || fail "Capacitor's Android template lists no configChanges"
   for change in ${expected//|/ }; do
     [[ "|$handled|" == *"|$change|"* ]] || fail "MainActivity restarts on a $change change"
