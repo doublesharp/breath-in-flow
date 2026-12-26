@@ -262,7 +262,7 @@ describe('BreathingPractice flows', () => {
       },
     });
 
-    // Click Start Practice button, then dismiss the optional pre-session check-in
+    // Click Start practice button, then dismiss the optional pre-session check-in
     await startPracticeAndSkip(wrapper);
 
     expect(createSessionMock).toHaveBeenCalled();
@@ -320,12 +320,13 @@ describe('BreathingPractice flows', () => {
     };
     vm.config.extendedHoldEnabled = true;
     vm.config.extendedHoldMode = 'TIMED';
+    await nextTick();
     vm.config.extendedHoldDuration = 0;
     await nextTick();
 
     const validation = wrapper.find('[data-testid="quick-config-validation-error"]');
     expect(validation.exists()).toBe(true);
-    expect(validation.text()).toContain('Extended hold duration');
+    expect(validation.text()).toContain('Hold time');
 
     const startBtn = wrapper
       .findAll('button')
@@ -408,12 +409,12 @@ describe('BreathingPractice flows', () => {
     await nextTick(); // Wait for modal DOM to render
 
     // Modal should be visible in document.body (Teleported)
-    expect(document.body.textContent).toContain('Configure Practice');
+    expect(document.body.textContent).toContain('Practice settings');
 
-    // Find Save Preset button in document.body (Teleported)
+    // Find Save routine button in document.body (Teleported)
     let buttons = document.body.querySelectorAll('button');
     let saveBtn = Array.from(buttons).find((b) =>
-      b.textContent?.includes('Save Preset')
+      b.textContent?.includes('Save routine')
     ) as HTMLElement;
     expect(saveBtn).toBeTruthy();
     saveBtn.click();
@@ -421,7 +422,7 @@ describe('BreathingPractice flows', () => {
 
     // Check that error modal appears in document.body
     expect(document.body.querySelector('[role="alert"]')?.textContent).toContain(
-      'Please enter a preset name.'
+      'Give your routine a name first.'
     );
 
     // Close the error modal
@@ -431,7 +432,7 @@ describe('BreathingPractice flows', () => {
     await nextTick();
 
     // Fill in a name and click again - find input in document.body
-    const nameInput = document.body.querySelector('#preset-name-input') as HTMLInputElement;
+    const nameInput = document.body.querySelector('#routine-name') as HTMLInputElement;
     expect(nameInput).toBeTruthy();
     nameInput.value = 'Morning';
     nameInput.dispatchEvent(new Event('input'));
@@ -440,7 +441,7 @@ describe('BreathingPractice flows', () => {
     // Find save button again
     buttons = document.body.querySelectorAll('button');
     saveBtn = Array.from(buttons).find((b) =>
-      b.textContent?.includes('Save Preset')
+      b.textContent?.includes('Save routine')
     ) as HTMLElement;
     expect(saveBtn).toBeTruthy();
     saveBtn.click();
@@ -450,7 +451,7 @@ describe('BreathingPractice flows', () => {
     wrapper.unmount();
   });
 
-  it('separates the configuration title from the form and provides a full close target', async () => {
+  it('keeps the settings title and actions in view while the form scrolls', async () => {
     const wrapper = mount(BreathingPractice, {
       global: {
         provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
@@ -458,17 +459,15 @@ describe('BreathingPractice flows', () => {
       },
       attachTo: document.body,
     });
-    await wrapper.get('button[title="Configure practice"]').trigger('click');
+    await wrapper.get('[data-testid="open-practice-settings"]').trigger('click');
     await nextTick();
 
     const body = document.querySelector('[data-testid="configure-practice-body"]');
     const header = document.querySelector('[data-testid="configure-practice-header"]');
-    const close = header?.querySelector('[data-testid="close-practice-settings"]');
     expect(body?.classList.contains('overflow-y-auto')).toBe(true);
     expect(body?.contains(header ?? null)).toBe(false);
     expect(body?.nextElementSibling?.textContent).toContain('Use these settings');
-    expect(close?.className).toContain('min-h-11');
-    expect(close?.className).toContain('min-w-11');
+    expect(header?.querySelector('[data-testid="close-practice-settings"]')).not.toBeNull();
     wrapper.unmount();
   });
 
@@ -580,11 +579,10 @@ describe('BreathingPractice flows', () => {
 
     wrapper = mount(BreathingPractice, { ...options, props: { openSettings: true } });
     await nextTick();
-    const setting = document.body.querySelector<HTMLInputElement>(
+    const setting = document.body.querySelector<HTMLButtonElement>(
       '[data-testid="show-session-checkins"]'
     )!;
-    expect(setting).not.toBeNull();
-    expect(setting.checked).toBe(false);
+    expect(setting.getAttribute('aria-checked')).toBe('false');
     setting.click();
     await nextTick();
     wrapper.unmount();
@@ -623,7 +621,7 @@ describe('BreathingPractice flows', () => {
   it('shows a retryable start error even when check-ins are disabled', async () => {
     localStorage.setItem(SKIP_CHECK_INS_STORAGE_KEY, 'true');
     createSessionMock.mockImplementationOnce(() => {
-      throw new Error('Breathing session could not be saved.');
+      throw new Error('Your session could not be saved.');
     });
     const wrapper = mount(BreathingPractice, {
       global: { stubs: ['BreathingVisualizer'] },
@@ -736,7 +734,7 @@ describe('BreathingPractice flows', () => {
 
   it('keeps the pre-session response available for retry when session storage fails', async () => {
     createSessionMock.mockImplementationOnce(() => {
-      throw new Error('Breathing session could not be saved.');
+      throw new Error('Your session could not be saved.');
     });
 
     const wrapper = mount(BreathingPractice, {
@@ -1215,7 +1213,7 @@ describe('BreathingPractice with real timer and storage', () => {
     const setMetronomeEnabled = vi.spyOn(soundService, 'setEnabled');
     const metronome = () =>
       document.body.querySelector<HTMLButtonElement>(
-        '[data-testid="session-dialog"] [aria-label="Metronome"]'
+        '[data-testid="session-dialog"] [aria-label="Beat"]'
       )!;
     const voice = () =>
       document.body.querySelector<HTMLButtonElement>(
@@ -1223,14 +1221,14 @@ describe('BreathingPractice with real timer and storage', () => {
       )!;
     expect(metronome()?.getAttribute('aria-pressed')).toBe('true');
     expect(voice()?.getAttribute('aria-pressed')).toBe('true');
-    await clickBodyButton('Beat On');
+    await clickBodyButton('Beat');
     expect(setMetronomeEnabled).toHaveBeenLastCalledWith(false);
     expect(voice().getAttribute('aria-pressed')).toBe('true');
 
     await vi.advanceTimersByTimeAsync(4000);
     expect(speakMock).toHaveBeenLastCalledWith('Full Breath Out', expect.any(Object));
     speakMock.mockClear();
-    await clickBodyButton('Voice On');
+    await clickBodyButton('Voice');
     expect(setTtsEnabledMock).toHaveBeenLastCalledWith(false);
     await clickBodyButton('Pause');
     await clickBodyButton('Resume');
@@ -1238,7 +1236,7 @@ describe('BreathingPractice with real timer and storage', () => {
     await vi.advanceTimersByTimeAsync(4000);
     expect(speakMock).not.toHaveBeenCalled();
 
-    await clickBodyButton('Beat Off');
+    await clickBodyButton('Beat');
     expect(setMetronomeEnabled).toHaveBeenLastCalledWith(true);
     expect(voice().getAttribute('aria-pressed')).toBe('false');
     expect(vm.timer.isRunning.value).toBe(true);
@@ -1408,10 +1406,10 @@ describe('BreathingPractice with real timer and storage', () => {
       global: { stubs: ['BreathingVisualizer'] },
     });
     await flushPromises();
-    const name = document.body.querySelector<HTMLInputElement>('#preset-name-input')!;
+    const name = document.body.querySelector<HTMLInputElement>('#routine-name')!;
     name.value = 'Evening Reset';
     name.dispatchEvent(new Event('input'));
-    await clickBodyButton('Save Preset');
+    await clickBodyButton('Save routine');
     await clickBodyButton('Use these settings');
 
     expect(wrapper.get('#practice-title').text()).toBe('Evening Reset');

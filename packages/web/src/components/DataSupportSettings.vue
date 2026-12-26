@@ -8,15 +8,9 @@
         them.
       </p>
       <p v-if="lastExport" class="text-sm text-secondary">Last export on this device · {{ lastExport }}</p>
-      <label class="flex gap-3 items-center min-h-11 mb-2 cursor-pointer text-sm text-primary">
-        <input
-          type="checkbox"
-          class="size-5 shrink-0 accent-sage"
-          :checked="reminderEnabled"
-          @change="toggleBackupReminder"
-        />
+      <SwitchRow class="mb-2" :model-value="reminderEnabled" @update:model-value="setReminder">
         Remind me in Practice after a week without an export
-      </label>
+      </SwitchRow>
       <p v-if="reminderError" class="text-sm text-danger" role="alert">
         Could not save the backup reminder on this device.
       </p>
@@ -31,7 +25,7 @@
           Export backup
         </button>
         <label
-          class="btn-secondary inline-flex min-h-11 items-center cursor-pointer focus-within:outline-2 focus-within:outline-offset-4 focus-within:outline-sage"
+          class="btn-secondary min-h-11 cursor-pointer focus-within:outline-2 focus-within:outline-offset-4 focus-within:outline-sage"
         >
           Restore backup
           <input
@@ -103,10 +97,7 @@
     <section v-if="selfDistributed" class="help-card" aria-labelledby="updates-title">
       <h4 class="help-card-title" id="updates-title">App updates</h4>
       <p class="text-sm text-secondary">{{ AppConfig.appName }} {{ AppConfig.version }}</p>
-      <label class="flex items-center gap-3 min-h-11 cursor-pointer">
-        <input type="checkbox" class="size-5 shrink-0 accent-sage" :checked="enabled" @change="toggleAutoUpdates" />
-        Check for updates automatically
-      </label>
+      <SwitchRow :model-value="enabled" @update:model-value="setEnabled">Check for updates automatically</SwitchRow>
       <p class="text-sm text-muted">
         When enabled, Practice checks GitHub once a day. Your journal and pulse data stay on this device.
       </p>
@@ -133,10 +124,10 @@
     </section>
 
     <section class="help-card" aria-labelledby="privacy-wellness-title">
-      <h4 id="privacy-wellness-title" class="help-card-title">Privacy &amp; Wellness</h4>
+      <h4 id="privacy-wellness-title" class="help-card-title">Privacy and wellness</h4>
       <p class="text-sm text-secondary">
-        Sessions, presets, preferences, and optional pulse readings stay on this device. Breath in Flow has no accounts,
-        cloud sync, analytics, or ads.
+        Sessions, routines, preferences, and optional pulse readings stay on this device. Breath in Flow has no
+        accounts, cloud sync, tracking, or ads.
       </p>
       <a
         :href="privacyPolicyUrl"
@@ -155,7 +146,7 @@
     </section>
 
     <section class="help-card" aria-labelledby="reset-data-title">
-      <h4 id="reset-data-title" class="help-card-title">Reset &amp; Erase Data</h4>
+      <h4 id="reset-data-title" class="help-card-title">Erase your data</h4>
       <button
         type="button"
         data-testid="erase-all-data"
@@ -191,8 +182,8 @@
         <FlowIcon name="trash" class="confirm-icon text-danger" />
         <h2 id="erase-confirm-title" class="text-xl font-bold text-primary">Erase all local data?</h2>
         <p id="erase-confirm-description" class="mt-2 text-sm text-muted">
-          This permanently removes all sessions, presets, pulse variability readings, assessments, and saved preferences
-          on this device. You can keep a copy by exporting a backup before you erase.
+          This permanently removes all sessions, routines, pulse readings, assessments, and saved preferences on this
+          device. You can keep a copy by exporting a backup before you erase.
         </p>
         <div class="flow-actions">
           <button
@@ -260,10 +251,7 @@
         <div data-testid="backup-preview" class="mt-4 rounded-xl bg-surface-inset p-3 text-sm text-secondary">
           <p>Exported {{ formattedExportedAt }}</p>
           <ul class="mt-2 space-y-1">
-            <li>{{ previewCounts.sessions }} sessions</li>
-            <li>{{ previewCounts.measurements }} measurements</li>
-            <li>{{ previewCounts.configs }} presets</li>
-            <li>{{ previewCounts.assessments }} assessments</li>
+            <li v-for="line in backupContents" :key="line">{{ line }}</li>
           </ul>
         </div>
 
@@ -294,6 +282,7 @@
 
 <script setup lang="ts">
 import ReminderSettings from './ReminderSettings.vue';
+import SwitchRow from './SwitchRow.vue';
 import { useBackupReminder, clearBackupReminder } from '@/composables/useBackupReminder';
 import { cancelReminders } from '@/services/reminders';
 import FlowIcon from './FlowIcon.vue';
@@ -338,20 +327,6 @@ const selectedGoalLabel = computed(
 
 const goalFieldsetRef = ref<HTMLElement | null>(null);
 const goalError = ref('');
-
-function toggleBackupReminder(event: Event) {
-  const input = event.target as HTMLInputElement;
-  if (!setReminder(input.checked)) {
-    input.checked = reminderEnabled.value;
-  }
-}
-
-function toggleAutoUpdates(event: Event) {
-  const input = event.target as HTMLInputElement;
-  if (!setEnabled(input.checked)) {
-    input.checked = enabled.value;
-  }
-}
 
 function chooseGoal(goal: UserGoal) {
   if (setGoal(goal)) {
@@ -406,14 +381,15 @@ useModalIsolation(confirmDialogRef, confirmOpen, {
   onEscape: () => cancelRestore(),
 });
 
-const previewCounts = computed(() => {
+const backupContents = computed(() => {
   const data = pendingRestore.value?.data;
-  return {
-    sessions: data?.sessions.length ?? 0,
-    measurements: data?.measurements.length ?? 0,
-    configs: data?.configs.length ?? 0,
-    assessments: data?.assessments.length ?? 0,
-  };
+  const counts = [
+    ['session', data?.sessions.length ?? 0],
+    ['pulse reading', data?.measurements.length ?? 0],
+    ['routine', data?.configs.length ?? 0],
+    ['assessment', data?.assessments.length ?? 0],
+  ] as const;
+  return counts.map(([name, count]) => `${count} ${name}${count === 1 ? '' : 's'}`);
 });
 
 const formattedExportedAt = computed(() => {

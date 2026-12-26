@@ -79,7 +79,6 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   overflow-wrap: anywhere;
 }
 .flow-confirm :is(h2, h3),
-.help-modal #help-dialog-title,
 .flow-heading {
   font: 400 clamp(1.65rem, 4vw, 2rem)/1.14 var(--display);
   letter-spacing: -0.035em;
@@ -169,14 +168,9 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   background: var(--surface-card);
   border-radius: 1rem;
 }
-.section-title,
-.help-modal .help-section-title {
+.section-title {
   font: 400 1.5rem/1.2 var(--display);
   letter-spacing: -0.03em;
-}
-.help-modal .help-section-icon {
-  color: var(--fir);
-  background: #deeadf;
 }
 @media (max-width: 639px), (max-height: 31rem) {
   .settings-overlay {
@@ -248,31 +242,16 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   border: 0;
   gap: 0.5rem;
 }
-.flow-paper .text-white {
-  color: var(--text-primary);
-}
 @media (hover: hover) {
   .flow-paper .routine-card:hover {
     border-color: var(--line-strong);
   }
 }
-.flow-paper
-  :is(
-    .page-title,
-    .journal h2,
-    #goal-onboarding-title,
-    #configure-practice-title,
-    #feeling-checkin-title,
-    .flow-title
-  ) {
-  font: 400 clamp(1.85rem, 5vw, 2.75rem)/1.1 var(--display);
-  letter-spacing: -0.045em;
-}
 .flow-kicker {
-  font-size: 0.69rem;
+  font-size: 0.75rem;
   font-weight: 650;
   text-transform: uppercase;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.13em;
   color: #94542f;
 }
 .flow-paper [data-testid='goal-onboarding-card'] {
@@ -424,9 +403,7 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
 .practice-extras {
   margin-top: 0.55rem;
 }
-.practice-extras .btn-ghost,
-.pulse-invite button,
-.journal .btn-secondary {
+.pulse-invite button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -469,16 +446,12 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   max-width: 46rem;
   margin: auto;
 }
-.journal-title,
 .journal-week {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.65rem;
   flex-wrap: wrap;
-}
-.journal-title {
-  margin: 0.4rem 0;
 }
 .journal .empty-state {
   margin-top: 1.25rem;
@@ -984,12 +957,6 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   width: 100%;
   border-radius: 99px;
 }
-:is(.release-controls, .set-break) .btn-action {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.6rem;
-}
 .set-break .btn-success .flow-icon {
   width: 1.1rem;
   height: 1.1rem;
@@ -1205,20 +1172,51 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
 .practice-settings {
   border-radius: 1.6rem;
 }
-.practice-settings #configure-practice-title {
-  font-size: 1.65rem;
+.dialog-header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.25rem 0.5rem 0.25rem 1rem;
+  background: var(--surface-card);
 }
-.practice-settings .settings-icon {
-  color: var(--fir);
-  background: #deeadf;
+@media (min-width: 640px) and (min-height: 31rem) {
+  .dialog-header {
+    padding: 0.5rem 1rem 0.5rem 1.5rem;
+  }
+}
+.dialog-close {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--text-muted);
+}
+@media (hover: hover) {
+  .dialog-close:hover {
+    background: var(--surface-raised);
+    color: var(--text-primary);
+  }
 }
 .settings-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1.75rem;
 }
-.practice-settings .flow-title {
-  font-size: 2rem;
+.settings-section {
+  gap: 1.75rem 2.5rem;
+  margin-top: 1.75rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--line-subtle);
+}
+.settings-section .section-title {
+  margin-bottom: 0.5rem;
+}
+.settings-note {
+  margin: -0.25rem 0 0.9rem;
+  color: var(--text-muted);
+  font-size: 0.875rem;
 }
 .timing-panel {
   min-width: 0;
@@ -1267,18 +1265,42 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   margin: 0.65rem 0 1.15rem;
   font-size: 0.8rem;
 }
-.timing-steps {
+.field-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 138px), 1fr));
   gap: 0.8rem;
 }
+.field-grid + .switch-row {
+  margin-top: 0.8rem;
+}
 .timing-steps > div:last-child {
   grid-column: 1/-1;
 }
-.timing-steps .form-label {
-  font-size: 0.81rem;
+.practice-settings .form-label {
+  font-size: 0.8125rem;
   letter-spacing: 0;
   margin-bottom: 0.3rem;
+}
+.step-hint {
+  margin-top: 0.35rem;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+/* A choice with a button to hear it. */
+.try-row {
+  display: flex;
+  gap: 0.5rem;
+}
+.try-row .form-select {
+  flex: 1;
+  min-width: 0;
+}
+.try-row button {
+  flex-shrink: 0;
+}
+.try-row svg {
+  width: 1.1rem;
 }
 .step-control {
   display: flex;
@@ -1322,14 +1344,18 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   --text-muted: #b8cfc4;
   --accent-sage: #b1c8b5;
   --line-strong: #d9ffe44d;
+  --surface-page: #0b2929;
   --surface-inset: #163b38;
   --select-arrow: var(--arrow-on-dark);
   --surface-raised: #204640;
   --text-danger: #ffb9a6;
   scroll-margin: 1rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
   align-self: start;
   min-width: 0;
-  background: #0b2929;
+  background: var(--surface-page);
   color: var(--paper);
   padding: 1.15rem;
   border-radius: 1.4rem;
@@ -1342,9 +1368,9 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   background:
     linear-gradient(#0628256b, #06282544),
     url('./assets/ripples.webp') center/cover;
-  margin: -1.15rem -1.15rem 0.6rem;
-  font: 400 2rem/1 var(--display);
-  letter-spacing: -0.04em;
+  margin: -1.15rem -1.15rem 0;
+  font: 400 1.5rem/1.2 var(--display);
+  letter-spacing: -0.03em;
   text-shadow: 0 1px 6px #0c2626;
 }
 .audio-panel .btn-secondary {
@@ -1358,7 +1384,7 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
 }
 .audio-panel .preview-button {
   border-radius: 5rem;
-  margin-top: 1rem;
+  margin-top: 0.25rem;
   display: flex;
   width: 100%;
   align-items: center;
@@ -1384,20 +1410,9 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   font-variant-numeric: tabular-nums;
   color: #7a421e;
 }
-.advanced-settings {
-  border-top: 1px solid var(--line-subtle);
-  padding-top: 1.25rem;
-  margin-top: 1.75rem;
-}
-.practice-settings .configuration-summary {
-  margin: 1.5rem 0 1rem;
-}
 @media (max-width: 840px) {
   .settings-grid {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .sound-theme-selector > div {
-    flex-direction: row;
   }
   .audio-panel {
     padding: 1rem;
@@ -1414,12 +1429,9 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
     gap: 0.2rem;
     grid-column: 1/-1;
   }
-  .step-control {
+  .timing-steps .step-control {
     width: 9.25rem;
     flex-shrink: 0;
-  }
-  .practice-settings .settings-icon {
-    display: none;
   }
 }
 
@@ -1437,7 +1449,7 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
 .feeling-art.dusk {
   background-image: url('./assets/alpine-dusk.webp');
 }
-.feeling-card #feeling-checkin-title {
+.feeling-card .page-title {
   text-align: center;
   margin: 0.75rem auto 1.25rem;
   font-size: clamp(1.8rem, 7vw, 2.5rem);
@@ -1501,7 +1513,7 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   .feeling-art {
     display: none;
   }
-  .feeling-card #feeling-checkin-title {
+  .feeling-card .page-title {
     margin-top: 0;
   }
 }
@@ -1527,7 +1539,7 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   .feeling-card .checkin-scroll {
     padding: 1rem 1.5rem;
   }
-  .feeling-card #feeling-checkin-title {
+  .feeling-card .page-title {
     font-size: 1.5rem;
     margin-bottom: 0.65rem;
   }
@@ -1611,14 +1623,8 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   letter-spacing: 0;
 }
 .back-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
   margin: -0.35rem 0 0.75rem;
   padding-inline: 0;
-}
-.analytics .page-title {
-  margin: 0.4rem 0 1.25rem;
 }
 .analytics-range {
   display: flex;
@@ -1890,33 +1896,6 @@ html[data-surface='light']::-webkit-scrollbar-thumb {
   text-wrap: balance;
 }
 
-.guide-settings {
-  margin-top: 1.5rem;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.65rem 1.5rem;
-  align-items: center;
-  font-size: 0.9rem;
-  font-weight: 550;
-}
-.guide-settings label {
-  min-width: 0;
-}
-.guide-settings label:first-child {
-  flex: 1 1 13rem;
-}
-.guide-settings label:has(input) {
-  display: flex;
-  gap: 0.6rem;
-  align-items: center;
-  min-height: 44px;
-  cursor: pointer;
-}
-.guide-settings input {
-  width: 1.15rem;
-  height: 1.15rem;
-  accent-color: var(--fir);
-}
 .guided-session.scene-moon {
   background:
     url('./assets/sky.webp') center / cover,

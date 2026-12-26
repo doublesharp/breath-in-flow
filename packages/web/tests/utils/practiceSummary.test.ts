@@ -74,13 +74,13 @@ describe('getPracticeSummary', () => {
           targetSets: 1,
         })
       )
-    ).toEqual({ duration: '1m 28s', detail: '8 reps · 1 set' });
+    ).toEqual({ duration: '1m 28s', detail: '8 breaths · 1 set' });
   });
 
   it('labels an unlimited routine per set with manual rests', () => {
     expect(getPracticeSummary(config())).toEqual({
       duration: '32s / set',
-      detail: '4 reps · Open-ended · rests at your pace',
+      detail: '4 breaths · Open-ended · rests at your pace',
     });
   });
 
@@ -100,7 +100,7 @@ describe('getPracticeSummary', () => {
           secondExtendedHoldDuration: 20,
         })
       )
-    ).toEqual({ duration: '46s', detail: '1 rep · 1 set' });
+    ).toEqual({ duration: '46s', detail: '1 breath · 1 set' });
   });
 
   it('includes the recovery inhale for an exhale hold followed by an inhale hold', () => {
@@ -119,7 +119,7 @@ describe('getPracticeSummary', () => {
           secondExtendedHoldDuration: 20,
         })
       )
-    ).toEqual({ duration: '42s', detail: '1 rep · 1 set' });
+    ).toEqual({ duration: '42s', detail: '1 breath · 1 set' });
   });
 
   it('marks tolerance holds as additional time while retaining scheduled preparation', () => {
@@ -139,20 +139,20 @@ describe('getPracticeSummary', () => {
       )
     ).toEqual({
       duration: '1m 12s+',
-      detail: '1 rep · 2 sets · rests at your pace · holds at your pace',
+      detail: '1 breath · 2 sets · rests at your pace · holds at your pace',
     });
   });
 
   it('counts scheduled rests only between finite sets', () => {
     expect(
       getPracticeSummary(config({ repetitions: 1, targetSets: 3, restBetweenSetsSeconds: 7 }))
-    ).toEqual({ duration: '38s', detail: '1 rep · 3 sets' });
+    ).toEqual({ duration: '38s', detail: '1 breath · 3 sets' });
   });
 
   it('labels unscheduled rests between finite sets', () => {
     expect(getPracticeSummary(config({ repetitions: 1, targetSets: 3 }))).toEqual({
       duration: '24s',
-      detail: '1 rep · 3 sets · rests at your pace',
+      detail: '1 breath · 3 sets · rests at your pace',
     });
   });
 
@@ -161,7 +161,7 @@ describe('getPracticeSummary', () => {
       getPracticeSummary(
         config({ inhaleTime: 1.25, exhaleTime: 2.5, repetitions: 1, targetSets: 1 })
       )
-    ).toEqual({ duration: '3.75s', detail: '1 rep · 1 set' });
+    ).toEqual({ duration: '3.75s', detail: '1 breath · 1 set' });
   });
 
   it('carries rounded fractional seconds into the next minute', () => {
@@ -169,7 +169,7 @@ describe('getPracticeSummary', () => {
       getPracticeSummary(
         config({ inhaleTime: 29.9995, exhaleTime: 30, repetitions: 1, targetSets: 1 })
       )
-    ).toEqual({ duration: '1m', detail: '1 rep · 1 set' });
+    ).toEqual({ duration: '1m', detail: '1 breath · 1 set' });
   });
 
   it('formats fractional seconds cleanly after splitting out minutes', () => {
@@ -177,7 +177,7 @@ describe('getPracticeSummary', () => {
       getPracticeSummary(
         config({ inhaleTime: 32.1, exhaleTime: 32.1, repetitions: 1, targetSets: 1 })
       )
-    ).toEqual({ duration: '1m 4.2s', detail: '1 rep · 1 set' });
+    ).toEqual({ duration: '1m 4.2s', detail: '1 breath · 1 set' });
   });
 
   it('prepares independently for two inhale holds', () => {
@@ -196,7 +196,7 @@ describe('getPracticeSummary', () => {
           secondExtendedHoldDuration: 20,
         })
       )
-    ).toEqual({ duration: '46s', detail: '1 rep · 1 set' });
+    ).toEqual({ duration: '46s', detail: '1 breath · 1 set' });
   });
 
   it('does not add preparation between two exhale holds', () => {
@@ -215,7 +215,7 @@ describe('getPracticeSummary', () => {
           secondExtendedHoldDuration: 20,
         })
       )
-    ).toEqual({ duration: '38s', detail: '1 rep · 1 set' });
+    ).toEqual({ duration: '38s', detail: '1 breath · 1 set' });
   });
 
   it('recognizes a tolerance-mode second hold', () => {
@@ -233,7 +233,7 @@ describe('getPracticeSummary', () => {
           secondExtendedHoldMode: 'TOLERANCE',
         })
       )
-    ).toEqual({ duration: '22s+', detail: '1 rep · 1 set · holds at your pace' });
+    ).toEqual({ duration: '22s+', detail: '1 breath · 1 set · holds at your pace' });
   });
 
   it('ignores both hold settings when the first hold is disabled', () => {
@@ -251,7 +251,7 @@ describe('getPracticeSummary', () => {
           secondExtendedHoldDuration: 20,
         })
       )
-    ).toEqual({ duration: '8s', detail: '1 rep · 1 set' });
+    ).toEqual({ duration: '8s', detail: '1 breath · 1 set' });
   });
 
   it('ignores second hold settings when the second hold is disabled', () => {
@@ -269,7 +269,7 @@ describe('getPracticeSummary', () => {
           secondExtendedHoldMode: 'TOLERANCE',
         })
       )
-    ).toEqual({ duration: '18s', detail: '1 rep · 1 set' });
+    ).toEqual({ duration: '18s', detail: '1 breath · 1 set' });
   });
 
   it('returns null for invalid configuration data', () => {

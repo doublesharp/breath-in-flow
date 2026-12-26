@@ -47,7 +47,7 @@ export function getPracticeSummary(config: BreathingConfig): PracticeSummary | n
   }`;
 
   const detailParts = [
-    `${parsed.repetitions} ${parsed.repetitions === 1 ? 'rep' : 'reps'}`,
+    `${parsed.repetitions} ${parsed.repetitions === 1 ? 'breath' : 'breaths'}`,
     openEnded ? 'Open-ended' : `${parsed.targetSets} ${parsed.targetSets === 1 ? 'set' : 'sets'}`,
   ];
   if ((openEnded || parsed.targetSets > 1) && parsed.restBetweenSetsSeconds === 0) {

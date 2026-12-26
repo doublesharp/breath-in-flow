@@ -173,15 +173,15 @@ export const guidedPresets: GuidedPreset[] = [
       ],
       steps: [
         'Seal your lips around the trainer mouthpiece if you are using one.',
-        'Follow the inhale, short hold, exhale, and short hold prompts; that full sequence is one repetition.',
+        'Follow the cues to inhale, hold briefly, exhale, and hold briefly. That is one breath.',
         'Keep your neck and shoulders relaxed. End the set if your technique becomes forced.',
         'Use the rest countdown to recover before the next set.',
       ],
       progression: {
         endurance:
-          'Use lighter resistance and add comfortable repetitions or sets gradually while keeping every breath controlled.',
+          'Use lighter resistance and gradually add comfortable breaths or sets, keeping every breath controlled.',
         strengthening:
-          'Use higher resistance only within device or professional guidance, with fewer deliberate repetitions and more recovery.',
+          'Use higher resistance only within device or professional guidance, with fewer deliberate breaths and more recovery.',
       },
       precautions: [
         'Stop for dizziness, faintness, chest pain, unusual shortness of breath, or loss of controlled technique.',

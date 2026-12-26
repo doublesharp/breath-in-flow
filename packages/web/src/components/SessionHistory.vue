@@ -40,9 +40,8 @@
       @repeat="emit('repeat', $event)"
     />
 
-    <p v-if="sessions.length" class="flow-kicker">Last seven days</p>
-    <div class="journal-title">
-      <h2 ref="titleRef" tabindex="-1">Journal</h2>
+    <div class="page-heading">
+      <h2 ref="titleRef" class="page-title" tabindex="-1">Journal</h2>
       <button v-if="sessions.length" type="button" class="btn-secondary" @click="emit('analytics')">
         <FlowIcon name="chart-spline" /> Analytics
       </button>
@@ -55,7 +54,9 @@
       <button type="button" class="btn-primary" @click="emit('practice')">Start a practice</button>
     </section>
     <template v-else>
-      <p class="text-secondary">{{ weekCount }} {{ weekCount === 1 ? 'session' : 'sessions' }} completed</p>
+      <p class="text-secondary">
+        {{ weekCount }} {{ weekCount === 1 ? 'session' : 'sessions' }} in the last seven days
+      </p>
       <ol class="journal-week" aria-label="Days practiced">
         <li v-for="day in week" :key="day.date" :class="{ practiced: day.count }">
           <span>{{ day.label }}</span

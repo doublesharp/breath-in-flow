@@ -143,11 +143,11 @@ describe('pulse variability component persistence integration', () => {
 
     await wrapper
       .findAll('button')
-      .find((button) => button.text() === 'Calculate Result')!
+      .find((button) => button.text() === 'See your result')!
       .trigger('click');
     await wrapper
       .findAll('button')
-      .find((button) => button.text() === 'Save as Routine')!
+      .find((button) => button.text() === 'Save as routine')!
       .trigger('click');
     await vi.waitFor(() => {
       expect(wrapper.emitted('complete'), wrapper.text()).toHaveLength(1);

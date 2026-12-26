@@ -189,7 +189,7 @@
                 tabindex="-1"
                 aria-live="polite"
               >
-                Rate Your Trials
+                Rate your trials
               </h2>
               <p class="mt-2 text-secondary">Rate how comfortable each pace felt. Everything else is optional.</p>
             </header>
@@ -346,7 +346,7 @@
                 tabindex="-1"
                 aria-live="polite"
               >
-                Suggested Rate
+                Suggested rate
               </h2>
               <p data-testid="selected-rate" class="mt-4 text-5xl font-semibold tracking-tight text-primary">
                 {{ selectedRate
@@ -398,7 +398,7 @@
           :aria-busy="isAssessmentStartPending"
           @click="startAssessment"
         >
-          Start Assessment
+          Start assessment
         </button>
         <button v-else-if="isPacedPhase && canPause" class="btn-primary" @click="togglePause">
           {{ isPaused ? 'Resume' : 'Pause' }}
@@ -409,10 +409,10 @@
           :disabled="!allTrialsRated"
           @click="calculateResult"
         >
-          Calculate Result
+          See your result
         </button>
         <button v-else-if="phase === 'RESULT'" class="btn-primary" :disabled="isSavingResult" @click="saveResult">
-          Save as Routine
+          Save as routine
         </button>
       </div>
     </div>
@@ -439,8 +439,8 @@
           }}
         </p>
         <div class="flow-actions">
-          <button ref="cancelSafeActionRef" class="btn-secondary" @click="showCancelConfirm = false">Keep Going</button>
-          <button class="btn-danger" @click="confirmCancel">End Assessment</button>
+          <button ref="cancelSafeActionRef" class="btn-secondary" @click="showCancelConfirm = false">Keep going</button>
+          <button class="btn-danger" @click="confirmCancel">End assessment</button>
         </div>
       </div>
     </div>
@@ -699,7 +699,7 @@ function describeRhythm({ inhaleTime, exhaleTime }: { inhaleTime: number; exhale
 
 const phaseHeaderText = computed(() => {
   if (phase.value === 'WARMUP') return 'Warm-up';
-  if (phase.value === 'TRIAL_REST') return 'Rest Quietly';
+  if (phase.value === 'TRIAL_REST') return 'Rest quietly';
   return `Trial ${currentTrialIndex.value + 1} of ${trials.value.length}`;
 });
 const phaseDetailText = computed(() => {

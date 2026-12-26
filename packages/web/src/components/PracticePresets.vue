@@ -13,11 +13,9 @@
       >
         <div class="flow-confirm flow-paper animate-scale-in">
           <FlowIcon name="trash" class="confirm-icon text-danger" />
-          <h3 id="delete-preset-title" class="text-xl font-bold text-primary mb-2">Delete Configuration?</h3>
-          <p class="text-secondary mb-6">
-            Are you sure you want to delete "{{ configToDelete?.name }}"? This action cannot be undone.
-          </p>
-          <p v-if="deleteError" role="alert" class="mb-4 text-sm text-danger">{{ deleteError }}</p>
+          <h3 id="delete-preset-title">Delete “{{ configToDelete?.name }}”?</h3>
+          <p class="text-secondary">This can’t be undone. Sessions you’ve practiced stay in your Journal.</p>
+          <p v-if="deleteError" role="alert" class="mt-3 text-sm text-danger">{{ deleteError }}</p>
           <div class="flow-actions">
             <button @click="cancelDelete" class="btn-secondary">Cancel</button>
             <button @click="confirmDelete" class="btn-danger">Delete</button>
@@ -26,32 +24,20 @@
       </div>
     </Teleport>
 
-    <header class="library-heading">
-      <div>
-        <p class="eyebrow">Routine library</p>
-        <h2 class="page-title">Breathing routines</h2>
-        <p class="muted-copy mt-2">Star a routine to pin it to Practice.</p>
+    <header>
+      <div class="page-heading">
+        <h2 class="page-title">Routines</h2>
+        <button data-testid="create-preset" class="btn-secondary" @click="emit('createConfig')">
+          <FlowIcon name="plus" />New routine
+        </button>
       </div>
-      <button data-testid="create-preset" class="btn-secondary" @click="emit('createConfig')">
-        <span aria-hidden="true" class="mr-2">+</span>Create preset
-      </button>
+      <p class="text-secondary">Star a routine to pin it to Practice.</p>
     </header>
 
     <div class="library-search-row">
       <div class="library-search">
-        <svg
-          aria-hidden="true"
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-        >
-          <circle cx="10.5" cy="10.5" r="6.5" />
-          <path d="m16 16 4.5 4.5" />
-        </svg>
-        <label for="preset-search" class="sr-only">Search presets</label>
+        <FlowIcon name="search" />
+        <label for="preset-search" class="sr-only">Search routines</label>
         <input
           id="preset-search"
           ref="searchInput"
@@ -61,17 +47,7 @@
           autocomplete="off"
         />
         <button v-if="search" aria-label="Clear search" class="search-clear" @click="clearSearch">
-          <svg
-            aria-hidden="true"
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-          >
-            <path d="m6 6 12 12M6 18 18 6" />
-          </svg>
+          <FlowIcon name="x" />
         </button>
       </div>
       <p data-testid="search-results" role="status" class="text-sm muted-copy whitespace-nowrap">
@@ -82,12 +58,12 @@
     <p v-if="saveError" class="text-danger" role="alert">{{ saveError }}</p>
     <section v-if="!query || filteredConfigs.length" aria-labelledby="saved-presets-heading">
       <div class="section-heading">
-        <h3 id="saved-presets-heading">Saved Presets</h3>
+        <h3 id="saved-presets-heading">Your routines</h3>
         <span class="section-count">{{ filteredConfigs.length }}</span>
       </div>
       <div v-if="configs.length === 0" class="saved-empty">
-        <p>No saved configurations yet.</p>
-        <p class="muted-copy text-sm">Save your preferred timing from practice settings.</p>
+        <p>None yet</p>
+        <p class="muted-copy text-sm">Choose New routine to set your own rhythm and keep it here.</p>
       </div>
       <div v-else class="routine-grid">
         <article v-for="config in filteredConfigs" :key="config.id" data-testid="saved-routine" class="routine-card">
@@ -100,9 +76,7 @@
           </div>
           <PatternSummary :config="config" compact />
           <div class="routine-actions">
-            <button @click="emit('loadConfig', config)" class="btn-secondary">
-              Load routine <span aria-hidden="true">→</span>
-            </button>
+            <button @click="emit('loadConfig', config)" class="btn-secondary">Use routine</button>
             <button
               type="button"
               :aria-label="'Edit ' + config.name"
@@ -115,7 +89,7 @@
               @click="deleteConfig(config.id!)"
               :aria-label="'Delete ' + config.name"
               class="routine-delete"
-              title="Delete configuration"
+              title="Delete routine"
             >
               <FlowIcon name="trash" />
             </button>
@@ -125,13 +99,13 @@
     </section>
 
     <div v-if="resultCount === 0 && query" class="search-empty">
-      <p class="text-lg">No routines match "{{ search.trim() }}"</p>
+      <p class="text-lg">No routines match “{{ search.trim() }}”</p>
       <p class="muted-copy mt-2">Try a name or a different breathing pattern.</p>
     </div>
 
     <section v-if="presets.length" aria-labelledby="quick-presets-heading">
       <div class="section-heading">
-        <h3 id="quick-presets-heading">Quick Presets</h3>
+        <h3 id="quick-presets-heading">Built-in routines</h3>
         <span class="section-count">{{ presets.length }}</span>
       </div>
       <div class="routine-grid">
@@ -144,7 +118,7 @@
           <PatternSummary :config="preset.config" compact />
           <div class="routine-actions">
             <button :data-testid="'load-' + preset.id" class="btn-secondary" @click="loadPreset(preset)">
-              Use routine <span aria-hidden="true">→</span>
+              Use routine
             </button>
             <button
               v-if="preset.guidance"
@@ -283,7 +257,7 @@ function confirmDelete() {
       if (pinnedIds.value.has(id)) togglePin(id);
     }
   } catch {
-    deleteError.value = 'This preset could not be deleted. Please try again.';
+    deleteError.value = 'This routine could not be deleted. Please try again.';
     return;
   }
   cancelDelete();

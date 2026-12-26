@@ -178,6 +178,15 @@ function buttonWithText(root: Pick<DOMWrapper<Element>, 'findAll'>, label: strin
   return button!;
 }
 
+/** A settings switch, found by its accessible name. */
+function settingSwitch(name: string) {
+  const setting = page
+    .findAll('button[role="switch"]')
+    .find((item) => page.get(`#${item.attributes('aria-labelledby')}`).text() === name);
+  expect(setting, `Missing switch "${name}"`).toBeDefined();
+  return setting!;
+}
+
 describe('BreathingPractice.vue', () => {
   beforeEach(() => {
     window.alert = vi.fn();
@@ -406,7 +415,7 @@ describe('BreathingPractice.vue', () => {
     localStorage.setItem('herb_breathing_last_config', JSON.stringify({ ttsEnabled: true }));
     const wrapper = mount(BreathingPractice, { attachTo: document.body });
     await flushPromises();
-    await wrapper.get('button[title="Configure practice"]').trigger('click');
+    await wrapper.get('[data-testid="open-practice-settings"]').trigger('click');
     await nextTick();
     const voiceOptions = Array.from(document.body.querySelectorAll('option')).filter(
       (option) => option.value.startsWith('kokoro:') || option.value.startsWith('device:')
@@ -423,11 +432,7 @@ describe('BreathingPractice.vue', () => {
     picker.value = 'kokoro:af_bella';
     picker.dispatchEvent(new Event('change', { bubbles: true }));
     await nextTick();
-    const preview = Array.from(document.body.querySelectorAll('button')).find(
-      (button) => button.textContent?.trim() === 'Preview voice'
-    );
-    expect(preview).toBeDefined();
-    preview!.click();
+    await page.get('button[aria-label="Test voice"]').trigger('click');
     expect(setVoiceMock).toHaveBeenLastCalledWith('kokoro:af_bella');
     expect(speakMock).toHaveBeenLastCalledWith('Full Breath In');
   });
@@ -457,22 +462,23 @@ describe('BreathingPractice.vue', () => {
     expect(startMock).toHaveBeenCalled();
   });
 
-  it('exposes named toggle buttons with an updated pressed state', async () => {
+  it('turns each setting on and off with a named switch', async () => {
     mount(BreathingPractice, { props: { openSettings: true }, attachTo: document.body });
     await flushPromises();
-    const settings = page.get(settingsSelector);
 
-    for (const [label, initial] of [
-      ['Enable Extended Hold', false],
-      ['Second Extended Hold', false],
-      ['Metronome', true],
-      ['Voice guidance (TTS)', false],
+    for (const [name, initial] of [
+      ['Hold after each set', false],
+      ['Then a second hold', false],
+      ['Beat', true],
+      ['Voice guidance', false],
+      ['Hide countdown', false],
+      ['Start with a 3-second countdown', false],
+      ['Check-ins', true],
     ] as const) {
-      const toggle = settings.get(`button[type="button"][aria-label="${label}"]`);
-      expect(toggle.attributes('role')).toBeUndefined();
-      expect(toggle.attributes('aria-pressed')).toBe(String(initial));
-      await toggle.trigger('click');
-      expect(toggle.attributes('aria-pressed')).toBe(String(!initial));
+      const setting = settingSwitch(name);
+      expect(setting.attributes('aria-checked')).toBe(String(initial));
+      await setting.trigger('click');
+      expect(setting.attributes('aria-checked')).toBe(String(!initial));
     }
   });
 
@@ -871,7 +877,7 @@ describe('BreathingPractice.vue', () => {
 
     vm.startExercise();
 
-    expect(vm.configValidationError).toContain('Inhale time');
+    expect(vm.configValidationError).toContain('Inhale:');
     expect(createSessionMock).not.toHaveBeenCalled();
     expect(startMock).not.toHaveBeenCalled();
   });
@@ -1079,13 +1085,11 @@ describe('BreathingPractice.vue', () => {
     vm.showConfigModal = true;
     await nextTick();
 
-    const input = document.body.querySelector(
-      'input[name="restBetweenSetsSeconds"]'
-    ) as HTMLInputElement | null;
-    expect(input).not.toBeNull();
-    expect(input?.min).toBe('0');
-    expect(input?.max).toBe('600');
-    expect(document.body.textContent).toContain('0 waits for you to start the next set');
+    const input = page.get('#rest-between-sets');
+    expect(input.attributes()).toMatchObject({ min: '0', max: '600' });
+    expect(page.get(`#${input.attributes('aria-describedby')}`).text()).toBe(
+      '0 waits for you to start the next set.'
+    );
 
     wrapper.unmount();
   });
@@ -1094,10 +1098,10 @@ describe('BreathingPractice.vue', () => {
     mount(BreathingPractice, { props: { openSettings: true }, attachTo: document.body });
     await flushPromises();
 
-    await buttonWithText(page.get(settingsSelector), 'Save Preset').trigger('click');
+    await buttonWithText(page.get(settingsSelector), 'Save routine').trigger('click');
 
     const alert = page.get('[role="alert"]');
-    expect(alert.text()).toContain('Please enter a preset name.');
+    expect(alert.text()).toContain('Give your routine a name first.');
     expect(alert.get('svg').classes()).toContain('text-clay');
     expect(createConfigMock).not.toHaveBeenCalled();
   });
@@ -1115,32 +1119,33 @@ describe('BreathingPractice.vue', () => {
       await flushPromises();
 
       const settings = page.get(settingsSelector);
-      await settings.get('input[aria-label="Preset name"]').setValue('Evening Reset');
-      await buttonWithText(settings, 'Save Preset').trigger('click');
+      await settings.get('#routine-name').setValue('Evening Reset');
+      await buttonWithText(settings, 'Save routine').trigger('click');
       if (operation === 'overwrite') {
         await buttonWithText(
           page.get('[aria-labelledby="overwrite-preset-title"]'),
-          'Overwrite'
+          'Replace'
         ).trigger('click');
       }
 
       expect(save).toHaveBeenCalledOnce();
       const alert = page.get('[role="alert"]');
-      expect(alert.text()).toContain('Your preset could not be saved.');
+      expect(alert.text()).toContain('Your routine could not be saved.');
       expect(alert.get('svg').classes()).toContain('text-danger');
       expect(settings.get('[role="status"]').text()).toBe('');
 
       await buttonWithText(alert, 'OK').trigger('click');
       await nextTick();
-      expect(
-        page.get(settingsSelector).get('input[aria-label="Preset name"]').element
-      ).toHaveProperty('value', 'Evening Reset');
+      expect(page.get(settingsSelector).get('#routine-name').element).toHaveProperty(
+        'value',
+        'Evening Reset'
+      );
     }
   );
 
   it('bounds keyboard edits of fractional rhythms and keeps both holds and total time intact', async () => {
     const wrapper = mount(BreathingPractice, { attachTo: document.body });
-    await wrapper.get('button[title="Configure practice"]').trigger('click');
+    await wrapper.get('[data-testid="open-practice-settings"]').trigger('click');
     const settings = page.get(settingsSelector);
     const inhale = settings.get<HTMLInputElement>('#practice-inhale');
     const exhale = settings.get<HTMLInputElement>('#practice-exhale');
@@ -1165,6 +1170,48 @@ describe('BreathingPractice.vue', () => {
     expect(inhale.element.value).toBe('1');
   });
 
+  it('begins a timed hold at 15 seconds and steps it in fives within its limits', async () => {
+    mount(BreathingPractice, { props: { openSettings: true }, attachTo: document.body });
+    await flushPromises();
+    const settings = page.get(settingsSelector);
+    await settingSwitch('Hold after each set').trigger('click');
+    await settings.get('#extended-hold-mode').setValue('TIMED');
+    const hold = settings.get<HTMLInputElement>('#extended-hold-duration');
+    expect(hold.element.value).toBe('15');
+    expect(settings.find('[data-testid="config-validation-error"]').exists()).toBe(false);
+
+    const less = settings.get('[aria-label="Decrease Hold time (sec)"]');
+    const more = settings.get('[aria-label="Increase Hold time (sec)"]');
+    await hold.setValue('7');
+    await less.trigger('click');
+    expect(hold.element.value).toBe('5');
+    await less.trigger('click');
+    expect(hold.element.value).toBe('1');
+    expect(less.attributes('disabled')).toBeDefined();
+    await more.trigger('click');
+    expect(hold.element.value).toBe('5');
+    await hold.setValue('298');
+    await more.trigger('click');
+    expect(hold.element.value).toBe('300');
+    expect(more.attributes('disabled')).toBeDefined();
+  });
+
+  it('asks for a new routine’s name and forgets one that was never saved', async () => {
+    const wrapper = mount(BreathingPractice, {
+      props: { openSettings: true },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    const name = () => page.get<HTMLInputElement>('#routine-name');
+    expect(name().element.value).toBe('');
+
+    await name().setValue('Never saved');
+    await page.get('[data-testid="close-practice-settings"]').trigger('click');
+    await wrapper.get('[data-testid="open-practice-settings"]').trigger('click');
+    expect(name().element.value).toBe('Quick Practice');
+    expect(createConfigMock).not.toHaveBeenCalled();
+  });
+
   it('names every practice setting and explains invalid values in plain words', async () => {
     localStorage.setItem(
       LAST_CONFIG_STORAGE_KEY,
@@ -1187,17 +1234,17 @@ describe('BreathingPractice.vue', () => {
 
     const error = () => settings.get('[data-testid="config-validation-error"]').text();
     await settings.get('#practice-inhale').setValue('');
-    expect(error()).toBe('Inhale time: Enter a number');
+    expect(error()).toBe('Inhale: Enter a number');
     await settings.get('#practice-inhale').setValue('61');
-    expect(error()).toBe('Inhale time: Use 60 or less');
+    expect(error()).toBe('Inhale: Use 60 or less');
     await settings.get('#practice-inhale').setValue('0');
-    expect(error()).toBe('Inhale time: Use at least 1');
+    expect(error()).toBe('Inhale: Use at least 1');
     await settings.get('#practice-inhale').setValue('4');
     await settings.get('#practice-repetitions').setValue('2.5');
-    expect(error()).toBe('Repetitions: Enter a whole number');
+    expect(error()).toBe('Breaths per set: Enter a whole number');
     await settings.get('#practice-repetitions').setValue('4');
     await settings.get('#extended-hold-duration').setValue('0');
-    expect(error()).toBe('Extended hold duration: A timed hold needs at least 1 second');
+    expect(error()).toBe('Hold time: A timed hold needs at least 1 second');
   });
 
   it.each([
@@ -1236,15 +1283,13 @@ describe('BreathingPractice.vue', () => {
     expect(page.get('#session-notes').attributes('maxlength')).toBe(
       String(MAX_SESSION_NOTES_LENGTH)
     );
-    expect(page.get('#preset-name-input').attributes('maxlength')).toBe(
-      String(MAX_PRESET_NAME_LENGTH)
-    );
+    expect(page.get('#routine-name').attributes('maxlength')).toBe(String(MAX_PRESET_NAME_LENGTH));
   });
 
   it('traps focus in the top confirmation and restores it when Escape closes each layer', async () => {
     getAllConfigsMock.mockReturnValue([{ id: 'existing', name: 'Evening Reset' }]);
     const wrapper = mount(BreathingPractice, { attachTo: document.body });
-    const trigger = wrapper.get<HTMLButtonElement>('button[aria-label="Configure practice"]');
+    const trigger = wrapper.get<HTMLButtonElement>('[data-testid="open-practice-settings"]');
     trigger.element.focus();
     await trigger.trigger('click');
     await nextTick();
@@ -1254,15 +1299,15 @@ describe('BreathingPractice.vue', () => {
     );
     expect(trigger.element.closest('[inert]')).not.toBeNull();
 
-    await settings.get('input[aria-label="Preset name"]').setValue('Evening Reset');
-    const save = buttonWithText(settings, 'Save Preset');
+    await settings.get('#routine-name').setValue('Evening Reset');
+    const save = buttonWithText(settings, 'Save routine');
     save.element.focus();
     await save.trigger('click');
     await nextTick();
 
     const confirmation = page.get('[aria-labelledby="overwrite-preset-title"]');
     const cancel = buttonWithText(confirmation, 'Cancel');
-    const overwrite = buttonWithText(confirmation, 'Overwrite');
+    const overwrite = buttonWithText(confirmation, 'Replace');
     expect(document.activeElement).toBe(cancel.element);
     expect(settings.attributes('inert')).toBeDefined();
     await cancel.trigger('keydown', { key: 'Tab', shiftKey: true });
@@ -1341,7 +1386,7 @@ describe('BreathingPractice.vue', () => {
       throw new Error('Storage full');
     });
     const wrapper = mount(BreathingPractice, { attachTo: document.body });
-    await buttonWithText(wrapper.get('[data-testid="practice-panel"]'), 'Start Practice').trigger(
+    await buttonWithText(wrapper.get('[data-testid="practice-panel"]'), 'Start practice').trigger(
       'click'
     );
     isRunning.value = true;
@@ -1481,21 +1526,21 @@ describe('BreathingPractice.vue', () => {
       const settings = page.get(settingsSelector);
       expect(settings.find('#second-hold-mode').exists()).toBe(false);
 
-      await settings.get('button[aria-label="Enable Extended Hold"]').trigger('click');
-      await settings.get('button[aria-label="Second Extended Hold"]').trigger('click');
+      await settingSwitch('Hold after each set').trigger('click');
+      await settingSwitch('Then a second hold').trigger('click');
       const mode = settings.get('#second-hold-mode');
-      expect(settings.get('label[for="second-hold-mode"]').text()).toBe('Second Hold Mode');
+      expect(settings.get('label[for="second-hold-mode"]').text()).toBe('Second hold length');
       await mode.setValue('TOLERANCE');
       expect(settings.find('#second-hold-duration').exists()).toBe(false);
       await mode.setValue('TIMED');
       const duration = settings.get('#second-hold-duration');
       expect(settings.get('label[for="second-hold-duration"]').text()).toBe(
-        'Second Hold Duration (sec)'
+        'Second hold time (sec)'
       );
       expect(duration.attributes()).toMatchObject({ type: 'number', min: '1', max: '300' });
       await duration.setValue('37');
-      await settings.get('input[aria-label="Preset name"]').setValue('Two holds');
-      await buttonWithText(settings, 'Save Preset').trigger('click');
+      await settings.get('#routine-name').setValue('Two holds');
+      await buttonWithText(settings, 'Save routine').trigger('click');
 
       expect(createConfigMock).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
@@ -1528,8 +1573,8 @@ describe('BreathingPractice.vue', () => {
       expect(theme.element).toHaveProperty('value', 'wind');
 
       await theme.setValue('water');
-      await settings.get('input[aria-label="Preset name"]').setValue('  Evening Reset  ');
-      await buttonWithText(settings, 'Save Preset').trigger('click');
+      await settings.get('#routine-name').setValue('  Evening Reset  ');
+      await buttonWithText(settings, 'Save routine').trigger('click');
 
       expect(createConfigMock).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
@@ -1559,7 +1604,7 @@ describe('BreathingPractice.vue', () => {
         throw new Error('Storage full');
       });
       const wrapper = mount(BreathingPractice, { attachTo: document.body });
-      await buttonWithText(wrapper.get('[data-testid="practice-panel"]'), 'Start Practice').trigger(
+      await buttonWithText(wrapper.get('[data-testid="practice-panel"]'), 'Start practice').trigger(
         'click'
       );
       timerPhase.value = 'SESSION_COMPLETE';

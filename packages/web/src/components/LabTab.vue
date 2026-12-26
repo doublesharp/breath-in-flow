@@ -1,9 +1,6 @@
 <template>
   <div class="mx-auto max-w-4xl space-y-8">
-    <header>
-      <p class="eyebrow">Pulse</p>
-      <h2 class="flow-heading">Pulse Variability</h2>
-    </header>
+    <div class="page-heading"><h2 class="page-title">Pulse Variability</h2></div>
 
     <section class="chart-card" aria-labelledby="take-reading-title">
       <h3 id="take-reading-title">Take a reading</h3>
@@ -88,7 +85,7 @@
             <header class="text-center">
               <FlowIcon :name="prepProtocol?.icon ?? 'activity'" class="mx-auto mb-3 size-9 text-sage" />
               <h2 id="pulse-prep-dialog-title" class="flow-heading">
-                {{ prepProtocol?.name || 'Freeform Measurement' }}
+                {{ prepProtocol?.name || 'Freeform' }}
               </h2>
               <p class="mt-1 text-secondary">{{ prepProtocol?.description ?? 'Runs until you stop it' }}</p>
             </header>
@@ -133,23 +130,7 @@
                   </option>
                 </select>
               </div>
-              <div class="flex items-center justify-between">
-                <span class="text-secondary">Use the flash</span>
-                <button
-                  type="button"
-                  aria-label="Use the flash"
-                  :aria-pressed="useTorch"
-                  :class="['relative w-11 rounded-lg', useTorch ? 'text-sage' : 'text-muted']"
-                  @click="useTorch = !useTorch"
-                >
-                  <span class="block h-6 rounded-full border border-current" aria-hidden="true">
-                    <span
-                      class="absolute top-1/2 left-1 size-4 -translate-y-1/2 rounded-full bg-current transition-transform"
-                      :class="{ 'translate-x-5': useTorch }"
-                    />
-                  </span>
-                </button>
-              </div>
+              <SwitchRow v-model="useTorch">Use the flash</SwitchRow>
             </div>
 
             <p
@@ -278,7 +259,7 @@
           <div class="task-actions">
             <p v-if="leaveHint" data-testid="leave-hint" role="status">{{ leaveHint }}</p>
             <button :class="selectedProtocol ? 'btn-secondary' : 'btn-primary'" @click="stopMeasurement">
-              Stop Measurement
+              Stop measurement
             </button>
           </div>
         </template>
@@ -295,7 +276,7 @@
                   tabindex="-1"
                   aria-live="polite"
                 >
-                  Pulse Variability Results
+                  Pulse Variability results
                 </h2>
                 <p data-testid="result-context" class="mt-1 text-sm text-muted">{{ resultContext }}</p>
               </header>
@@ -337,7 +318,7 @@
             <p v-if="measurementSaveError" class="!text-danger" role="alert">{{ measurementSaveError }}</p>
             <p v-if="leaveHint" data-testid="leave-hint" role="status">{{ leaveHint }}</p>
             <template v-if="isConfirmingDelete">
-              <p id="delete-result-question">Delete this result? This can't be undone.</p>
+              <p id="delete-result-question">Delete this result? This can’t be undone.</p>
               <button ref="keepResultRef" class="btn-secondary" @click="isConfirmingDelete = false">Keep</button>
               <button
                 class="btn-danger"
@@ -376,7 +357,7 @@
         {{ assessmentNotice }}
       </p>
       <button type="button" class="btn-secondary mt-4 self-start" @click="startAssessment">
-        Estimate My Breathing Response
+        Estimate my breathing response
       </button>
     </section>
 
@@ -416,7 +397,7 @@
     </section>
 
     <section v-if="measurements.length" class="space-y-4">
-      <h2 ref="resultsHeadingRef" class="section-title" tabindex="-1">Recent Results</h2>
+      <h2 ref="resultsHeadingRef" class="section-title" tabindex="-1">Recent results</h2>
       <div class="chart-card !py-1">
         <button
           v-for="measurement in shownMeasurements"
@@ -462,6 +443,7 @@ import HrTachogram from './hrv/HrTachogram.vue';
 import SignalQualityIndicator from './hrv/SignalQualityIndicator.vue';
 import HrvMetricsDashboard from './hrv/HrvMetricsDashboard.vue';
 import MetricRows from './hrv/MetricRows.vue';
+import SwitchRow from './SwitchRow.vue';
 import ResonanceAssessment from './ResonanceAssessment.vue';
 import HrvTrends from './HrvTrends.vue';
 import LabInsights from './LabInsights.vue';
@@ -645,7 +627,7 @@ watch(needsRecovery, async (needed) => {
 const leaveHint = ref('');
 function explainHowToLeave() {
   leaveHint.value = isMeasuring.value
-    ? 'Still measuring. Use Stop Measurement to end early.'
+    ? 'Still measuring. Use Stop measurement to end early.'
     : 'Save or discard this result to leave.';
 }
 watch(measurementPhaseKey, () => {

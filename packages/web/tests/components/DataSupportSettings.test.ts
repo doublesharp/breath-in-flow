@@ -365,38 +365,36 @@ describe('DataSupportSettings.vue', () => {
     }
   });
 
-  it('restores backup and automatic update checkboxes to saved values when saving fails', async () => {
+  it('keeps the backup and update switches at their saved values when saving fails', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValue({ ok: true, json: async () => ({ tag_name: 'v0.1.0' }) });
     vi.stubGlobal('fetch', fetchMock);
     const wrapper = mount(DataSupportSettings);
-    const checkboxes = wrapper.findAll<HTMLInputElement>('input[type="checkbox"]');
-    const backupCheckbox = checkboxes[0];
-    const updatesCheckbox = checkboxes[1];
+    const [backups, updates] = wrapper.findAll('[role="switch"]');
 
     try {
       const write = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
         throw new Error('Storage full');
       });
       try {
-        await backupCheckbox.setValue(true);
-        expect(backupCheckbox.element.checked).toBe(false);
+        await backups.trigger('click');
+        expect(backups.attributes('aria-checked')).toBe('false');
         expect(wrapper.text()).toContain('Could not save the backup reminder on this device.');
 
-        await updatesCheckbox.setValue(true);
-        expect(updatesCheckbox.element.checked).toBe(false);
+        await updates.trigger('click');
+        expect(updates.attributes('aria-checked')).toBe('false');
         expect(wrapper.text()).toContain('Could not save your update preference on this device.');
       } finally {
         write.mockRestore();
       }
 
-      await backupCheckbox.setValue(true);
-      expect(backupCheckbox.element.checked).toBe(true);
-      await updatesCheckbox.setValue(true);
+      await backups.trigger('click');
+      expect(backups.attributes('aria-checked')).toBe('true');
+      await updates.trigger('click');
       await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
       await flushPromises();
-      expect(updatesCheckbox.element.checked).toBe(true);
+      expect(updates.attributes('aria-checked')).toBe('true');
 
       const writeFail = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
         throw new Error('Storage full');
@@ -405,20 +403,20 @@ describe('DataSupportSettings.vue', () => {
         throw new Error('Storage locked');
       });
       try {
-        await backupCheckbox.setValue(false);
-        expect(backupCheckbox.element.checked).toBe(true);
+        await backups.trigger('click');
+        expect(backups.attributes('aria-checked')).toBe('true');
 
-        await updatesCheckbox.setValue(false);
-        expect(updatesCheckbox.element.checked).toBe(true);
+        await updates.trigger('click');
+        expect(updates.attributes('aria-checked')).toBe('true');
       } finally {
         writeFail.mockRestore();
         removeFail.mockRestore();
       }
 
-      await backupCheckbox.setValue(false);
-      expect(backupCheckbox.element.checked).toBe(false);
-      await updatesCheckbox.setValue(false);
-      expect(updatesCheckbox.element.checked).toBe(false);
+      await backups.trigger('click');
+      expect(backups.attributes('aria-checked')).toBe('false');
+      await updates.trigger('click');
+      expect(updates.attributes('aria-checked')).toBe('false');
     } finally {
       vi.unstubAllGlobals();
     }
@@ -515,8 +513,7 @@ describe('DataSupportSettings.vue', () => {
 
   it('keeps backup prompts local and moves the due date only on successful export', async () => {
     const wrapper = mount(DataSupportSettings);
-    const enabled = wrapper.get('input[type="checkbox"]');
-    await enabled.setValue(true);
+    await wrapper.get('[role="switch"]').trigger('click');
     const state = () => JSON.parse(localStorage.getItem(BACKUP_REMINDER_KEY) || '{}');
     const firstDue = state().due;
     expect(firstDue).toBeGreaterThan(Date.now());
@@ -550,7 +547,7 @@ describe('DataSupportSettings.vue', () => {
 
     const preview = wrapper.get('[data-testid="backup-preview"]').text();
     expect(preview).toContain('2 sessions');
-    expect(preview).toContain('3 measurements');
+    expect(preview).toContain('3 pulse readings');
     expect(backupServiceMock.restoreBackup).not.toHaveBeenCalled();
   });
 

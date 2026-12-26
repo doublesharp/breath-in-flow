@@ -61,7 +61,7 @@ describe('PracticePresets.vue', () => {
     useStorageMock.mockReturnValue({ getAllConfigs: () => [] });
 
     const wrapper = mount(PracticePresets);
-    expect(wrapper.text()).toContain('No saved configurations yet.');
+    expect(wrapper.text()).toContain('None yet');
   });
 
   it('renders config details including hold lines and extended hold info', async () => {
@@ -125,12 +125,12 @@ describe('PracticePresets.vue', () => {
     });
 
     // Click delete button
-    const btn = wrapper.find('button[title="Delete configuration"]');
+    const btn = wrapper.find('button[title="Delete routine"]');
     await btn.trigger('click');
     await nextTick();
 
     // Modal should be visible in document.body (Teleport)
-    expect(document.body.textContent).toContain('Are you sure you want to delete');
+    expect(document.body.textContent).toContain('Delete “ToDelete”?');
 
     // Click confirm delete button in modal
     const confirmBtn = document.body.querySelector('button.btn-danger') as HTMLElement;
@@ -189,7 +189,7 @@ describe('PracticePresets.vue', () => {
     const modalSelector =
       '[role="alertdialog"][aria-modal="true"][aria-labelledby="delete-preset-title"]';
     const modal = page.get(modalSelector);
-    expect(modal.text()).toContain('Are you sure you want to delete');
+    expect(modal.text()).toContain('Delete “ToDelete”?');
     const cancel = modal.get('button.btn-secondary');
     expect(document.activeElement).toBe(cancel.element);
     expect(trigger.element.closest('[inert]')).not.toBeNull();
@@ -205,7 +205,7 @@ describe('PracticePresets.vue', () => {
     useStorageMock.mockReturnValue({ getAllConfigs: () => [] });
     const wrapper = mount(PracticePresets);
 
-    expect(wrapper.text()).toContain('Quick Presets');
+    expect(wrapper.text()).toContain('Built-in routines');
     const coherentBreathing = wrapper.get('[data-testid="load-coherent-breathing"]');
     expect(coherentBreathing.element.tagName).toBe('BUTTON');
     expect(coherentBreathing.element.closest('article')?.querySelector('h4')?.textContent).toBe(
@@ -214,7 +214,7 @@ describe('PracticePresets.vue', () => {
     expect(wrapper.findAll('[data-testid="saved-routine"]')).toHaveLength(0);
   });
 
-  it('emits loadConfig when clicking load button on saved config', async () => {
+  it('uses a saved routine as it was saved', async () => {
     const mockConfig = {
       id: '1',
       name: 'Custom Breathing',
@@ -233,9 +233,11 @@ describe('PracticePresets.vue', () => {
 
     const wrapper = mount(PracticePresets);
 
-    const loadButtons = wrapper.findAll('button').filter((b) => b.text().includes('Load'));
-    expect(loadButtons.length).toBeGreaterThan(0);
-    await loadButtons[0].trigger('click');
+    const saved = wrapper.get('[data-testid="saved-routine"]');
+    await saved
+      .findAll('button')
+      .find((button) => button.text().startsWith('Use routine'))!
+      .trigger('click');
     expect(wrapper.emitted('loadConfig')).toEqual([[mockConfig]]);
   });
 

@@ -28,7 +28,7 @@ describe('SoundThemeSelector', () => {
     });
 
     expect(wrapper.find('select').exists()).toBe(true);
-    expect(wrapper.find('label').text()).toContain('Sound Theme');
+    expect(wrapper.find('label').text()).toContain('Beat sound');
   });
 
   it('should have all theme options', () => {

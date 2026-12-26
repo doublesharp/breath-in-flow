@@ -1,9 +1,9 @@
 <template>
   <div class="analytics">
-    <p class="flow-kicker">All time</p>
-    <h2 class="page-title">Analytics</h2>
+    <div class="page-heading"><h2 class="page-title">Analytics</h2></div>
 
     <template v-if="completedSessions.length">
+      <h3 class="flow-kicker mt-3 mb-4">All time</h3>
       <PracticeTotals />
 
       <div class="analytics-range">

@@ -67,17 +67,14 @@ test('first recommended session completes, saves its check-in, and returns to Pr
 
   const session = page.getByTestId('session-dialog');
   const audio = session.getByRole('group', { name: 'Session audio' });
-  await expect(audio.getByRole('button', { name: 'Metronome' })).toHaveAttribute(
-    'aria-pressed',
-    'true'
-  );
+  await expect(audio.getByRole('button', { name: 'Beat' })).toHaveAttribute('aria-pressed', 'true');
   await expect(audio.getByRole('button', { name: 'Voice guidance' })).toHaveAttribute(
     'aria-pressed',
     'false'
   );
   await expect(session).toBeVisible();
   await expect(session).toContainText('5s');
-  await expect(session).toContainText('6 reps');
+  await expect(session).toContainText('6 breaths');
   await session.getByRole('button', { name: /pause/i }).click();
   await expect(session).toContainText('Paused');
   await reviewScreenshot(page, testInfo, '03-active-practice');
@@ -123,10 +120,10 @@ test('first recommended session completes, saves its check-in, and returns to Pr
 
   // Tab transitions use animation frames, so return control to the browser clock.
   await page.clock.resume();
-  await page.getByRole('button', { name: 'View session history' }).click();
+  await page.getByRole('button', { name: 'Journal', exact: true }).click();
   const card = page.getByTestId('session-card');
   await expect(card).toContainText('Steady and comfortable');
-  await expect(page.getByText('1 session completed')).toBeVisible();
+  await expect(page.getByText('1 session in the last seven days')).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('journal.png'), animations: 'disabled' });
   await card.click();
   const details = page.getByRole('dialog', { name: 'Coherent Breathing' });
@@ -139,7 +136,7 @@ test('first recommended session completes, saves its check-in, and returns to Pr
   await expect(card).toContainText('Morning light');
   await card.click();
   await details.getByRole('button', { name: 'Practice again' }).click();
-  await expect(page.getByTestId('practice-panel')).toContainText('6 reps');
+  await expect(page.getByTestId('practice-panel')).toContainText('6 breaths');
   await page.getByTestId('repeat-last').click();
   const repeatCheckIn = page.getByRole('dialog', { name: 'How do you feel right now?' });
   await expect(repeatCheckIn).toBeVisible();
@@ -248,16 +245,13 @@ test('Kokoro cues decode locally and real guidance stops when practice pauses', 
   const onboarding = page.getByRole('dialog', { name: 'What brings you here?' });
   await onboarding.getByTestId('goal-consistency').check();
   await onboarding.getByTestId('save-goal').click();
-  await page.getByRole('button', { name: 'Configure practice' }).click();
-  // Voice guidance is off by default. Enable it using the adjacent label.
-  await page
-    .getByText('Voice guidance (TTS)', { exact: true })
-    .locator('..')
-    .getByRole('button')
-    .click();
+  await page.getByRole('button', { name: 'Adjust rhythm' }).click();
+  const guidance = page.getByRole('switch', { name: 'Voice guidance' });
+  await expect(guidance).not.toBeChecked();
+  await guidance.click();
   for (const voice of ['af_heart', 'af_bella', 'am_michael', 'bf_emma']) {
     await page.getByLabel('Voice', { exact: true }).selectOption(`kokoro:${voice}`);
-    await page.getByRole('button', { name: 'Preview voice' }).click();
+    await page.getByRole('button', { name: 'Test voice' }).click();
     await expect
       .poll(() =>
         page.evaluate(() => {
@@ -307,7 +301,7 @@ test('Kokoro cues decode locally and real guidance stops when practice pauses', 
     );
   const session = page.getByTestId('session-dialog');
   await page.setViewportSize({ width: 320, height: 640 });
-  const metronome = session.getByRole('button', { name: 'Metronome' });
+  const metronome = session.getByRole('button', { name: 'Beat' });
   const voice = session.getByRole('button', { name: 'Voice guidance' });
   for (const control of [metronome, voice]) {
     await expect(control).toBeInViewport({ ratio: 1 });
@@ -341,9 +335,9 @@ test('adjust a rhythm, preview one breath, and change guides without restarting'
   await page.getByTestId('save-goal').click();
   const duration = page.getByRole('group', { name: 'Practice duration' });
   await duration.getByRole('button', { name: '3m' }).click();
-  await expect(page.getByTestId('practice-panel')).toContainText('18 reps');
+  await expect(page.getByTestId('practice-panel')).toContainText('18 breaths');
   await page.getByRole('button', { name: 'Sound and voice settings' }).click();
-  const settings = page.getByRole('dialog', { name: 'Configure Practice' });
+  const settings = page.getByRole('dialog', { name: 'Practice settings' });
   await expect(settings.getByRole('button', { name: 'Try one breath' })).toBeInViewport();
   const peak = settings.getByRole('slider', { name: 'Inhale duration' });
   await peak.scrollIntoViewIfNeeded();
@@ -374,7 +368,7 @@ test('adjust a rhythm, preview one breath, and change guides without restarting'
     await page.evaluate(() => JSON.parse(localStorage.getItem('breath-in-flow-sessions') ?? '[]'))
   ).toEqual([]);
   await settings.getByRole('button', { name: 'Use these settings' }).click();
-  await page.getByRole('button', { name: 'Start Practice' }).click();
+  await page.getByRole('button', { name: 'Start practice' }).click();
   await page.getByTestId('checkin-skip').click();
   const session = page.getByTestId('session-dialog');
   await expect(session).toContainText('Breath 1 of 18');
@@ -409,15 +403,15 @@ test('shortcuts respect onboarding, persistent guide choices, and the cancellabl
   await page.getByTestId('goal-relax').check();
   await page.getByTestId('save-goal').click();
   await page.getByTestId('checkin-skip').click();
-  await expect(page.getByTestId('session-dialog')).toContainText('18 reps');
+  await expect(page.getByTestId('session-dialog')).toContainText('18 breaths');
   await page.getByTestId('session-header-exit').click();
   await page.getByRole('button', { name: 'Discard practice' }).click();
-  await page.getByRole('button', { name: 'Configure practice' }).click();
+  await page.getByRole('button', { name: 'Adjust rhythm' }).click();
   await page.getByLabel('Breathing guide', { exact: true }).selectOption('forest');
   await page.getByLabel('Soundscape', { exact: true }).selectOption('ocean');
-  await page.getByLabel('Start with a 3-second countdown').check();
+  await page.getByRole('switch', { name: 'Start with a 3-second countdown' }).click();
   await page.getByTestId('close-practice-settings').click();
-  await page.getByRole('button', { name: 'Manage breathing presets' }).click();
+  await page.getByRole('button', { name: 'Routines', exact: true }).click();
   await page.getByRole('button', { name: 'Pin Box Breathing to Practice' }).click();
   await page.goto('/?practice=favorite');
   await expect(page).toHaveURL(/\/$/);

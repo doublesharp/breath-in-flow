@@ -14,7 +14,7 @@
     >
       <div class="checkin-scroll min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain p-6">
         <div class="feeling-art" :class="{ dusk: stage === 'after' }" aria-hidden="true"></div>
-        <h2 id="feeling-checkin-title" ref="titleRef" tabindex="-1" class="text-2xl font-bold text-white">
+        <h2 id="feeling-checkin-title" ref="titleRef" tabindex="-1" class="page-title">
           {{ title }}
         </h2>
         <fieldset class="feeling-scores">
@@ -49,7 +49,7 @@
             rows="3"
             :maxlength="MAX_CHECK_IN_COMMENT_LENGTH"
             class="form-input resize-none w-full"
-            placeholder="Anything you noticed about this practice..."
+            placeholder="Anything you noticed about this practice"
           ></textarea>
         </div>
 
@@ -62,17 +62,15 @@
             @change="emit('update:skipEveryTime', ($event.target as HTMLInputElement).checked)"
           />
           <span>
-            <span class="font-medium text-white">Skip every time</span>
-            <span class="block text-sm text-muted"
-              >Skip check-ins before and after practice. Turn them back on in settings.</span
-            >
+            <span class="font-medium text-primary">Don’t ask again</span>
+            <span class="block text-sm text-muted">Turn check-ins back on under Adjust rhythm.</span>
           </span>
         </label>
 
         <p
           v-if="errorMessage"
           role="alert"
-          class="mt-5 rounded-xl border border-rose-400/30 bg-rose-500/10 p-3 text-sm font-medium text-danger"
+          class="mt-5 rounded-xl border border-terracotta/30 bg-terracotta/10 p-3 text-sm font-medium text-danger"
         >
           {{ errorMessage }}
         </p>

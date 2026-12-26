@@ -140,6 +140,19 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       <path d="m12 5 7 7-7 7" />
     </g>
     <g v-else-if="name === 'chevron-right'"><path d="m9 18 6-6-6-6" /></g>
+    <g v-else-if="name === 'x'">
+      <path d="M18 6 6 18" />
+      <path d="m6 6 12 12" />
+    </g>
+    <g v-else-if="name === 'search'">
+      <circle cx="11" cy="11" r="8" />
+      <path d="m21 21-4.3-4.3" />
+    </g>
+    <g v-else-if="name === 'circle-help'">
+      <circle cx="12" cy="12" r="10" />
+      <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+      <path d="M12 17h.01" />
+    </g>
     <g v-else-if="name === 'wind'">
       <path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2" />
       <path d="M9.6 4.6A2 2 0 1 1 11 8H2" />

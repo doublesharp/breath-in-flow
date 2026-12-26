@@ -43,7 +43,6 @@
               :key="tab.id"
               class="nav-link flex items-center gap-2 rounded-lg"
               :aria-current="isCurrent(tab.id) ? 'page' : undefined"
-              :aria-label="tab.label"
               @click="activeTab = tab.id"
             >
               <FlowIcon :name="tab.icon" />{{ tab.name }}
@@ -102,7 +101,6 @@
           :key="tab.id"
           class="flex min-h-[60px] min-w-0 flex-1 flex-col items-center justify-center gap-1 text-muted"
           :aria-current="isCurrent(tab.id) ? 'page' : undefined"
-          :aria-label="tab.label"
           @click="activeTab = tab.id"
         >
           <FlowIcon :name="tab.icon" />
@@ -147,10 +145,10 @@ const PracticePresets = loadTab(() => import('./components/PracticePresets.vue')
 const SessionHistory = loadTab(() => import('./components/SessionHistory.vue'));
 
 const tabs = [
-  { id: 'practice', name: 'Practice', label: 'Practice breathing exercises', icon: 'sunrise' },
-  { id: 'configs', name: 'Routines', label: 'Manage breathing presets', icon: 'library' },
-  { id: 'history', name: 'Journal', label: 'View session history', icon: 'book-open' },
-  { id: 'lab', name: 'Pulse Variability', label: 'Pulse Variability', icon: 'activity' },
+  { id: 'practice', name: 'Practice', icon: 'sunrise' },
+  { id: 'configs', name: 'Routines', icon: 'library' },
+  { id: 'history', name: 'Journal', icon: 'book-open' },
+  { id: 'lab', name: 'Pulse Variability', icon: 'activity' },
 ] as const;
 function isCurrent(id: string) {
   return id === activeTab.value || (id === 'history' && activeTab.value === 'analytics');

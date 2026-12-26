@@ -48,25 +48,30 @@ describe('HelpSystem.vue', () => {
     await flushPromises();
     const content = () => document.body.querySelector<HTMLElement>('.help-content')!;
     content().scrollTop = 240;
+    const reveal = vi.spyOn(HTMLElement.prototype, 'scrollIntoView');
     const practice = [...document.body.querySelectorAll<HTMLButtonElement>('.help-tab')].find(
       (button) => button.textContent?.trim() === 'Practice'
     )!;
     practice.click();
     await flushPromises();
-    expect(content().textContent).toContain('Practice');
+    expect(content().textContent).toContain('Breathing phases');
     expect(content().scrollTop).toBe(0);
+    // Safari does not focus a tapped button, so the tap itself brings the topic into view.
+    expect(reveal.mock.contexts).toEqual([practice]);
+    expect(reveal).toHaveBeenCalledWith({ inline: 'center', block: 'nearest' });
+    reveal.mockRestore();
   });
 
-  it('switches from the quick start to accurate phase colors and preset instructions', async () => {
+  it('switches from the first steps to accurate phase colors and routine instructions', async () => {
     const wrapper = mount(HelpSystem);
     await wrapper.get('button.help-trigger').trigger('click');
 
     const dialog = document.body.querySelector<HTMLElement>(
       '[aria-labelledby="help-dialog-title"]'
     )!;
-    expect(dialog.querySelector('h2')?.textContent).toBe('Help & Guide');
-    expect(dialog.textContent).toContain('Quick Start');
-    expect(dialog.textContent).toContain('Follow the expanding and contracting circle');
+    expect(dialog.querySelector('h2')?.textContent).toBe('Help');
+    expect(dialog.textContent).toContain('Your first practice');
+    expect(dialog.textContent).toContain('Follow the circle as it opens and closes');
     expect(dialog.textContent).toContain('follow the sun in Horizon view');
     const tabs = Array.from(dialog.querySelectorAll<HTMLButtonElement>('.help-tab'));
     const practice = tabs.find((button) => button.textContent?.trim() === 'Practice');
@@ -77,14 +82,14 @@ describe('HelpSystem.vue', () => {
     practice!.click();
     await wrapper.vm.$nextTick();
     expect(dialog.querySelector('.help-tab-active')).toBe(practice);
-    expect(dialog.textContent).not.toContain('Quick Start');
+    expect(dialog.textContent).not.toContain('Your first practice');
     expect(dialog.textContent).toContain('Try one breath');
-    expect(dialog.textContent).toContain('hides the countdown');
+    expect(dialog.textContent).toContain('hide the countdown');
     for (const [phase, color] of [
-      ['Inhale', 'bg-(--color-inhale)'],
-      ['Inhale Hold', 'bg-(--color-inhale-hold)'],
-      ['Exhale', 'bg-(--color-exhale)'],
-      ['Exhale Hold', 'bg-(--color-exhale-hold)'],
+      ['Inhale:', 'bg-(--color-inhale)'],
+      ['Inhale hold:', 'bg-(--color-inhale-hold)'],
+      ['Exhale:', 'bg-(--color-exhale)'],
+      ['Exhale hold:', 'bg-(--color-exhale-hold)'],
     ]) {
       const label = Array.from(dialog.querySelectorAll('strong')).find(
         (element) => element.textContent === phase
@@ -96,10 +101,15 @@ describe('HelpSystem.vue', () => {
     data!.click();
     await wrapper.vm.$nextTick();
     expect(dialog.querySelector('.help-tab-active')).toBe(data);
-    expect(dialog.textContent).toContain('Enter a name in the "Preset name" field');
-    expect(dialog.textContent).toContain('Save Preset');
-    expect(dialog.textContent).toContain('Load routine');
-    expect(dialog.textContent).not.toContain('Modify the preset settings');
+    // Help uses the names on the controls it describes.
+    for (const name of [
+      'Adjust rhythm',
+      'New routine',
+      'Routine name',
+      'Save routine',
+      'Use routine',
+    ])
+      expect(dialog.textContent).toContain(name);
   });
 
   it('explains PRV limits, supported sensor instructions, and diaphragm safety', async () => {

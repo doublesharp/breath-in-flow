@@ -263,7 +263,7 @@ describe('LabTab.vue', () => {
     expect(dialog.contains(document.activeElement)).toBe(true);
 
     Array.from(dialog.querySelectorAll('button'))
-      .find((button) => button.textContent?.trim() === 'Stop Measurement')!
+      .find((button) => button.textContent?.trim() === 'Stop measurement')!
       .click();
     await flushPromises();
 
@@ -286,7 +286,7 @@ describe('LabTab.vue', () => {
     await flushPromises();
     expect(ppgService.stop).not.toHaveBeenCalled();
     expect(dialog()!.querySelector('[data-testid="leave-hint"]')?.textContent).toContain(
-      'Stop Measurement'
+      'Stop measurement'
     );
 
     const vm = wrapper.vm as unknown as {
@@ -313,7 +313,7 @@ describe('LabTab.vue', () => {
     const wrapper = mount(LabTab, { attachTo: document.body });
     const open = wrapper
       .findAll('button')
-      .find((button) => button.text().includes('Estimate My Breathing Response'))!;
+      .find((button) => button.text().includes('Estimate my breathing response'))!;
     const dialog = () => document.body.querySelector('[data-testid="assessment-dialog"]');
     const confirmation = () =>
       document.body.querySelector('[data-testid="cancel-assessment-dialog"]');
@@ -341,7 +341,7 @@ describe('LabTab.vue', () => {
 
     await back();
     hrvStorageMock.getLatestAssessment.mockClear();
-    clickBodyButton('End Assessment');
+    clickBodyButton('End assessment');
     await flushPromises();
     expect(dialog()).toBeNull();
     expect(document.activeElement).toBe(open.element);
@@ -390,7 +390,7 @@ describe('LabTab.vue', () => {
     const dialog = document.body.querySelector<HTMLElement>('[data-testid="measurement-dialog"]');
     expect(dialog?.getAttribute('role')).toBe('dialog');
     expect(dialog?.getAttribute('aria-labelledby')).toBe('pulse-measurement-dialog-title');
-    expect(dialog?.textContent).toContain('Stop Measurement');
+    expect(dialog?.textContent).toContain('Stop measurement');
     expect((wrapper.vm as unknown as { isMeasuring: boolean }).isMeasuring).toBe(true);
     wrapper.unmount();
   });
@@ -420,7 +420,7 @@ describe('LabTab.vue', () => {
     expect(document.activeElement).toBe(
       document.body.querySelector('[data-testid="measurement-phase-heading"]')
     );
-    expect(document.activeElement?.textContent).toContain('Results');
+    expect(document.activeElement?.textContent).toContain('Pulse Variability results');
     wrapper.unmount();
   });
 
@@ -803,7 +803,7 @@ describe('LabTab.vue', () => {
       .find((button) => button.text() === 'Try again')!
       .trigger('click');
     await flushPromises();
-    expect(document.body.textContent).toContain('Freeform Measurement');
+    expect(document.body.textContent).toContain('Freeform');
     clickBodyButton('Cancel');
     await flushPromises();
 
@@ -837,7 +837,7 @@ describe('LabTab.vue', () => {
     });
 
     expect(wrapper.text()).toContain('Estimated Breathing Response');
-    expect(wrapper.text()).toContain('Estimate My Breathing Response');
+    expect(wrapper.text()).toContain('Estimate my breathing response');
   });
 
   it.each([
@@ -857,7 +857,7 @@ describe('LabTab.vue', () => {
       try {
         const start = wrapper
           .findAll('button')
-          .find((button) => button.text().includes('Estimate My Breathing Response'));
+          .find((button) => button.text().includes('Estimate my breathing response'));
         expect(start).toBeDefined();
         await start!.trigger('click');
         const assessment = wrapper.getComponent(ResonanceAssessment);
@@ -886,7 +886,7 @@ describe('LabTab.vue', () => {
     const emptyCard = wrapper.get('[data-testid="trends-empty"]');
     expect(emptyCard.text()).toContain('Your pulse trends start here');
     expect(wrapper.findComponent(LabInsights).exists()).toBe(false);
-    expect(wrapper.text()).not.toContain('Recent Results');
+    expect(wrapper.text()).not.toContain('Recent results');
     await emptyCard.get('button').trigger('click');
     expect(wrapper.get('[data-testid="prep-dialog"]').text()).toContain('Quick Check');
   });
@@ -909,7 +909,7 @@ describe('LabTab.vue', () => {
     expect(hrvStorageMock.getMeasurements).toHaveBeenCalledWith();
     expect(wrapper.findComponent(HrvTrends).props('measurements')).toHaveLength(7);
     expect(wrapper.findComponent(LabInsights).props('measurements')).toHaveLength(7);
-    expect(wrapper.text()).toContain('Recent Results');
+    expect(wrapper.text()).toContain('Recent results');
   });
 
   describe('with saved results', () => {
@@ -996,13 +996,13 @@ describe('LabTab.vue', () => {
       const { wrapper } = await openFirstResult();
       clickBodyButton('Delete');
       await flushPromises();
-      expect(dialog()!.textContent).toContain("This can't be undone.");
+      expect(dialog()!.textContent).toContain('This can’t be undone.');
       expect(document.activeElement?.textContent).toBe('Keep');
 
       // Back only withdraws the question.
       expect(goBackInModal()).toBe(true);
       await flushPromises();
-      expect(dialog()!.textContent).not.toContain("This can't be undone.");
+      expect(dialog()!.textContent).not.toContain('This can’t be undone.');
       expect(hrvStorageMock.deleteMeasurement).not.toHaveBeenCalled();
 
       clickBodyButton('Delete');
@@ -1022,7 +1022,7 @@ describe('LabTab.vue', () => {
       expect(hrvStorageMock.deleteMeasurement).toHaveBeenLastCalledWith('measurement-0');
       expect(dialog()).toBeNull();
       expect(wrapper.findComponent(HrvTrends).props('measurements')).toHaveLength(6);
-      expect(document.activeElement?.textContent).toBe('Recent Results');
+      expect(document.activeElement?.textContent).toBe('Recent results');
     });
   });
 
@@ -1040,7 +1040,7 @@ describe('LabTab.vue', () => {
 
     expect(wrapper.text()).toContain('Suggested practice rate');
     expect(wrapper.findComponent(LabInsights).exists()).toBe(false);
-    expect(wrapper.text()).not.toContain('Recent Results');
+    expect(wrapper.text()).not.toContain('Recent results');
   });
 
   it('names the new routine and shows the new rate after an assessment is saved', async () => {
@@ -1051,7 +1051,7 @@ describe('LabTab.vue', () => {
     const open = () =>
       wrapper
         .findAll('button')
-        .find((button) => button.text().includes('Estimate My Breathing Response'))!
+        .find((button) => button.text().includes('Estimate my breathing response'))!
         .trigger('click');
     await open();
     hrvStorageMock.getLatestAssessment.mockResolvedValueOnce({
@@ -1237,7 +1237,7 @@ describe('LabTab.vue', () => {
     expect(document.body.querySelector('hr-tachogram-stub')).not.toBeNull();
 
     Array.from(document.body.querySelectorAll('button'))
-      .find((button) => button.textContent?.trim() === 'Stop Measurement')!
+      .find((button) => button.textContent?.trim() === 'Stop measurement')!
       .click();
     await wrapper.vm.$nextTick();
     expect(scgService.stop).toHaveBeenCalledOnce();
@@ -1267,7 +1267,7 @@ describe('LabTab.vue', () => {
     await flushPromises();
 
     expect(document.body.textContent).toContain('Unable to start camera preview.');
-    expect(document.body.textContent).not.toContain('Stop Measurement');
+    expect(document.body.textContent).not.toContain('Stop measurement');
 
     await lastLifecycleOptions?.onInactive();
     await wrapper.vm.$nextTick();

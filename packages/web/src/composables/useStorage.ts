@@ -125,10 +125,10 @@ function commitRecords<T>(state: Ref<T[]>, storageKey: string, operation: string
 }
 
 function commitConfigs(next: BreathingConfig[]) {
-  commitRecords(configs, CONFIGS_STORAGE_KEY, 'Breathing preset', next);
+  commitRecords(configs, CONFIGS_STORAGE_KEY, 'Your routine', next);
 }
 
-function commitSessions(next: Session[], operation = 'Breathing session') {
+function commitSessions(next: Session[], operation = 'Your session') {
   commitRecords(sessions, SESSIONS_STORAGE_KEY, operation, next);
 }
 
@@ -234,7 +234,7 @@ export function useStorage() {
     const config = parseStorable(
       BreathingConfigSchema,
       { ...input, id: uuidv4(), createdAt: new Date(), updatedAt: new Date() },
-      'Breathing preset'
+      'Your routine'
     );
     commitConfigs([...toRaw(configs.value), config]);
     return config;
@@ -259,7 +259,7 @@ export function useStorage() {
     const updated = parseStorable(
       BreathingConfigSchema,
       { ...current[index], ...updates, updatedAt: new Date() },
-      'Breathing preset'
+      'Your routine'
     );
     commitConfigs(replaceAt(current, index, updated));
     return configs.value[index];
@@ -287,7 +287,7 @@ export function useStorage() {
         startedAt: new Date(),
         ...(checkIn ? { checkIn } : {}),
       },
-      'Breathing session'
+      'Your session'
     );
     commitSessions([session, ...toRaw(sessions.value)]); // Newest first
     return session;
@@ -310,11 +310,7 @@ export function useStorage() {
     const index = current.findIndex((s) => s.id === id);
     if (index === -1) return undefined;
 
-    const updated = parseStorable(
-      SessionSchema,
-      { ...current[index], ...updates },
-      'Breathing session'
-    );
+    const updated = parseStorable(SessionSchema, { ...current[index], ...updates }, 'Your session');
     commitSessions(replaceAt(current, index, updated));
     return sessions.value[index];
   }
@@ -382,7 +378,7 @@ export function useStorage() {
   }
 
   function deleteAllSessions(): void {
-    commitSessions([], 'Breathing history');
+    commitSessions([], 'Your journal');
   }
 
   function clearPracticeData(): void {

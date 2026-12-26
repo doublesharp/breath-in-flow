@@ -104,11 +104,11 @@ Frequency bands are reported as signal components. The app does not infer a diag
 
 ## Privacy
 
-Breathing sessions, presets, and measurement records are stored locally on the device. Pulse Variability measurements and resonance assessments use IndexedDB as their authoritative store; breathing configurations and sessions remain in localStorage. No account or cloud sync is required.
+Breathing sessions, routines, and measurement records are stored locally on the device. Pulse Variability measurements and resonance assessments use IndexedDB as their authoritative store; breathing configurations and sessions remain in localStorage. No account or cloud sync is required.
 
 On initialization, valid legacy resonance assessments are migrated from localStorage to IndexedDB. Migration is idempotent, does not duplicate an existing assessment, and records completion only after successful persistence. Stored data is validated one record at a time; safe legacy defaults are applied where documented, and one corrupt record cannot prevent valid siblings from loading. Camera frames are processed during sensing and are not archived as photos or video by the app.
 
-Removing app data, clearing browser/site storage, or uninstalling the application can delete this local history. The app does not currently provide cross-device backup or account recovery.
+Removing app data, clearing browser/site storage, or uninstalling the application can delete this local history. **Help → Data → Export backup** saves a copy that can be restored on this or another device.
 
 ## Device and method limitations
 

@@ -42,9 +42,9 @@ To check for a new version, open **Help → Data → App updates**. Automatic ch
 
 ## What it does
 
-- **Start quickly with guided routines.** Built-in presets cover Box Breathing, Coherent Breathing, 4-7-8 Relaxation, Altitude Adapted 3-5-7, Stress Relief, and Diaphragm Resistance Training. Star a routine to pin it to Practice, or save and edit your own presets.
-- **Follow visual, sound, and voice cues.** An expanding breathing guide, five metronome themes, and offline voice guidance help you follow each phase. Screen readers announce phase changes. Active sessions pause automatically if you switch away on iOS or Android.
-- **Customize every phase and hold.** Adjust inhale, hold, exhale, and rest timings, configure timed or tolerance-based extended holds (including a second hold phase), and set target sets.
+- **Start quickly with guided routines.** Built-in routines cover Box Breathing, Coherent Breathing, 4-7-8 Relaxation, Altitude Adapted 3-5-7, Stress Relief, and Diaphragm Resistance Training. Star a routine to pin it to Practice, or save and edit your own.
+- **Follow visual, sound, and voice cues.** An expanding breathing guide, five beat sounds, and offline voice guidance help you follow each phase. Screen readers announce phase changes. Active sessions pause automatically if you switch away on iOS or Android.
+- **Customize every phase and hold.** Adjust inhale, hold, exhale, and rest timings, add one or two extended holds that are timed or run at your pace, and choose how many sets to practice.
 - **Track progress locally.** Journal records completed sets, full breathing patterns, extended holds, notes, and optional before-and-after feeling check-ins. Analytics charts weekly sessions and hold-time trends across completed sessions.
 - **Explore Pulse Variability (optional).** Measure seated pulse variability using your phone's camera or chest motion sensors, or run a five-rate breathing response assessment to suggest a comfortable practice cadence.
 - **Own your data.** Breath in Flow requires no account and sends no telemetry. Export a local JSON backup, restore on a new device, or erase all local data in one step from **Help → Data**.
@@ -52,8 +52,8 @@ To check for a new version, open **Help → Data → App updates**. Automatic ch
 ## Get started
 
 1. Choose a starting goal during onboarding and open **Practice**.
-2. Pick a duration, load a preset from **Routines**, or open **Adjust rhythm**. Drag the peak to balance inhale and exhale. Choose **Try one breath** to preview the timing and sound without saving a session.
-3. Tap **Start Practice** and follow the guide. Press **Space** or **Enter** on desktop to release an active tolerance hold.
+2. Pick a duration, choose a routine from **Routines**, or open **Adjust rhythm**. Drag the peak to balance inhale and exhale. Choose **Try one breath** to preview the timing and sound without saving a session.
+3. Tap **Start practice** and follow the guide. On a computer, press **Space** or **Enter** to end a hold that runs at your pace.
 4. Tap the mountain for **Horizon view** or the expand button to hide the countdown. The app remembers your guide and countdown choices. Switch **Beat** and **Voice** on or off independently. Tap **Stop** to pause while you decide whether to continue, save your progress, or exit.
 
 When starting a breathing response assessment in **Pulse Variability**, tap **Test audio** before positioning your phone. The trial screen shows the current breathing phase.

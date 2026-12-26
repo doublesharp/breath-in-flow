@@ -284,7 +284,7 @@ describe('ResonanceAssessment', () => {
   it('renders INTRO phase by default', () => {
     const wrapper = mount(ResonanceAssessment);
     expect(phaseHeading(wrapper).text()).toBe('Estimated Breathing Response');
-    expect(wrapper.text()).toContain('Start Assessment');
+    expect(wrapper.text()).toContain('Start assessment');
   });
 
   it('focuses and politely announces each replaced assessment phase heading', async () => {
@@ -294,7 +294,7 @@ describe('ResonanceAssessment', () => {
     await wrapper.vm.$nextTick();
 
     const heading = phaseHeading(wrapper);
-    expect(heading.text()).toBe('Rate Your Trials');
+    expect(heading.text()).toBe('Rate your trials');
     expect(heading.attributes('aria-live')).toBe('polite');
     expect(document.activeElement).toBe(heading.element);
     wrapper.unmount();
@@ -321,7 +321,7 @@ describe('ResonanceAssessment', () => {
     expect(wrapper.emitted('cancel')).toBeTruthy();
   });
 
-  it('transitions to WARMUP when Start Assessment clicked', async () => {
+  it('transitions to WARMUP when Start assessment clicked', async () => {
     const wrapper = mount(ResonanceAssessment);
     await wrapper.find('[data-testid="start-btn"]').trigger('click');
     await flushPromises();
@@ -342,7 +342,7 @@ describe('ResonanceAssessment', () => {
     await wrapper.find('[data-testid="start-btn"]').trigger('click');
 
     expect(requestSensorPermissions).toHaveBeenCalledWith('accelerometer');
-    expect(wrapper.text()).toContain('Start Assessment');
+    expect(wrapper.text()).toContain('Start assessment');
 
     resolvePermission({ camera: 'granted', motion: 'granted' });
     await flushPromises();
@@ -367,7 +367,7 @@ describe('ResonanceAssessment', () => {
     resolvePermission({ camera: 'granted', motion: 'granted' });
     await flushPromises();
 
-    expect(wrapper.text()).toContain('Start Assessment');
+    expect(wrapper.text()).toContain('Start assessment');
     expect(wrapper.text()).toContain('interrupted');
     expect(wrapper.find('[data-testid="breathing-visualizer"]').exists()).toBe(false);
 
@@ -388,7 +388,7 @@ describe('ResonanceAssessment', () => {
     await wrapper.find('[data-testid="start-btn"]').trigger('click');
     await flushPromises();
 
-    expect(wrapper.text()).toContain('Start Assessment');
+    expect(wrapper.text()).toContain('Start assessment');
     expect(wrapper.text()).toContain('Motion sensor permission denied');
     expect(wrapper.find('[data-testid="breathing-visualizer"]').exists()).toBe(false);
   });
@@ -408,7 +408,7 @@ describe('ResonanceAssessment', () => {
       await wrapper.find('[data-testid="start-btn"]').trigger('click');
 
       expect(requestSensorPermissions).toHaveBeenCalledWith(mode);
-      expect(wrapper.text()).toContain('Start Assessment');
+      expect(wrapper.text()).toContain('Start assessment');
       expect(wrapper.find('[data-testid="breathing-visualizer"]').exists()).toBe(false);
 
       resolvePermission({ camera: 'granted', motion: 'granted' });
@@ -428,7 +428,7 @@ describe('ResonanceAssessment', () => {
     await wrapper.find('[data-testid="start-btn"]').trigger('click');
     await flushPromises();
 
-    expect(wrapper.text()).toContain('Start Assessment');
+    expect(wrapper.text()).toContain('Start assessment');
     expect(wrapper.text()).toContain('Camera permission denied');
     expect(wrapper.text()).not.toContain('Continue with manual scoring for this trial.');
     expect(wrapper.find('[data-testid="breathing-visualizer"]').exists()).toBe(false);
@@ -460,7 +460,7 @@ describe('ResonanceAssessment', () => {
     await wrapper.find('[data-testid="start-btn"]').trigger('click');
     await wrapper.find('[data-testid="cancel-btn"]').trigger('click');
 
-    await buttonNamed(wrapper, 'End Assessment').trigger('click');
+    await buttonNamed(wrapper, 'End assessment').trigger('click');
 
     expect(wrapper.emitted('cancel')).toBeTruthy();
     expect(wrapper.text()).not.toContain('End the assessment?');
@@ -482,7 +482,7 @@ describe('ResonanceAssessment', () => {
 
     expect(ppgService.stop).toHaveBeenCalledOnce();
     expect(saveAssessment).not.toHaveBeenCalled();
-    expect(wrapper.text()).toContain('Start Assessment');
+    expect(wrapper.text()).toContain('Start assessment');
     expect(wrapper.text()).toContain('interrupted');
   });
 
@@ -501,7 +501,7 @@ describe('ResonanceAssessment', () => {
 
     expect(ppgService.stop).toHaveBeenCalledOnce();
     expect(saveAssessment).not.toHaveBeenCalled();
-    expect(wrapper.text()).toContain('Start Assessment');
+    expect(wrapper.text()).toContain('Start assessment');
     expect(wrapper.text()).toContain('interrupted');
   });
 
@@ -524,7 +524,7 @@ describe('ResonanceAssessment', () => {
     await flushPromises();
 
     expect(ppgService.stop).toHaveBeenCalledTimes(2);
-    expect(wrapper.text()).toContain('Start Assessment');
+    expect(wrapper.text()).toContain('Start assessment');
     expect(wrapper.text()).toContain(
       'Assessment interrupted when the app became inactive. Return to setup and restart when ready.'
     );
@@ -564,7 +564,7 @@ describe('ResonanceAssessment', () => {
     expect(dialog.attributes('role')).toBe('alertdialog');
     expect(dialog.attributes('aria-modal')).toBe('true');
     expect(dialog.attributes('aria-labelledby')).toBe('cancel-assessment-title');
-    expect(document.activeElement?.textContent).toBe('Keep Going');
+    expect(document.activeElement?.textContent).toBe('Keep going');
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await wrapper.vm.$nextTick();
@@ -665,7 +665,7 @@ describe('ResonanceAssessment', () => {
       const wrapper = mount(ResonanceAssessment);
       await showPhase(wrapper, 'SCORING');
 
-      const calculate = buttonNamed(wrapper, 'Calculate Result');
+      const calculate = buttonNamed(wrapper, 'See your result');
       expect(calculate.attributes('disabled')).toBeDefined();
 
       expect(wrapper.text()).toContain('Rate comfort for all 5 trials to continue');
@@ -680,7 +680,7 @@ describe('ResonanceAssessment', () => {
       expect(wrapper.text()).not.toContain('Rate comfort for all 5 trials to continue');
       await calculate.trigger('click');
 
-      expect(phaseHeading(wrapper).text()).toBe('Suggested Rate');
+      expect(phaseHeading(wrapper).text()).toBe('Suggested rate');
       const rates = wrapper.get('[role="group"][aria-label="Practice rate"]').findAll('button');
       expect(rates).toHaveLength(5);
       await rates[0].trigger('click');
@@ -710,7 +710,7 @@ describe('ResonanceAssessment', () => {
     await buttonNamed(wrapper, 'Resume').trigger('click');
 
     await showPhase(wrapper, 'TRIAL_REST');
-    expect(wrapper.text()).toContain('Rest Quietly');
+    expect(wrapper.text()).toContain('Rest quietly');
     expect(wrapper.text()).toContain('Next: trial 2 of 5, at 6 breaths/min');
     await buttonNamed(wrapper, 'Pause').trigger('click');
     expect(wrapper.text()).toContain('Resume');
@@ -873,7 +873,7 @@ describe('ResonanceAssessment', () => {
 
     await advanceSeconds(140);
     await flushPromises();
-    expect(wrapper.text()).toContain('Rest Quietly');
+    expect(wrapper.text()).toContain('Rest quietly');
 
     await advanceSeconds(121);
     await flushPromises();
@@ -884,7 +884,7 @@ describe('ResonanceAssessment', () => {
     it('shows suggested rate after calculating', async () => {
       const wrapper = mount(ResonanceAssessment);
       await showPhase(wrapper, 'RESULT');
-      expect(wrapper.text()).toContain('Suggested Rate');
+      expect(wrapper.text()).toContain('Suggested rate');
     });
 
     async function rateTrialsAndShowResult() {
@@ -893,8 +893,8 @@ describe('ResonanceAssessment', () => {
       for (const trial of trialCards(wrapper)) {
         await trial.get('[data-testid="comfort-rating"] button').trigger('click');
       }
-      await buttonNamed(wrapper, 'Calculate Result').trigger('click');
-      return { wrapper, save: buttonNamed(wrapper, 'Save as Routine') };
+      await buttonNamed(wrapper, 'See your result').trigger('click');
+      return { wrapper, save: buttonNamed(wrapper, 'Save as routine') };
     }
 
     it.each(['create', 'update'])(
@@ -1010,13 +1010,13 @@ describe('ResonanceAssessment', () => {
       await flushPromises();
 
       await buttonNamed(wrapper, 'Edit ratings').trigger('click');
-      expect(wrapper.text()).toContain('Rate Your Trials');
+      expect(wrapper.text()).toContain('Rate your trials');
 
       await wrapper.get('[data-testid="cancel-btn"]').trigger('click');
       expect(wrapper.get('[data-testid="cancel-assessment-dialog"]').text()).toContain(
         'Your progress so far will be lost.'
       );
-      await buttonNamed(wrapper, 'End Assessment').trigger('click');
+      await buttonNamed(wrapper, 'End assessment').trigger('click');
       expect(wrapper.emitted('cancel')).toHaveLength(1);
     });
 
@@ -1045,7 +1045,7 @@ describe('ResonanceAssessment', () => {
       const wrapper = mount(ResonanceAssessment);
       await showPhase(wrapper, 'RESULT');
 
-      await buttonNamed(wrapper, 'Save as Routine').trigger('click');
+      await buttonNamed(wrapper, 'Save as routine').trigger('click');
 
       expect(localStorage.getItem(CONFIGS_STORAGE_KEY)).toBeNull();
       expect(wrapper.emitted('complete')).toBeUndefined();

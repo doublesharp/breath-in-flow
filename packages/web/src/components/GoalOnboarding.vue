@@ -12,14 +12,7 @@
       class="card-solid flow-paper my-auto grid max-h-full w-full max-w-lg min-w-0 grid-rows-[minmax(0,1fr)_auto] overflow-hidden !p-0 animate-scale-in"
     >
       <div class="min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6">
-        <h2
-          id="goal-onboarding-title"
-          ref="titleRef"
-          tabindex="-1"
-          class="text-2xl font-bold text-primary focus:outline-none"
-        >
-          What brings you here?
-        </h2>
+        <h2 id="goal-onboarding-title" ref="titleRef" tabindex="-1" class="page-title">What brings you here?</h2>
         <p class="mt-2 text-muted">Pick a starting goal. You can change it any time.</p>
 
         <fieldset class="mt-4 space-y-2 sm:mt-6 sm:space-y-3">

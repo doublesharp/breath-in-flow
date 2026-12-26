@@ -159,7 +159,7 @@ describe('SessionHistory.vue', () => {
     const wrapper = mountJournal();
     expect(wrapper.findAll('.journal-week li')).toHaveLength(7);
     expect(wrapper.findAll('.journal-week li.practiced')).toHaveLength(1);
-    expect(wrapper.text()).toContain('1 session completed');
+    expect(wrapper.text()).toContain('1 session in the last seven days');
   });
 
   it('starts a new user with a practice instead of an empty list', async () => {

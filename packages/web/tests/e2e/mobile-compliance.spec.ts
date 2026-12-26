@@ -5,7 +5,7 @@ type GeometryViolation = {
   element: string;
   height: number;
   label: string;
-  reason: 'clipped' | 'undersized' | 'unreachable';
+  reason: 'clipped' | 'undersized' | 'unreachable' | 'zooms on focus';
   width: number;
 };
 
@@ -120,56 +120,38 @@ async function assertMobileCompliance(page: Page, surface: string) {
         if (label) effectiveRect = label.getBoundingClientRect();
       }
 
-      if (effectiveRect.width < 44 || effectiveRect.height < 44) {
+      const report = (reason: GeometryViolation['reason']) =>
         violations.push({
           element: element.tagName.toLowerCase(),
           height: Math.round(effectiveRect.height),
           label: (
             element.getAttribute('aria-label') ||
             element.textContent ||
+            element.id ||
             element.getAttribute('name') ||
             ''
           )
             .trim()
             .replace(/\s+/g, ' ')
             .slice(0, 80),
-          reason: 'undersized',
+          reason,
           width: Math.round(effectiveRect.width),
         });
-      }
 
-      const label = (
-        element.getAttribute('aria-label') ||
-        element.textContent ||
-        element.getAttribute('name') ||
-        ''
-      )
-        .trim()
-        .replace(/\s+/g, ' ')
-        .slice(0, 80);
+      if (effectiveRect.width < 44 || effectiveRect.height < 44) report('undersized');
       if (
         (effectiveRect.left < -1 || effectiveRect.right > window.innerWidth + 1) &&
         !canScrollIntoViewHorizontally(element, effectiveRect)
-      ) {
-        violations.push({
-          element: element.tagName.toLowerCase(),
-          height: Math.round(effectiveRect.height),
-          label,
-          reason: 'clipped',
-          width: Math.round(effectiveRect.width),
-        });
-      }
+      )
+        report('clipped');
       const verticallyOutside =
         effectiveRect.bottom <= 0 || effectiveRect.top >= window.innerHeight;
-      if (verticallyOutside && !hasVerticalScrollContainer(element)) {
-        violations.push({
-          element: element.tagName.toLowerCase(),
-          height: Math.round(effectiveRect.height),
-          label,
-          reason: 'unreachable',
-          width: Math.round(effectiveRect.width),
-        });
-      }
+      if (verticallyOutside && !hasVerticalScrollContainer(element)) report('unreachable');
+      // An iPhone zooms the whole page when a field with smaller text takes focus.
+      const isField = element.matches(
+        'select, textarea, input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"])'
+      );
+      if (isField && parseFloat(style.fontSize) < 16) report('zooms on focus');
     }
 
     return {
@@ -179,7 +161,7 @@ async function assertMobileCompliance(page: Page, surface: string) {
   });
 
   expect(result.overflow, `${surface}: horizontal overflow`).toBeLessThanOrEqual(1);
-  expect(result.violations, `${surface}: undersized targets`).toEqual([]);
+  expect(result.violations, `${surface}: controls`).toEqual([]);
 }
 
 test.beforeEach(async ({ page }) => {
@@ -192,7 +174,7 @@ test('practice starts above the fold and the routine library opens settings dire
   if (testInfo.project.name === 'desktop-chromium')
     await page.setViewportSize({ width: 1280, height: 720 });
   await completeOnboarding(page);
-  const start = page.getByRole('button', { name: 'Start Practice', exact: true });
+  const start = page.getByRole('button', { name: 'Start practice', exact: true });
   await expect(start).toBeInViewport({ ratio: 1 });
   const startIsUncovered = await start.evaluate((button) => {
     const rect = button.getBoundingClientRect();
@@ -201,22 +183,22 @@ test('practice starts above the fold and the routine library opens settings dire
     );
   });
   expect(startIsUncovered).toBe(true);
-  await page.getByRole('button', { name: 'Manage breathing presets' }).click();
-  await page.getByRole('searchbox', { name: 'Search presets' }).fill('five-second');
+  await page.getByRole('button', { name: 'Routines', exact: true }).click();
+  await page.getByRole('searchbox', { name: 'Search routines' }).fill('five-second');
   await expect(page.getByTestId('search-results')).toHaveText('1 routine');
   await page.getByTestId('load-coherent-breathing').click();
   await expect(page.getByTestId('practice-panel').getByRole('heading')).toHaveText(
     'Coherent Breathing'
   );
   await expect(page.getByTestId('practice-panel')).toContainText('1m');
-  await page.getByRole('button', { name: 'Manage breathing presets' }).click();
+  await page.getByRole('button', { name: 'Routines', exact: true }).click();
   await page.getByTestId('create-preset').click();
-  const configuration = page.getByRole('dialog', { name: 'Configure Practice' });
+  const configuration = page.getByRole('dialog', { name: 'Practice settings' });
   await expect(configuration).toBeVisible();
   await configuration.getByRole('button', { name: 'Close practice settings' }).click();
   await expect(configuration).not.toBeVisible();
-  await page.getByRole('button', { name: 'Manage breathing presets' }).click();
-  await page.getByRole('button', { name: 'Practice breathing exercises' }).click();
+  await page.getByRole('button', { name: 'Routines', exact: true }).click();
+  await page.getByRole('button', { name: 'Practice', exact: true }).click();
   await expect(page.getByTestId('practice-panel')).toBeVisible();
   await expect(configuration).not.toBeVisible();
 });
@@ -228,11 +210,11 @@ test('preset editing and local data erasure stay usable on a narrow phone', asyn
   await page.setViewportSize({ width: 360, height: 740 });
   await completeOnboarding(page);
 
-  const configuration = page.getByRole('dialog', { name: 'Configure Practice' });
-  const name = configuration.getByRole('textbox', { name: 'Preset name' });
-  await page.getByRole('button', { name: 'Configure practice' }).click();
+  const configuration = page.getByRole('dialog', { name: 'Practice settings' });
+  const name = configuration.getByRole('textbox', { name: 'Routine name' });
+  await page.getByRole('button', { name: 'Adjust rhythm' }).click();
   await name.fill('Evening reset');
-  await configuration.getByRole('button', { name: 'Save Preset' }).click();
+  await configuration.getByRole('button', { name: 'Save routine' }).click();
   await expect(configuration.getByRole('status')).toHaveText('Saved to Routines');
   await configuration.getByRole('button', { name: 'Close practice settings' }).click();
 
@@ -253,7 +235,7 @@ test('preset editing and local data erasure stay usable on a narrow phone', asyn
     ).toBe(0);
   };
 
-  await page.getByRole('button', { name: 'Manage breathing presets' }).click();
+  await page.getByRole('button', { name: 'Routines', exact: true }).click();
   const edit = page.getByRole('button', { name: 'Edit Evening reset' });
   await checkTarget(edit);
   await edit.click();
@@ -261,7 +243,7 @@ test('preset editing and local data erasure stay usable on a narrow phone', asyn
   await configuration.getByRole('button', { name: 'Close practice settings' }).click();
 
   await page.getByRole('button', { name: 'Open help' }).click();
-  const help = page.getByRole('dialog', { name: 'Help & Guide' });
+  const help = page.getByRole('dialog', { name: 'Help' });
   await help.getByRole('button', { name: 'Data', exact: true }).click();
   const policy = help.getByRole('link', { name: 'Read the privacy policy' });
   await checkTarget(policy);
@@ -293,8 +275,8 @@ test('preset editing and local data erasure stay usable on a narrow phone', asyn
   await expect(onboarding).toBeVisible();
   await onboarding.getByTestId('goal-relax').check();
   await onboarding.getByTestId('save-goal').click();
-  await page.getByRole('button', { name: 'Manage breathing presets' }).click();
-  await expect(page.getByText('No saved configurations yet.')).toBeVisible();
+  await page.getByRole('button', { name: 'Routines', exact: true }).click();
+  await expect(page.getByText('None yet')).toBeVisible();
 });
 
 test('gradient follows breathing pressure and freezes on pause or reduced motion', async ({
@@ -352,14 +334,14 @@ test('primary phone surfaces meet the mobile interaction contract', async ({ pag
   await assertMobileCompliance(page, 'Practice home');
   await reviewScreenshot(page, testInfo, 'mobile-practice-home');
 
-  await page.getByRole('button', { name: 'Configure practice' }).click();
-  const configuration = page.getByRole('dialog', { name: 'Configure Practice' });
+  await page.getByRole('button', { name: 'Adjust rhythm' }).click();
+  const configuration = page.getByRole('dialog', { name: 'Practice settings' });
   await expect(configuration).toBeVisible();
-  await assertMobileCompliance(page, 'Configure Practice');
+  await assertMobileCompliance(page, 'Practice settings');
   await reviewScreenshot(page, testInfo, 'mobile-configure-practice');
   await configuration.getByRole('button', { name: 'Close practice settings' }).click();
 
-  await page.getByRole('button', { name: 'Pulse Variability', exact: true }).click();
+  await page.getByRole('button', { name: 'Pulse', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Pulse Variability' })).toBeVisible();
   await assertMobileCompliance(page, 'Pulse Variability home');
   await reviewScreenshot(page, testInfo, 'mobile-pulse-variability');
@@ -370,7 +352,7 @@ test('primary phone surfaces meet the mobile interaction contract', async ({ pag
   await assertMobileCompliance(page, 'Pulse Variability preparation');
   await preparation.getByRole('button', { name: 'Cancel' }).click();
 
-  await page.getByRole('button', { name: 'View session history' }).click();
+  await page.getByRole('button', { name: 'Journal', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Journal', exact: true })).toBeVisible();
   await assertMobileCompliance(page, 'Empty journal');
   await addFinishedSession(page);
@@ -381,19 +363,25 @@ test('primary phone surfaces meet the mobile interaction contract', async ({ pag
   await details.getByRole('button', { name: 'Done' }).click();
   await assertMobileCompliance(page, 'Journal');
 
-  await page.getByRole('button', { name: 'Manage breathing presets' }).click();
-  await expect(page.getByRole('heading', { name: 'Saved Presets' })).toBeVisible();
+  await page.getByRole('button', { name: 'Routines', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Your routines' })).toBeVisible();
   await assertMobileCompliance(page, 'Presets');
 
-  await page.getByRole('button', { name: 'View session history' }).click();
+  await page.getByRole('button', { name: 'Journal', exact: true }).click();
   await page.getByRole('button', { name: 'Analytics', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Analytics', exact: true })).toBeVisible();
   await assertMobileCompliance(page, 'Analytics');
 
   await page.getByRole('button', { name: 'Open help' }).click();
-  const help = page.getByRole('dialog', { name: 'Help & Guide' });
+  const help = page.getByRole('dialog', { name: 'Help' });
   await expect(help).toBeVisible();
   await assertMobileCompliance(page, 'Help');
+  const frame = await help.boundingBox();
+  for (const topic of await help.locator('.help-tabs').getByRole('button').all()) {
+    await topic.click();
+    expect(await help.boundingBox(), 'every topic keeps the window in place').toEqual(frame);
+  }
+  await help.getByRole('button', { name: 'Start', exact: true }).click();
   await expect(help.locator('.help-tab-strip')).toHaveClass(/help-tab-strip-overflow/);
   const scrollRight = help.getByRole('button', { name: 'Scroll help topics right' });
   await expect(scrollRight).toBeVisible();
@@ -406,10 +394,10 @@ test('primary phone surfaces meet the mobile interaction contract', async ({ pag
   await expect(tips).toBeInViewport({ ratio: 1 });
   await expect(scrollRight).toBeHidden();
   await tips.click();
-  await expect(help.getByRole('heading', { name: 'Building Your Practice' })).toBeVisible();
+  await expect(help.getByRole('heading', { name: 'Building your practice' })).toBeVisible();
 });
 
-test('wide header and Configure Practice spacing remain responsive', async ({ page }, testInfo) => {
+test('wide header and Practice settings spacing remain responsive', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop-chromium', 'Desktop-only visual review');
   await completeOnboarding(page);
   await assertMobileCompliance(page, 'Wide Practice home');
@@ -417,20 +405,27 @@ test('wide header and Configure Practice spacing remain responsive', async ({ pa
 
   // Avoid subpixel rounding differences from scaling the SVG curve on entry.
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.getByRole('button', { name: 'Configure practice' }).click();
-  await expect(page.getByRole('dialog', { name: 'Configure Practice' })).toBeVisible();
-  await assertMobileCompliance(page, 'Wide Configure Practice');
+  await page.getByRole('button', { name: 'Adjust rhythm' }).click();
+  await expect(page.getByRole('dialog', { name: 'Practice settings' })).toBeVisible();
+  await assertMobileCompliance(page, 'Wide Practice settings');
+  const textSize = (name: string) =>
+    page
+      .getByRole('heading', { name, exact: true })
+      .evaluate((heading) => parseFloat(getComputedStyle(heading).fontSize));
+  const title = await textSize('Practice settings');
+  for (const section of ['Your rhythm', 'Extended hold', 'Sets', 'During practice'])
+    expect(await textSize(section), section).toBeLessThanOrEqual(title);
   await reviewScreenshot(page, testInfo, 'desktop-configure-practice');
 });
 
-test('Configure Practice remains usable in landscape with enlarged text', async ({ page }) => {
+test('Practice settings remains usable in landscape with enlarged text', async ({ page }) => {
   test.skip(test.info().project.name !== 'android-phone', 'Phone-only landscape audit');
   await page.setViewportSize({ width: 844, height: 390 });
   await completeOnboarding(page);
   await page.addStyleTag({ content: 'html { font-size: 20px !important; }' });
-  await page.getByRole('button', { name: 'Configure practice' }).click();
+  await page.getByRole('button', { name: 'Adjust rhythm' }).click();
 
-  const configuration = page.getByRole('dialog', { name: 'Configure Practice' });
+  const configuration = page.getByRole('dialog', { name: 'Practice settings' });
   await expect(configuration).toBeVisible();
   await expect(
     configuration.getByRole('button', { name: 'Close practice settings' })
@@ -438,7 +433,7 @@ test('Configure Practice remains usable in landscape with enlarged text', async 
   await expect(configuration.getByRole('button', { name: 'Use these settings' })).toBeInViewport({
     ratio: 1,
   });
-  await assertMobileCompliance(page, 'Landscape Configure Practice');
+  await assertMobileCompliance(page, 'Landscape Practice settings');
 });
 
 test('an engine too old for the styles says how to update instead of opening a broken app', async ({
@@ -460,7 +455,7 @@ test('Help tabs fit in one row on tablet and desktop', async ({ page }, testInfo
   test.skip(testInfo.project.name !== 'desktop-chromium', 'Tablet and desktop widths');
   await completeOnboarding(page);
   await page.getByRole('button', { name: 'Open help' }).click();
-  const help = page.getByRole('dialog', { name: 'Help & Guide' });
+  const help = page.getByRole('dialog', { name: 'Help' });
   const tabs = help.locator('.help-tabs');
   await expect(tabs.getByRole('button')).toHaveCount(7);
 
