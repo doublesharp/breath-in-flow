@@ -416,7 +416,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   flex-wrap: wrap;
 }
 .practice-extras {
-  margin-top: 0.55rem;
+  margin: 0.55rem -0.5rem 0;
 }
 .pulse-invite button {
   display: inline-flex;
@@ -600,7 +600,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   .practice-landing {
     display: flex;
     flex-direction: column;
-    min-height: calc(100svh - 72px - env(safe-area-inset-bottom, 0px));
+    min-height: calc(100svh - var(--tab-bar));
   }
   .lake-cover {
     width: 100%;
@@ -631,7 +631,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
     color: var(--ink);
   }
   .practice-choice {
-    padding: 0 clamp(1.2rem, 7vw, 2rem) 1rem;
+    padding: 0 clamp(1.2rem, 7vw, 2rem) 0.25rem;
     max-width: 29rem;
     flex: 1;
     display: flex;
@@ -737,9 +737,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
 /* A sideways phone's artwork is too small for that, so the header takes its own row again. */
 @media (max-height: 540px) and (min-width: 600px) and (max-width: 1023px) {
   .practice-landing {
-    min-height: calc(
-      100svh - 138px - env(safe-area-inset-bottom, 0px) - env(safe-area-inset-top, 0px)
-    );
+    min-height: calc(100svh - 53px - var(--tab-bar) - env(safe-area-inset-top, 0px));
   }
   .at-home .app-header {
     position: relative;

@@ -1,6 +1,6 @@
 <template>
   <div
-    class="app-shell min-h-screen relative pb-[calc(72px+env(safe-area-inset-bottom,0px))] lg:pb-0"
+    class="app-shell min-h-screen relative pb-(--tab-bar) lg:pb-0"
     :class="{ 'flow-paper': pageTone === 'light', 'at-home': activeTab === 'practice' }"
   >
     <!-- Animated background -->
@@ -105,7 +105,7 @@
         <button
           v-for="tab in tabs"
           :key="tab.id"
-          class="flex min-h-[60px] min-w-0 flex-1 flex-col items-center justify-center gap-1 text-muted"
+          class="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 text-muted"
           :aria-current="isCurrent(tab.id) ? 'page' : undefined"
           @click="activeTab = tab.id"
         >

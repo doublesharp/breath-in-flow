@@ -22,6 +22,8 @@
   --focus-ring: var(--accent-sage);
   /* How much of the screen an iPhone keyboard covers. Set by utils/inputMethods.ts. */
   --keyboard: 0px;
+  /* The height of the tab bar, which lies over the end of the page. */
+  --tab-bar: calc(3rem + 1px + max(0.5rem, env(safe-area-inset-bottom, 0px)));
   --arrow-on-dark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23b5c7bb' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --arrow-on-light: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2351685d' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --select-arrow: var(--arrow-on-dark);
@@ -592,8 +594,7 @@ html[data-keyboard] .mobile-nav {
   padding: 1.5rem;
   transition: border-color 0.16s ease;
   /* Clear of the header and the tab bar when a card scrolls into view. */
-  scroll-margin: calc(env(safe-area-inset-top, 0px) + 4.75rem) 0
-    calc(env(safe-area-inset-bottom, 0px) + 5.25rem);
+  scroll-margin: calc(env(safe-area-inset-top, 0px) + 4.75rem) 0 calc(var(--tab-bar) + 1rem);
 }
 @media (min-width: 1024px) {
   .routine-card {
@@ -644,7 +645,7 @@ html[data-keyboard] .mobile-nav {
   flex-wrap: wrap;
   gap: 0.5rem;
   justify-content: center;
-  margin-top: 0.75rem;
+  margin: 0.75rem -0.5rem 0;
 }
 .pinned-routines button {
   display: inline-flex;
@@ -742,7 +743,7 @@ html[data-keyboard] .mobile-nav {
   }
 }
 
-@media (max-height: 520px) {
+@media (max-height: 540px) {
   .app-main {
     padding-block: 0.5rem;
   }

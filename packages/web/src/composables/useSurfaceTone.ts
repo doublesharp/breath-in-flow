@@ -8,7 +8,10 @@ const THEME_COLORS: Record<SurfaceTone, string> = { light: '#faf7ee', dark: '#0d
 
 // Full-screen surfaces stack over the page, so the newest one is behind the status bar.
 const surfaces = new Map<symbol, SurfaceTone>();
+// Open dialogs that dim the page behind them, the status bar included.
+const dimming = new Set<symbol>();
 let applied: SurfaceTone | undefined;
+let barsFor: SurfaceTone | undefined;
 let drawsBehindBars: Promise<boolean> | undefined;
 
 // The page reaches behind the system bars on iOS, and on Android 15 or later with
@@ -20,9 +23,11 @@ async function pageIsBehindBars(): Promise<boolean> {
 }
 
 async function styleSystemBars(tone: SurfaceTone) {
+  if (tone === barsFor) return;
+  barsFor = tone;
   try {
     drawsBehindBars ??= pageIsBehindBars();
-    if (!(await drawsBehindBars) || tone !== applied) return;
+    if (!(await drawsBehindBars) || tone !== barsFor) return;
     await SystemBars.setStyle({
       style: tone === 'dark' ? SystemBarsStyle.Dark : SystemBarsStyle.Light,
     });
@@ -33,11 +38,11 @@ async function styleSystemBars(tone: SurfaceTone) {
 
 function applyTopSurface() {
   const tone = [...surfaces.values()].at(-1) ?? 'light';
+  void styleSystemBars(dimming.size ? 'dark' : tone);
   if (tone === applied) return;
   applied = tone;
   document.documentElement.dataset.surface = tone;
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLORS[tone]);
-  void styleSystemBars(tone);
 }
 
 /** Reports the brightness of a full-screen surface while it is shown. */
@@ -51,6 +56,20 @@ export function useSurfaceTone(tone: MaybeRefOrGetter<SurfaceTone | undefined>) 
   });
   onScopeDispose(() => {
     surfaces.delete(id);
+    applyTopSurface();
+  });
+}
+
+/** Gives the status bar light icons while a dialog dims the page. */
+export function useDimmedPage(dimmed: MaybeRefOrGetter<boolean>) {
+  const id = Symbol('dialog');
+  watchEffect(() => {
+    if (toValue(dimmed)) dimming.add(id);
+    else dimming.delete(id);
+    applyTopSurface();
+  });
+  onScopeDispose(() => {
+    dimming.delete(id);
     applyTopSurface();
   });
 }

@@ -88,6 +88,47 @@ describe('useSurfaceTone', () => {
     expect(native.setStyle).toHaveBeenCalledTimes(2);
   });
 
+  it('gives the bars light icons while a dialog dims a light page', async () => {
+    native.platform = 'ios';
+    await mountSurface(ref<Tone>('light'));
+    const { useModalIsolation } = await import('@/composables/useModalIsolation');
+    const open = ref(true);
+    const overlay = ref('flow-overlay');
+    const dialog = mount(
+      defineComponent({
+        setup() {
+          const card = ref<HTMLElement | null>(null);
+          useModalIsolation(card, open);
+          return { card, open, overlay };
+        },
+        template: '<div v-if="open" :class="overlay"><div ref="card" role="dialog" /></div>',
+      })
+    );
+    await flushPromises();
+    expect(native.setStyle).toHaveBeenLastCalledWith({ style: 'DARK' });
+    expect(document.documentElement.dataset.surface).toBe('light');
+
+    open.value = false;
+    await flushPromises();
+    expect(native.setStyle).toHaveBeenLastCalledWith({ style: 'LIGHT' });
+
+    // A dialog that fills the screen has a surface of its own to report.
+    overlay.value = 'task-dialog';
+    open.value = true;
+    await flushPromises();
+    expect(native.setStyle).toHaveBeenLastCalledWith({ style: 'LIGHT' });
+
+    open.value = false;
+    await nextTick();
+    overlay.value = 'flow-overlay';
+    open.value = true;
+    await flushPromises();
+    expect(native.setStyle).toHaveBeenLastCalledWith({ style: 'DARK' });
+    dialog.unmount();
+    await flushPromises();
+    expect(native.setStyle).toHaveBeenLastCalledWith({ style: 'LIGHT' });
+  });
+
   it.each([
     ['Android 14', { androidSDKVersion: 34, webViewVersion: '144.0.7559.1' }],
     ['an outdated WebView', { androidSDKVersion: 36, webViewVersion: '133.0.6943.1' }],

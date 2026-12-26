@@ -1,4 +1,5 @@
 import { nextTick, onBeforeUnmount, onMounted, watch, type Ref, type WatchSource } from 'vue';
+import { useDimmedPage } from './useSurfaceTone';
 
 interface ModalIsolationOptions {
   backgroundRef?: Ref<HTMLElement | null>;
@@ -238,6 +239,7 @@ export function useModalIsolation(
     else older?.dialog.focus();
   }
 
+  useDimmedPage(() => openRef.value && !!dialogRef.value?.closest('.flow-overlay'));
   const stopWatching = watch(openRef, (open) => {
     if (open) void activate();
     else deactivate();
