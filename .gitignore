@@ -48,4 +48,5 @@ packages/web/ios/App/Pods/
 
 # Keep screenshots in the review output, outside version control.
 docs/screenshots/
+store-images/
 packages/web/tests/e2e/*-snapshots/*.png

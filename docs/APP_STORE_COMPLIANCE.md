@@ -48,7 +48,7 @@ Google Play requires the sentence about the camera and motion sensors and the cl
 
 ### Store images
 
-Show the app itself, without device frames or added text.
+Show the app itself, without device frames or added text. Keep the images in `store-images/`, which Git ignores and a full build leaves in place.
 
 | Store       | Image                                | Size in pixels                        | Count   |
 | ----------- | ------------------------------------ | ------------------------------------- | ------- |
@@ -65,10 +65,10 @@ Show the app itself, without device frames or added text.
 
 Everything but Google Play’s icon must have no transparency. App Store Connect needs the medium iPhone and 13-inch iPad images. Google Play needs at least three foldable images from April 2027. Apple needs iPhone Duo images from April 2027 for a build made with the iOS 27.1 SDK or later. [App Store screenshot sizes](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications) · [Google Play preview assets](https://support.google.com/googleplay/android-developer/answer/9866151)
 
-On an iPhone 17, iPhone 17 Pro Max, or 13-inch iPad simulator, `xcrun simctl io booted screenshot --type=jpeg image.jpg` saves the exact size without the transparency channel a PNG would have. On an Android emulator, set the shape first, then capture and restore it:
+On an iPhone 17, iPhone 17 Pro Max, or 13-inch iPad simulator, `xcrun simctl io booted screenshot --type=jpeg image.jpg` saves the exact size without the transparency channel a PNG would have. On the iPad, first choose **Settings → Multitasking & Gestures → Full Screen Apps** to hide the window's resize handle. On an Android emulator, set the shape first, then capture and restore it:
 
 ```sh
-adb shell wm size 1080x1920 && adb shell wm density 400
+adb shell wm size 1080x1920 && adb shell wm density 360
 adb exec-out screencap -p > phone.png
 adb shell wm size reset && adb shell wm density reset
 ```
@@ -136,4 +136,5 @@ The build stops if the bundle is unsigned. Confirm that the signer matches the u
 - [ ] From **Settings**, open the privacy policy offline and return to the app. Check the hosted policy separately from a clean browser. Use VoiceOver and TalkBack to navigate the policy link and confirm that the erase dialog starts on Cancel.
 - [ ] Create test sessions, a routine, a pulse reading, and preferences. Export a backup, cancel one erase attempt, then confirm it. Check the success message, empty Journal, Routines, and Pulse Variability results, and reset preferences after relaunch. Restore the backup and check that the app remains usable.
 - [ ] On a foldable, or the emulator’s two **Foldable** profiles, fold and unfold during a practice. Confirm that the breath count and countdown carry on and that every control stays in view. Repeat with a half-written note, in split screen, and with the phone turned sideways. During a camera reading, open the camera in the other half of a split screen and confirm that the reading stops with an explanation.
+- [ ] Type in a search, a number field, a routine name, and a note, upright and sideways. Confirm that the field stays in view above the keyboard and that Return closes the keyboard, except in a note.
 - [ ] At a narrow device width and with large system text, check the routine controls, Settings, and erase confirmation for wrapping, touch targets, and scrolling.
