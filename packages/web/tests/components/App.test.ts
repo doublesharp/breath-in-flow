@@ -40,6 +40,7 @@ const childStubs = {
   AnalyticsDashboard: true,
   LabTab: true,
   HelpSystem: true,
+  AppSettings: true,
 };
 
 /** A tab button, found by the name people see. */
@@ -142,24 +143,32 @@ describe('App.vue', () => {
     }
   });
 
-  it('lets an open dialog handle Android Back before navigating or exiting', async () => {
+  it('opens Settings from its own button and closes it on Android Back before navigating', async () => {
     usePreferences().setGoal('RELAX');
-    const wrapper = mount(App, {
-      attachTo: document.body,
-      global: { stubs: { ...childStubs, HelpSystem: false, DataSupportSettings: true } },
-    });
+    const wrapper = mount(App, { attachTo: document.body, global: { stubs: childStubs } });
     await flushPromises();
-    const vm = wrapper.vm as unknown as { activeTab: string; helpOpen: boolean };
+    const vm = wrapper.vm as unknown as { activeTab: string };
     vm.activeTab = 'history';
-    vm.helpOpen = true;
+    await wrapper.get('[aria-label="Open settings"]').trigger('click');
     await flushPromises();
-    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+    const dialog = () => document.body.querySelector('[role="dialog"]');
+    expect(dialog()?.querySelector('h2')?.textContent).toBe('Settings');
 
     nativeAppMocks.backHandler?.();
     await flushPromises();
-    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(dialog()).toBeNull();
     expect(vm.activeTab).toBe('history');
     expect(nativeAppMocks.exitApp).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it('opens Settings when Practice asks for a backup', async () => {
+    usePreferences().setGoal('RELAX');
+    const wrapper = mount(App, { attachTo: document.body, global: { stubs: childStubs } });
+    await flushPromises();
+    wrapper.getComponent({ name: 'BreathingPractice' }).vm.$emit('open-backup');
+    await flushPromises();
+    expect(document.body.querySelector('[data-testid="settings-dialog"]')).not.toBeNull();
     wrapper.unmount();
   });
 

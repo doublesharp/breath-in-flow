@@ -108,7 +108,7 @@ Breathing sessions, routines, and measurement records are stored locally on the 
 
 On initialization, valid legacy resonance assessments are migrated from localStorage to IndexedDB. Migration is idempotent, does not duplicate an existing assessment, and records completion only after successful persistence. Stored data is validated one record at a time; safe legacy defaults are applied where documented, and one corrupt record cannot prevent valid siblings from loading. Camera frames are processed during sensing and are not archived as photos or video by the app.
 
-Removing app data, clearing browser/site storage, or uninstalling the application can delete this local history. **Help → Data → Export backup** saves a copy that can be restored on this or another device.
+Removing app data, clearing browser/site storage, or uninstalling the application can delete this local history. **Settings → Export backup** saves a copy that can be restored on this or another device.
 
 ## Device and method limitations
 

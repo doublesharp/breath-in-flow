@@ -6,7 +6,7 @@ import { Capacitor } from '@capacitor/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import type { VueWrapper } from '@vue/test-utils';
-import DataSupportSettings from '../../src/components/DataSupportSettings.vue';
+import AppSettings from '../../src/components/AppSettings.vue';
 import { usePreferences } from '../../src/composables';
 import { resetStorageForTesting, useStorage } from '@/composables/useStorage';
 import { useHrvStorage } from '@/composables/useHrvStorage';
@@ -96,7 +96,7 @@ async function withPulseStores(
   });
 }
 
-describe('DataSupportSettings.vue', () => {
+describe('AppSettings.vue', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
@@ -117,13 +117,12 @@ describe('DataSupportSettings.vue', () => {
   });
 
   it('offers GitHub downloads only in copies distributed outside the app stores', async () => {
-    expect(mount(DataSupportSettings).find('#updates-title').exists()).toBe(true);
+    expect(mount(AppSettings).find('#updates-title').exists()).toBe(true);
 
     vi.stubEnv('VITE_DISTRIBUTION', 'store');
     vi.resetModules();
     try {
-      const { default: StoreSettings } =
-        await import('../../src/components/DataSupportSettings.vue');
+      const { default: StoreSettings } = await import('../../src/components/AppSettings.vue');
       const wrapper = mount(StoreSettings);
       expect(wrapper.find('#updates-title').exists()).toBe(false);
       expect(wrapper.html()).not.toContain('github.com');
@@ -134,7 +133,7 @@ describe('DataSupportSettings.vue', () => {
   });
 
   it('links to the privacy policy and explains on-device storage and breath-hold safety', () => {
-    const wrapper = mount(DataSupportSettings);
+    const wrapper = mount(AppSettings);
     expect(wrapper.get('a[href="/privacy.html"]').attributes()).toMatchObject({
       target: '_blank',
       rel: 'noopener noreferrer',
@@ -145,7 +144,7 @@ describe('DataSupportSettings.vue', () => {
 
   it('uses the cancel button as initial focus and dismisses with Escape without erasing', async () => {
     usePreferences().setGoal('RELAX');
-    const wrapper = mount(DataSupportSettings, { attachTo: document.body });
+    const wrapper = mount(AppSettings, { attachTo: document.body });
     const trigger = wrapper.get('[data-testid="erase-all-data"]');
     (trigger.element as HTMLElement).focus();
     await trigger.trigger('click');
@@ -180,7 +179,7 @@ describe('DataSupportSettings.vue', () => {
       tx.objectStore('assessments').put({ id: 'saved-assessment' });
     });
 
-    const wrapper = mount(DataSupportSettings);
+    const wrapper = mount(AppSettings);
     await wrapper.get('[data-testid="erase-all-data"]').trigger('click');
     await wrapper.get('[data-testid="confirm-erase"]').trigger('click');
     await vi.waitFor(() =>
@@ -215,7 +214,7 @@ describe('DataSupportSettings.vue', () => {
     const open = vi.spyOn(indexedDB, 'open').mockImplementationOnce(() => {
       throw new Error('Storage unavailable');
     });
-    const wrapper = mount(DataSupportSettings);
+    const wrapper = mount(AppSettings);
     try {
       await wrapper.get('[data-testid="erase-all-data"]').trigger('click');
       await wrapper.get('[data-testid="confirm-erase"]').trigger('click');
@@ -260,7 +259,7 @@ describe('DataSupportSettings.vue', () => {
         tx.objectStore('measurements').put({ id: 'saved-measurement' });
       });
 
-      const wrapper = mount(DataSupportSettings);
+      const wrapper = mount(AppSettings);
       await vi.waitFor(() =>
         expect(wrapper.find('[aria-label="Remove reminder at 08:00"]').exists()).toBe(true)
       );
@@ -328,7 +327,7 @@ describe('DataSupportSettings.vue', () => {
 
       const storage = useStorage();
       storage.createSession({ ...DEFAULT_BREATHING_CONFIG, name: 'Morning' });
-      const wrapper = mount(DataSupportSettings);
+      const wrapper = mount(AppSettings);
       await vi.waitFor(() => expect(localNotificationsMock.getPending).toHaveBeenCalledTimes(1));
 
       await wrapper.get('[data-testid="erase-all-data"]').trigger('click');
@@ -363,7 +362,7 @@ describe('DataSupportSettings.vue', () => {
       .fn()
       .mockResolvedValue({ ok: true, json: async () => ({ tag_name: 'v0.1.0' }) });
     vi.stubGlobal('fetch', fetchMock);
-    const wrapper = mount(DataSupportSettings);
+    const wrapper = mount(AppSettings);
     const [backups, updates] = wrapper.findAll('[role="switch"]');
 
     try {
@@ -415,52 +414,48 @@ describe('DataSupportSettings.vue', () => {
     }
   });
 
-  it('renders the selected goal', () => {
-    usePreferences().setGoal('BUILD_CONSISTENCY');
-    const wrapper = mount(DataSupportSettings);
-    expect(wrapper.get('[data-testid="selected-goal"]').text()).toContain('consistent');
-  });
-
-  it('changes each of the four goals', async () => {
-    const wrapper = mount(DataSupportSettings);
+  it('shows the saved goal and changes it to each of the four', async () => {
     const prefs = usePreferences();
+    prefs.setGoal('BUILD_CONSISTENCY');
+    const wrapper = mount(AppSettings);
+    const goal = wrapper.get<HTMLSelectElement>('[data-testid="goal-select"]');
+    expect(goal.element.selectedOptions[0].textContent).toBe('Build a consistent habit');
 
-    for (const [testId, goal] of [
-      ['goal-relax', 'RELAX'],
-      ['goal-diaphragm', 'TRAIN_DIAPHRAGM'],
-      ['goal-consistency', 'BUILD_CONSISTENCY'],
-      ['goal-pulse', 'EXPLORE_PULSE_VARIABILITY'],
+    for (const value of [
+      'RELAX',
+      'TRAIN_DIAPHRAGM',
+      'BUILD_CONSISTENCY',
+      'EXPLORE_PULSE_VARIABILITY',
     ] as const) {
-      await wrapper.get(`[data-testid="${testId}"]`).setValue();
-      expect(prefs.selectedGoal.value).toBe(goal);
+      await goal.setValue(value);
+      expect(prefs.selectedGoal.value).toBe(value);
     }
   });
 
   it('keeps the saved goal selected and explains when a change cannot be saved', async () => {
     usePreferences().setGoal('RELAX');
-    const wrapper = mount(DataSupportSettings);
+    const wrapper = mount(AppSettings);
+    const goal = wrapper.get<HTMLSelectElement>('[data-testid="goal-select"]');
     const write = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
       throw new Error('Storage full');
     });
-    const goal = (testId: string) => wrapper.get<HTMLInputElement>(`[data-testid="${testId}"]`);
     try {
-      await goal('goal-diaphragm').setValue(true);
+      await goal.setValue('TRAIN_DIAPHRAGM');
       expect(wrapper.get('[data-testid="goal-error"]').text()).toContain('could not be saved');
-      expect(goal('goal-diaphragm').element.checked).toBe(false);
-      expect(goal('goal-relax').element.checked).toBe(true);
+      expect(goal.element.value).toBe('RELAX');
     } finally {
       write.mockRestore();
     }
 
-    await goal('goal-diaphragm').setValue(true);
+    await goal.setValue('TRAIN_DIAPHRAGM');
     expect(wrapper.find('[data-testid="goal-error"]').exists()).toBe(false);
-    expect(wrapper.get('[data-testid="selected-goal"]').text()).toBe('Train my diaphragm');
+    expect(goal.element.value).toBe('TRAIN_DIAPHRAGM');
   });
 
   it('names a backup after the local day and announces the outcome', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 12, 23, 30) });
     try {
-      const wrapper = mount(DataSupportSettings);
+      const wrapper = mount(AppSettings);
       await wrapper.get('[data-testid="export-backup"]').trigger('click');
       await flushPromises();
       expect(supportMocks.shareBackupFile).toHaveBeenCalledWith(
@@ -474,7 +469,7 @@ describe('DataSupportSettings.vue', () => {
   });
 
   it('does not touch native or backup APIs on mount', () => {
-    mount(DataSupportSettings);
+    mount(AppSettings);
     expect(supportMocks.sendSupportMessage).not.toHaveBeenCalled();
     expect(supportMocks.shareBackupFile).not.toHaveBeenCalled();
     expect(supportMocks.createSupportMessage).not.toHaveBeenCalled();
@@ -484,7 +479,7 @@ describe('DataSupportSettings.vue', () => {
   });
 
   it('exports a backup by creating it and sharing the JSON', async () => {
-    const wrapper = mount(DataSupportSettings);
+    const wrapper = mount(AppSettings);
     await wrapper.get('[data-testid="export-backup"]').trigger('click');
     await flushPromises();
 
@@ -496,7 +491,7 @@ describe('DataSupportSettings.vue', () => {
 
   it('surfaces an export failure message', async () => {
     backupServiceMock.createBackup.mockRejectedValue(new Error('disk full'));
-    const wrapper = mount(DataSupportSettings);
+    const wrapper = mount(AppSettings);
     await wrapper.get('[data-testid="export-backup"]').trigger('click');
     await flushPromises();
 
@@ -512,7 +507,7 @@ describe('DataSupportSettings.vue', () => {
   });
 
   it('keeps backup prompts local and moves the due date only on successful export', async () => {
-    const wrapper = mount(DataSupportSettings);
+    const wrapper = mount(AppSettings);
     await wrapper.get('[role="switch"]').trigger('click');
     const state = () => JSON.parse(localStorage.getItem(BACKUP_REMINDER_KEY) || '{}');
     const firstDue = state().due;
@@ -531,7 +526,7 @@ describe('DataSupportSettings.vue', () => {
 
   it('shows no export status when the user cancels the share sheet', async () => {
     supportMocks.shareBackupFile.mockResolvedValue({ method: 'cancel' });
-    const wrapper = mount(DataSupportSettings);
+    const wrapper = mount(AppSettings);
     await wrapper.get('[data-testid="export-backup"]').trigger('click');
     await flushPromises();
 
@@ -540,7 +535,7 @@ describe('DataSupportSettings.vue', () => {
   });
 
   it('previews an imported backup without restoring it', async () => {
-    const wrapper = mount(DataSupportSettings);
+    const wrapper = mount(AppSettings);
     const input = attachFile(wrapper);
     await input.trigger('change');
     await flushPromises();
@@ -552,7 +547,7 @@ describe('DataSupportSettings.vue', () => {
   });
 
   it('restores only after the confirmation is accepted', async () => {
-    const wrapper = mount(DataSupportSettings);
+    const wrapper = mount(AppSettings);
     const input = attachFile(wrapper);
     await input.trigger('change');
     await flushPromises();
@@ -568,7 +563,7 @@ describe('DataSupportSettings.vue', () => {
   });
 
   it('exposes an accessible confirmation dialog', async () => {
-    const wrapper = mount(DataSupportSettings, { attachTo: document.body });
+    const wrapper = mount(AppSettings, { attachTo: document.body });
     const input = attachFile(wrapper);
     await input.trigger('change');
     await flushPromises();
@@ -586,7 +581,7 @@ describe('DataSupportSettings.vue', () => {
         finishRestore = resolve;
       })
     );
-    const wrapper = mount(DataSupportSettings, { attachTo: document.body });
+    const wrapper = mount(AppSettings, { attachTo: document.body });
     await attachFile(wrapper).trigger('change');
     await flushPromises();
     const confirm = wrapper.get('[data-testid="confirm-restore"]');
@@ -604,7 +599,7 @@ describe('DataSupportSettings.vue', () => {
   });
 
   it('cancels without performing any write', async () => {
-    const wrapper = mount(DataSupportSettings);
+    const wrapper = mount(AppSettings);
     const input = attachFile(wrapper);
     await input.trigger('change');
     await flushPromises();
@@ -620,7 +615,7 @@ describe('DataSupportSettings.vue', () => {
     backupServiceMock.restoreBackup.mockRejectedValue(
       new BackupRestoreError('rollback', 'Rollback failed; data may be inconsistent.')
     );
-    const wrapper = mount(DataSupportSettings);
+    const wrapper = mount(AppSettings);
     const input = attachFile(wrapper);
     await input.trigger('change');
     await flushPromises();
@@ -633,7 +628,7 @@ describe('DataSupportSettings.vue', () => {
   });
 
   it('resets the file input so the same file can be retried', async () => {
-    const wrapper = mount(DataSupportSettings);
+    const wrapper = mount(AppSettings);
     const input = attachFile(wrapper);
     await input.trigger('change');
     await flushPromises();
@@ -645,7 +640,7 @@ describe('DataSupportSettings.vue', () => {
     backupServiceMock.parseBackupFile.mockRejectedValue(
       new BackupRestoreError('validate', 'This file isn’t a Breath in Flow backup.')
     );
-    const wrapper = mount(DataSupportSettings);
+    const wrapper = mount(AppSettings);
     const input = attachFile(wrapper);
     await input.trigger('change');
     await flushPromises();
@@ -658,7 +653,7 @@ describe('DataSupportSettings.vue', () => {
 
   it('sends feedback and reports which channel succeeded', async () => {
     supportMocks.sendSupportMessage.mockResolvedValue({ method: 'clipboard' });
-    const wrapper = mount(DataSupportSettings);
+    const wrapper = mount(AppSettings);
     await wrapper.get('[data-testid="send-feedback"]').trigger('click');
     await flushPromises();
 
@@ -670,7 +665,7 @@ describe('DataSupportSettings.vue', () => {
 
   it('shows no feedback status when the user cancels the share sheet', async () => {
     supportMocks.sendSupportMessage.mockResolvedValue({ method: 'cancel' });
-    const wrapper = mount(DataSupportSettings);
+    const wrapper = mount(AppSettings);
     await wrapper.get('[data-testid="send-feedback"]').trigger('click');
     await flushPromises();
 
@@ -682,7 +677,7 @@ describe('DataSupportSettings.vue', () => {
     // share unavailable -> mailto open throws -> clipboard write rejects all
     // surface as a rejected sendSupportMessage; the UI must report the failure.
     supportMocks.sendSupportMessage.mockRejectedValue(new Error('no channel available'));
-    const wrapper = mount(DataSupportSettings);
+    const wrapper = mount(AppSettings);
     await wrapper.get('[data-testid="send-feedback"]').trigger('click');
     await flushPromises();
 

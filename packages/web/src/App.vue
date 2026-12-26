@@ -6,7 +6,11 @@
     <!-- Animated background -->
     <div class="animated-bg"></div>
 
-    <GoalOnboarding :open="needsOnboarding && !helpOpen" :save-error="saveError" @select="handleGoalSelect" />
+    <GoalOnboarding
+      :open="needsOnboarding && !helpOpen && !settingsOpen"
+      :save-error="saveError"
+      @select="handleGoalSelect"
+    />
 
     <header
       :class="[
@@ -48,8 +52,10 @@
               <FlowIcon :name="tab.icon" />{{ tab.name }}
             </button>
           </nav>
-          <!-- Help Button -->
-          <HelpSystem ref="help" v-model:open="helpOpen" />
+          <div class="header-actions">
+            <HeaderDialog v-model:open="settingsOpen" name="Settings" icon="settings"><AppSettings /></HeaderDialog>
+            <HelpSystem v-model:open="helpOpen" />
+          </div>
         </div>
       </div>
     </header>
@@ -63,9 +69,9 @@
           v-if="activeTab === 'practice'"
           key="practice"
           :goal="selectedGoal ?? undefined"
-          :shortcut="needsOnboarding || helpOpen ? undefined : shortcut"
+          :shortcut="needsOnboarding || helpOpen || settingsOpen ? undefined : shortcut"
           @shortcut-handled="shortcut = undefined"
-          @open-backup="help?.openBackup()"
+          @open-backup="settingsOpen = true"
           :open-settings="openPracticeSettings"
           :editing-preset-id="editingPresetId"
           @settings-opened="clearSettingsRequest"
@@ -118,9 +124,11 @@
 import { computed, defineAsyncComponent, ref, provide, onMounted, onUnmounted, type AsyncComponentLoader } from 'vue';
 import { App as NativeApp } from '@capacitor/app';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
+import AppSettings from './components/AppSettings.vue';
 import BreathingPractice from './components/BreathingPractice.vue';
 import FlowIcon from './components/FlowIcon.vue';
 import GoalOnboarding from './components/GoalOnboarding.vue';
+import HeaderDialog from './components/HeaderDialog.vue';
 import HelpSystem from './components/HelpSystem.vue';
 import TabLoadError from './components/TabLoadError.vue';
 import { usePreferences, useStorage } from './composables';
@@ -132,7 +140,7 @@ import brandMark from '../assets/icon.svg';
 const { selectedGoal, needsOnboarding, saveError, setGoal } = usePreferences();
 const { practiceResetVersion } = useStorage();
 const helpOpen = ref(false);
-const help = ref<InstanceType<typeof HelpSystem>>();
+const settingsOpen = ref(false);
 
 function handleGoalSelect(goal: UserGoal) {
   setGoal(goal);
@@ -169,6 +177,7 @@ function openShortcut(action?: string | null) {
   if (disposed || (action !== 'three' && action !== 'favorite')) return;
   if (
     helpOpen.value ||
+    settingsOpen.value ||
     activeTab.value === 'lab' ||
     (!needsOnboarding.value && document.querySelector('[aria-modal="true"]'))
   )

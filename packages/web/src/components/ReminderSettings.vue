@@ -1,7 +1,7 @@
 <template>
-  <section class="help-card" aria-labelledby="reminders-title">
-    <h4 id="reminders-title" class="help-card-title">Practice reminders</h4>
-    <p class="text-sm text-secondary">
+  <section aria-labelledby="reminders-title">
+    <h3 id="reminders-title" class="section-title">Practice reminders</h3>
+    <p class="settings-note">
       {{
         native
           ? 'Choose up to two daily reminders. Your device may delay notifications.'

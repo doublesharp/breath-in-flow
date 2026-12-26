@@ -181,7 +181,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
     animation: none;
   }
 }
-.help-modal .help-card {
+.header-dialog .help-card {
   background: var(--surface-card);
   border-radius: 1rem;
 }
@@ -262,6 +262,9 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   border: 0;
   gap: 0.5rem;
 }
+.header-actions {
+  display: flex;
+}
 @media (hover: hover) {
   .flow-paper .routine-card:hover {
     border-color: var(--line-strong);
@@ -299,16 +302,6 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   align-self: stretch;
   position: relative;
   min-height: 29rem;
-}
-.audio-shortcut {
-  position: absolute;
-  top: 1rem;
-  right: 1rem;
-  display: grid;
-  place-items: center;
-  background: #fffdfbb0;
-  border: 1px solid #fffe;
-  border-radius: 50%;
 }
 .practice-choice {
   width: min(100%, 32rem);
@@ -430,8 +423,9 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   gap: 0.4rem;
 }
 .practice-extras .btn-ghost {
+  gap: 0.4rem;
   font-size: 0.86rem;
-  padding-inline: 0.7rem;
+  padding-inline: 0.5rem;
   font-weight: 550;
 }
 .practice-extras svg,
@@ -631,10 +625,10 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   .at-home .app-brand {
     gap: 0.5rem;
   }
-  .at-home .help-trigger {
-    color: var(--ink);
+  .at-home .header-action {
     background: #fff7;
-    border-radius: 50%;
+    border-radius: 3rem;
+    color: var(--ink);
   }
   .practice-choice {
     padding: 0 clamp(1.2rem, 7vw, 2rem) 1rem;
@@ -646,11 +640,6 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   }
   .practice-choice h2 {
     font-size: clamp(1.78rem, 8.55vw, 2.4rem);
-  }
-  .audio-shortcut {
-    top: calc(10px + env(safe-area-inset-top, 0px));
-    right: 4.35rem;
-    z-index: 11;
   }
   .at-home .app-header {
     pointer-events: none;
@@ -670,10 +659,6 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
     background-size: cover;
     background-position: center 59%;
     mask-image: linear-gradient(black 76%, transparent);
-  }
-  .audio-shortcut {
-    top: calc(12px + env(safe-area-inset-top, 0px));
-    right: 8rem;
   }
 }
 @media (max-width: 365px) {
@@ -698,10 +683,6 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   .lake-cover {
     height: auto;
     background-size: cover;
-  }
-  .audio-shortcut {
-    top: 0.6rem;
-    right: 0.6rem;
   }
   .practice-choice {
     padding: 0.5rem max(1rem, env(safe-area-inset-right, 0px)) 0.5rem 1rem;
@@ -1234,9 +1215,14 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   padding: 0.25rem 0.5rem 0.25rem 1rem;
   background: var(--surface-card);
 }
+@media (min-width: 640px) {
+  .dialog-header {
+    padding-inline: 1.5rem 1rem;
+  }
+}
 @media (min-width: 640px) and (min-height: 31rem) {
   .dialog-header {
-    padding: 0.5rem 1rem 0.5rem 1.5rem;
+    padding-block: 0.5rem;
   }
 }
 .dialog-close {
@@ -1270,6 +1256,38 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   margin: -0.25rem 0 0.9rem;
   color: var(--text-muted);
   font-size: 0.875rem;
+}
+.settings-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent-sage);
+  font-size: 0.875rem;
+  font-weight: 550;
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}
+/* The app's own settings run down one column on a phone and two on wider screens. */
+.app-settings .section-title {
+  margin-bottom: 0.5rem;
+}
+.app-settings > section + section {
+  margin-top: 1.75rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--line-subtle);
+}
+@media (min-width: 720px) {
+  .app-settings {
+    columns: 2;
+    column-gap: 3rem;
+  }
+  .app-settings > section,
+  .app-settings > section + section {
+    break-inside: avoid;
+    margin: 0 0 2.25rem;
+    padding: 0;
+    border: 0;
+  }
 }
 .timing-panel {
   min-width: 0;

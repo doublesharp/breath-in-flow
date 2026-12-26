@@ -113,7 +113,7 @@ async function assertMobileCompliance(page: Page, surface: string) {
 
       let effectiveRect = rect;
       const inputType = element.getAttribute('type');
-      if (element.tagName === 'INPUT' && (inputType === 'checkbox' || inputType === 'radio')) {
+      if (element.tagName === 'INPUT' && /^(checkbox|radio|file)$/.test(inputType ?? '')) {
         const label =
           element.closest('label') ??
           (element.id ? root.querySelector(`label[for="${element.id}"]`) : null);
@@ -203,6 +203,7 @@ test('practice starts above the fold and the routine library opens settings dire
   await expect(configuration).not.toBeVisible();
 
   await page.setViewportSize({ width: 768, height: 1024 });
+  await waitForLayout(page);
   const artwork = await page.locator('.lake-cover').boundingBox();
   expect(artwork?.y, 'the artwork meets the top edge on a tablet').toBe(0);
 });
@@ -246,10 +247,9 @@ test('preset editing and local data erasure stay usable on a narrow phone', asyn
   await expect(name).toHaveValue('Evening reset');
   await configuration.getByRole('button', { name: 'Close practice settings' }).click();
 
-  await page.getByRole('button', { name: 'Open help' }).click();
-  const help = page.getByRole('dialog', { name: 'Help' });
-  await help.getByRole('button', { name: 'Data', exact: true }).click();
-  const policy = help.getByRole('link', { name: 'Read the privacy policy' });
+  await page.getByRole('button', { name: 'Open settings' }).click();
+  const settings = page.getByRole('dialog', { name: 'Settings' });
+  const policy = settings.getByRole('link', { name: 'Read the privacy policy' });
   await checkTarget(policy);
   const [policyPage] = await Promise.all([page.waitForEvent('popup'), policy.click()]);
   await expect(
@@ -257,23 +257,23 @@ test('preset editing and local data erasure stay usable on a narrow phone', asyn
   ).toBeVisible();
   await policyPage.close();
 
-  const erase = help.getByTestId('erase-all-data');
+  const erase = settings.getByTestId('erase-all-data');
   await checkTarget(erase);
   await erase.click();
-  const confirmation = help.getByRole('alertdialog', { name: 'Erase all local data?' });
+  const confirmation = settings.getByRole('alertdialog', { name: 'Erase all local data?' });
   const cancel = confirmation.getByRole('button', { name: 'Cancel' });
   await expect(cancel).toBeFocused();
   await checkTarget(cancel);
   await page.keyboard.press('Escape');
   await expect(confirmation).toBeHidden();
-  await expect(help).toBeVisible();
+  await expect(settings).toBeVisible();
   await expect(erase).toBeFocused();
   await erase.click();
   const confirm = confirmation.getByRole('button', { name: 'Erase data' });
   await checkTarget(confirm);
   await confirm.click();
-  await expect(help.getByRole('status')).toHaveText('All local data was erased.');
-  await help.getByRole('button', { name: 'Close help' }).click();
+  await expect(settings.getByRole('status')).toHaveText('All local data was erased.');
+  await settings.getByRole('button', { name: 'Close settings' }).click();
 
   const onboarding = page.getByRole('dialog', { name: 'What brings you here?' });
   await expect(onboarding).toBeVisible();
@@ -381,24 +381,20 @@ test('primary phone surfaces meet the mobile interaction contract', async ({ pag
   await expect(help).toBeVisible();
   await assertMobileCompliance(page, 'Help');
   const frame = await help.boundingBox();
-  for (const topic of await help.locator('.help-tabs').getByRole('button').all()) {
+  for (const topic of await help
+    .getByRole('group', { name: 'Help topics' })
+    .getByRole('button')
+    .all()) {
+    await expect(topic).toBeInViewport({ ratio: 1 });
     await topic.click();
     expect(await help.boundingBox(), 'every topic keeps the window in place').toEqual(frame);
   }
-  await help.getByRole('button', { name: 'Start', exact: true }).click();
-  await expect(help.locator('.help-tab-strip')).toHaveClass(/help-tab-strip-overflow/);
-  const scrollRight = help.getByRole('button', { name: 'Scroll help topics right' });
-  await expect(scrollRight).toBeVisible();
-  await scrollRight.click();
-  await expect
-    .poll(() => help.locator('.help-tabs').evaluate((strip) => strip.scrollLeft))
-    .toBeGreaterThan(0);
-  const tips = help.getByRole('button', { name: 'Tips', exact: true });
-  await tips.focus();
-  await expect(tips).toBeInViewport({ ratio: 1 });
-  await expect(scrollRight).toBeHidden();
-  await tips.click();
   await expect(help.getByRole('heading', { name: 'Building your practice' })).toBeVisible();
+  await help.getByRole('button', { name: 'Close help' }).click();
+
+  await page.getByRole('button', { name: 'Open settings' }).click();
+  await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
+  await assertMobileCompliance(page, 'Settings');
 });
 
 test('wide header and Practice settings spacing remain responsive', async ({ page }, testInfo) => {
@@ -455,24 +451,23 @@ test('an engine too old for the styles says how to update instead of opening a b
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
-test('Help tabs fit in one row on tablet and desktop', async ({ page }, testInfo) => {
+test('Help topics fit in one row on tablet and desktop', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop-chromium', 'Tablet and desktop widths');
   await completeOnboarding(page);
   await page.getByRole('button', { name: 'Open help' }).click();
   const help = page.getByRole('dialog', { name: 'Help' });
-  const tabs = help.locator('.help-tabs');
-  await expect(tabs.getByRole('button')).toHaveCount(7);
+  const topics = help.getByRole('group', { name: 'Help topics' }).getByRole('button');
+  await expect(topics).toHaveCount(8);
 
   for (const width of [768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await expect
-      .poll(() => tabs.evaluate((strip) => strip.scrollWidth - strip.clientWidth))
-      .toBe(0);
-    await expect(tabs.getByRole('button', { name: 'Data', exact: true })).toBeInViewport({
-      ratio: 1,
-    });
-    await expect(tabs.getByRole('button', { name: 'Tips', exact: true })).toBeInViewport({
-      ratio: 1,
-    });
+      .poll(() =>
+        topics.evaluateAll(
+          (all) => new Set(all.map((topic) => topic.getBoundingClientRect().top)).size
+        )
+      )
+      .toBe(1);
+    for (const topic of await topics.all()) await expect(topic).toBeInViewport({ ratio: 1 });
   }
 });

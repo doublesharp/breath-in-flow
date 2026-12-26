@@ -36,9 +36,9 @@ Open the [latest GitHub release](https://github.com/doublesharp/breath-in-flow/r
 
 These are custom builds distributed through GitHub. macOS and Windows may warn about an unverified developer. On a Mac, **About This Mac** shows whether you have an Apple chip or an Intel processor.
 
-**Before replacing an Android preview**, use **Help → Data → Export backup**. Save the file outside the app and confirm you can find it. Preview builds can have different signing keys. If Android requires you to uninstall the previous build, uninstalling erases its data. After installing, use **Help → Data → Restore backup** before starting a new session.
+**Before replacing an Android preview**, export a backup from **Settings**, or from **Help → Data** in version 0.2.1 and earlier. Save the file outside the app and confirm you can find it. Preview builds can have different signing keys. If Android requires you to uninstall the previous build, uninstalling erases its data. After installing, use **Settings → Restore backup** before starting a new session.
 
-To check for a new version, open **Help → Data → App updates**. Automatic checks are optional. Downloads and installation are always your choice.
+To check for a new version, open **Settings → App updates**. Automatic checks are optional. Downloads and installation are always your choice.
 
 ## What it does
 
@@ -47,22 +47,22 @@ To check for a new version, open **Help → Data → App updates**. Automatic ch
 - **Customize every phase and hold.** Adjust inhale, hold, exhale, and rest timings, add one or two extended holds that are timed or run at your pace, and choose how many sets to practice.
 - **Track progress locally.** Journal records completed sets, full breathing patterns, extended holds, notes, and optional before-and-after feeling check-ins. Analytics charts weekly sessions and hold-time trends across completed sessions.
 - **Explore Pulse Variability (optional).** Measure seated pulse variability using your phone's camera or chest motion sensors, or run a five-rate breathing response assessment to suggest a comfortable practice cadence.
-- **Own your data.** Breath in Flow requires no account and sends no telemetry. Export a local JSON backup, restore on a new device, or erase all local data in one step from **Help → Data**.
+- **Own your data.** Breath in Flow requires no account and sends no telemetry. Export a local JSON backup, restore on a new device, or erase all local data in one step from **Settings**.
 
 ## Get started
 
 1. Choose a starting goal during onboarding and open **Practice**.
 2. Pick a duration, choose a routine from **Routines**, or open **Adjust rhythm**. Drag the peak to balance inhale and exhale. Choose **Try one breath** to preview the timing and sound without saving a session.
 3. Tap **Start practice** and follow the guide. On a computer, press **Space** or **Enter** to end a hold that runs at your pace.
-4. Tap the mountain for **Horizon view** or the expand button to hide the countdown. The app remembers your guide and countdown choices. Switch **Beat** and **Voice** on or off independently. Tap **Stop** to pause while you decide whether to continue, save your progress, or exit.
+4. Tap the mountain for **Horizon view** or the timer to hide the countdown. The app remembers your guide and countdown choices. Switch **Beat** and **Voice** on or off independently. Tap **Stop** to pause while you decide whether to continue, save your progress, or exit.
 
 When starting a breathing response assessment in **Pulse Variability**, tap **Test audio** before positioning your phone. The trial screen shows the current breathing phase.
 
 Star a routine to pin it to Practice. On supported devices, long-press the app icon to start a three-minute rhythm or the first pinned routine. Both shortcuts use the three-minute rhythm until you pin a routine.
 
-Choose a landscape and optional three-second countdown under **Adjust rhythm**. In **Sound & voice**, mix rain, ocean, or warm tones with your cues. For daily reminders, open **Help → Data**. On desktop or web, open the downloaded event in your calendar.
+Choose a landscape and optional three-second countdown under **Adjust rhythm**. In **Sound & voice**, mix rain, ocean, or warm tones with your cues. For daily reminders, open **Settings**. On desktop or web, open the downloaded event in your calendar.
 
-Search notes or routine names, edit notes, and repeat a past rhythm in **Journal**. Find trends in **Journal → Analytics** and backup, restore, privacy, and data-erasure tools under **Help → Data**.
+Search notes or routine names, edit notes, and repeat a past rhythm in **Journal**. Find trends in **Journal → Analytics** and backup, restore, privacy, and data-erasure tools in **Settings**.
 
 ## App Store and privacy
 

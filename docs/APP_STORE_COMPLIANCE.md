@@ -1,6 +1,6 @@
 # App Store and Google Play submission
 
-Publish `packages/web/public/privacy.html` at `https://breathinflow.doublesharp.com/privacy.html` before entering either store’s privacy policy URL. Verify that it opens over HTTPS without a login and that the bundled copy opens from **Help → Data → Read the privacy policy**.
+Publish `packages/web/public/privacy.html` at `https://breathinflow.doublesharp.com/privacy.html` before entering either store’s privacy policy URL. Verify that it opens over HTTPS without a login and that the bundled copy opens from **Settings → Read the privacy policy**.
 
 For a future store build, review the final privacy disclosures against the shipped settings. Daily local notifications request permission when someone sets a reminder. `pnpm build:ios` and `pnpm android:aab` leave out the optional GitHub release checks, because store copies update through their store. Confirm any external requests and the linked privacy policy match the build before submission.
 
@@ -86,7 +86,7 @@ adb shell wm size reset && adb shell wm density reset
 >
 > Practice works without hardware permissions. Choose a starting goal, open Practice, tap Start practice, and skip the optional check-in. Try Pause and Resume. To test the optional sensor flow, open Pulse Variability, select Camera, and tap Quick Check. The preparation screen and Cancel work without a sensor. To verify the unavailable-sensor path, tap Start and decline camera access, or try it on a device without a supported camera. Practice remains available. A live pulse result requires a compatible sensor and a usable signal. On a supported phone, allow access and follow the on-screen instructions.
 >
-> Privacy, safety, backup, and local data deletion are under Help → Data.
+> Privacy, safety, backup, and local data deletion are in Settings, behind the gear at the top.
 
 ## Google Play Console
 
@@ -133,7 +133,7 @@ The build stops if the bundle is unsigned. Confirm that the signer matches the u
 - [ ] Start a practice with the beat and voice guidance on, press Home or lock the phone, and reopen. Confirm that timing and cues paused and that the session resumes only when you tap Resume. Repeat from a session already paused.
 - [ ] Save a routine. Use **Routines → Edit**, change the timing and name, and save. Confirm the original entry updates. Try **Use these settings** separately and confirm the saved routine stays as it was.
 - [ ] In Pulse Variability, decline camera and motion access, confirm the explanation and recovery controls, and return to Practice. On supporting hardware, grant access and run a Quick Check. Confirm the camera and torch turn off after completion and cancellation, and revoke access through system settings before testing again.
-- [ ] From **Help → Data**, open the privacy policy offline and return to the app. Check the hosted policy separately from a clean browser. Use VoiceOver and TalkBack to navigate the policy link and confirm that the erase dialog starts on Cancel.
+- [ ] From **Settings**, open the privacy policy offline and return to the app. Check the hosted policy separately from a clean browser. Use VoiceOver and TalkBack to navigate the policy link and confirm that the erase dialog starts on Cancel.
 - [ ] Create test sessions, a routine, a pulse reading, and preferences. Export a backup, cancel one erase attempt, then confirm it. Check the success message, empty Journal, Routines, and Pulse Variability results, and reset preferences after relaunch. Restore the backup and check that the app remains usable.
 - [ ] On a foldable, or the emulator’s two **Foldable** profiles, fold and unfold during a practice. Confirm that the breath count and countdown carry on and that every control stays in view. Repeat with a half-written note, in split screen, and with the phone turned sideways. During a camera reading, open the camera in the other half of a split screen and confirm that the reading stops with an explanation.
-- [ ] At a narrow device width and with large system text, check the routine controls, Data topic, and erase confirmation for wrapping, touch targets, and scrolling.
+- [ ] At a narrow device width and with large system text, check the routine controls, Settings, and erase confirmation for wrapping, touch targets, and scrolling.

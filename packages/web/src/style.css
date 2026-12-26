@@ -59,6 +59,13 @@ body {
   background-attachment: fixed;
 }
 
+/* Keep a paragraph's last line from holding a single word. */
+p,
+li,
+small {
+  text-wrap: pretty;
+}
+
 /* Keep every native action comfortably tappable across phone layouts. */
 button,
 select,
@@ -317,9 +324,8 @@ button:disabled {
     color 0.16s ease;
 }
 .desktop-nav [aria-current='page'] {
-  background: #27544b;
-  border-color: color-mix(in srgb, var(--accent-sage) 45%, transparent);
-  color: #f4f1e8;
+  background: var(--accent-sage);
+  color: var(--surface-page);
 }
 .mobile-nav button {
   position: relative;

@@ -125,7 +125,7 @@
                 title="Hide countdown"
                 @click="focusMode = !focusMode"
               >
-                <FlowIcon :name="focusMode ? 'shrink' : 'expand'" />
+                <FlowIcon :name="focusMode ? 'timer-off' : 'timer'" />
               </button>
             </div>
           </header>
@@ -528,11 +528,7 @@
     </Teleport>
 
     <section v-if="!isRunning" data-testid="practice-panel" class="practice-landing" aria-labelledby="practice-title">
-      <div class="lake-cover">
-        <button class="audio-shortcut" aria-label="Sound and voice settings" @click="openAudio">
-          <FlowIcon name="audio-lines" />
-        </button>
-      </div>
+      <div class="lake-cover"></div>
       <div class="practice-choice" data-testid="recommended-actions">
         <p class="flow-kicker">{{ usingRecommendation ? 'Recommended for you' : 'Your practice' }}</p>
         <h2 id="practice-title">
@@ -565,6 +561,9 @@
         <div class="practice-extras">
           <button data-testid="open-practice-settings" class="btn-ghost" @click="showConfigModal = true">
             <FlowIcon name="sliders-horizontal" />Adjust rhythm
+          </button>
+          <button class="btn-ghost" aria-label="Sound and voice settings" @click="openAudio">
+            <FlowIcon name="volume-2" />Sound
           </button>
           <button
             v-if="lastSession"
