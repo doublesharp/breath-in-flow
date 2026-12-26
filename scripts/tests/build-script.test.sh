@@ -230,7 +230,7 @@ SIGNER
       fail 'Play bundle was not copied to dist/android'
     [[ -f "$fixture/dist/android/breath-in-flow-0.0.3.apk" ]] ||
       fail 'Building a Play bundle removed the APK'
-    rg -q 'bundleRelease .*-PappVersionName=0\.0\.3 -PappVersionCode=3' "$fixture/command.log" ||
+    grep -q 'bundleRelease .*-PappVersionName=0\.0\.3 -PappVersionCode=3' "$fixture/command.log" ||
       fail 'Play bundle did not receive package-derived version metadata'
     if FAIL_SIGNATURE=1 "$fixture/scripts/build.sh" android-bundle >/dev/null 2>&1; then
       fail 'Unsigned Play bundle accepted'
@@ -250,7 +250,7 @@ test_android_build_rejects_stale_native_assets() {
     fail 'Android build succeeded with stale native web assets'
   fi
 
-  if rg -q 'assembleDebug' "$fixture_root/command.log"; then
+  if grep -q 'assembleDebug' "$fixture_root/command.log"; then
     fail 'Gradle ran before stale native assets were rejected'
   fi
 }
