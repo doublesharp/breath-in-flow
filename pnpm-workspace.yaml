@@ -62,5 +62,5 @@ minimumReleaseAgeExclude:
   - 'sharp@0.35.5'
   - 'happy-dom@21.0.4'
   - 'tar@8.1.5'
-  - "@electron-internal/extract-zip@1.0.8"
+  - '@electron-internal/extract-zip@1.0.8'
   - electron@45.2.1

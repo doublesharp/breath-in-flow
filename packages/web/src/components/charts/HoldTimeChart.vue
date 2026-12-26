@@ -30,13 +30,7 @@
             stroke-linejoin="round"
           >
             <path
-              :d="
-                change > 0
-                  ? 'M12 20V4m-6 6 6-6 6 6'
-                  : change < 0
-                    ? 'M12 4v16m-6-6 6 6 6-6'
-                    : 'M4 12h16m-6-6 6 6-6 6'
-              "
+              :d="change > 0 ? 'M12 20V4m-6 6 6-6 6 6' : change < 0 ? 'M12 4v16m-6-6 6 6 6-6' : 'M4 12h16m-6-6 6 6-6 6'"
             />
           </svg>
           {{ Math.abs(change).toFixed(1) }}s
@@ -60,7 +54,8 @@
       </div>
       <ol aria-label="Extended hold values" class="sr-only">
         <li v-for="(hold, index) in holdData" :key="index">
-          {{ format(hold.date, 'MMM d, yyyy') }} · {{ holdTypeLabel[hold.type] }} hold · {{ Math.round(hold.duration) }} seconds
+          {{ format(hold.date, 'MMM d, yyyy') }} · {{ holdTypeLabel[hold.type] }} hold ·
+          {{ Math.round(hold.duration) }} seconds
         </li>
       </ol>
       <figcaption class="mt-2 text-xs text-muted">Extended holds by session date</figcaption>
@@ -167,9 +162,12 @@ const dateTicks = computed(() => {
 
   const ticks = new Set([0, last]);
   // Keep a middle date near the center, with room between it and both end labels.
-  const middle = points.findIndex(({ date }, index) =>
-    index >= last / 3 && index <= (last * 2) / 3 &&
-    !isSameDay(date, points[0].date) && !isSameDay(date, points[last].date)
+  const middle = points.findIndex(
+    ({ date }, index) =>
+      index >= last / 3 &&
+      index <= (last * 2) / 3 &&
+      !isSameDay(date, points[0].date) &&
+      !isSameDay(date, points[last].date)
   );
   if (middle !== -1) ticks.add(middle);
   return ticks;

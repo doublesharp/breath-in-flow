@@ -6,8 +6,8 @@
   >
     <h3 class="font-semibold text-primary">Your pulse trends start here</h3>
     <p class="mt-1 text-sm text-muted">
-      Take a 2-minute Quick Check to record your first reading. Repeat it under similar conditions to see how
-      your pulse variability changes over time.
+      Take a 2-minute Quick Check to record your first reading. Repeat it under similar conditions to see how your pulse
+      variability changes over time.
     </p>
     <slot name="empty-action" />
   </div>
@@ -35,11 +35,7 @@
       <p class="text-xs text-muted" data-testid="comparison-guidance">
         Compare readings collected with the same protocol, duration, sensor, and conditions.
       </p>
-      <p
-        v-if="hasSeparatedAlgorithmVersions"
-        class="text-xs text-muted"
-        data-testid="algorithm-version-notice"
-      >
+      <p v-if="hasSeparatedAlgorithmVersions" class="text-xs text-muted" data-testid="algorithm-version-notice">
         Pulse variability (RMSSD) and frequency trends only compare readings from the same pulse-timing version, so
         earlier readings are kept separate rather than showing a false change. Average pulse rate continues across
         versions.
@@ -169,7 +165,11 @@
       </div>
 
       <!-- Morning Readiness Score -->
-      <div v-if="morningReadinessData.length > 0" class="rounded-xl border border-line-subtle bg-surface-card p-4" data-testid="readiness-chart-container">
+      <div
+        v-if="morningReadinessData.length > 0"
+        class="rounded-xl border border-line-subtle bg-surface-card p-4"
+        data-testid="readiness-chart-container"
+      >
         <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 mb-2">
           <h3 class="text-sm font-semibold text-secondary uppercase tracking-wider">Morning Protocol RMSSD</h3>
           <span class="text-xs text-muted" data-testid="morning-comparable-count">
@@ -214,10 +214,7 @@ import { ref, computed, watch, onMounted, nextTick } from 'vue';
 import type { HrvMeasurement } from '../composables/useHrvStorage';
 import { useRedrawOnResize } from '../composables/useRedrawOnResize';
 import { formatLocalDate } from '../utils/localDate';
-import {
-  getLatestComparableMeasurements,
-  hasDifferentAlgorithmVersionMeasurements,
-} from '../utils/measurementTrends';
+import { getLatestComparableMeasurements, hasDifferentAlgorithmVersionMeasurements } from '../utils/measurementTrends';
 
 // ─── Props ────────────────────────────────────────────────────────────────────
 

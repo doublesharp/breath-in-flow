@@ -134,7 +134,9 @@ describe('HrvTrends', () => {
     await wrapper.setProps({ measurements: [makeMeasurement()] });
     await flushPromises();
     expect(wrapper.find('[data-testid="trends-empty"]').exists()).toBe(false);
-    const context = wrapper.get<HTMLCanvasElement>('[data-testid="rmssd-canvas"]').element.getContext('2d');
+    const context = wrapper
+      .get<HTMLCanvasElement>('[data-testid="rmssd-canvas"]')
+      .element.getContext('2d');
     expect(context?.fillText).toHaveBeenCalled();
   });
 
@@ -262,27 +264,37 @@ describe('HrvTrends', () => {
     const wrapper = mount(HrvTrends, { props: { measurements, days: 0 } });
     await flushPromises();
 
-    const context = wrapper.get<HTMLCanvasElement>('[data-testid="rmssd-canvas"]').element.getContext('2d')!;
+    const context = wrapper
+      .get<HTMLCanvasElement>('[data-testid="rmssd-canvas"]')
+      .element.getContext('2d')!;
     const axisDates = vi
       .mocked(context.fillText)
       .mock.calls.map(([text]) => text)
       .filter((text) => text.includes('/'));
     expect([...new Set(axisDates)]).toEqual(labels);
 
-    const localDay = (date: Date) => `2026-${date.getMonth() + 1}-${date.getDate()}`.replace(/-(\d)\b/g, '-0$1');
-    expect(wrapper.findAll('#rmssd-trend-data time').map((time) => time.text())).toEqual(dates.map(localDay));
+    const localDay = (date: Date) =>
+      `2026-${date.getMonth() + 1}-${date.getDate()}`.replace(/-(\d)\b/g, '-0$1');
+    expect(wrapper.findAll('#rmssd-trend-data time').map((time) => time.text())).toEqual(
+      dates.map(localDay)
+    );
   });
 
   it('thins the date labels so that a long history stays readable on a phone', async () => {
     const width = 300;
-    vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue({ width, height: 160 } as DOMRect);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      width,
+      height: 160,
+    } as DOMRect);
     const measurements = Array.from({ length: 24 }, (_, month) =>
       makeMeasurement({ completedAt: new Date(2025, month, 5, 8) })
     );
     const wrapper = mount(HrvTrends, { props: { measurements, days: 0 } });
     await flushPromises();
 
-    const context = wrapper.get<HTMLCanvasElement>('[data-testid="rmssd-canvas"]').element.getContext('2d')!;
+    const context = wrapper
+      .get<HTMLCanvasElement>('[data-testid="rmssd-canvas"]')
+      .element.getContext('2d')!;
     const calls = vi.mocked(context.fillText).mock.calls.filter(([text]) => text.includes('/'));
     // The mocked context is shared by all three charts, which draw the same dates.
     const positions = [...new Set(calls.map(([, x]) => Math.round(x)))];
@@ -295,7 +307,9 @@ describe('HrvTrends', () => {
   it('redraws at the new size when the window is resized', async () => {
     const wrapper = mount(HrvTrends, { props: { measurements: [makeMeasurement()] } });
     await flushPromises();
-    const context = wrapper.get<HTMLCanvasElement>('[data-testid="rmssd-canvas"]').element.getContext('2d')!;
+    const context = wrapper
+      .get<HTMLCanvasElement>('[data-testid="rmssd-canvas"]')
+      .element.getContext('2d')!;
     vi.mocked(context.fillText).mockClear();
     window.dispatchEvent(new Event('resize'));
     await vi.waitFor(() => expect(context.fillText).toHaveBeenCalled());
@@ -525,8 +539,8 @@ describe('HrvTrends', () => {
         days: 30,
       },
     });
-    expect(
-      differentProtocolWrapper.find('[data-testid="algorithm-version-notice"]').exists()
-    ).toBe(false);
+    expect(differentProtocolWrapper.find('[data-testid="algorithm-version-notice"]').exists()).toBe(
+      false
+    );
   });
 });

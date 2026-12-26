@@ -178,8 +178,9 @@ const chartOptions = computed<ChartOptions<'bar'>>(() => ({
         // Reserve enough full bar slots for the longer current-week label.
         const weeksPerLabel = Math.ceil((scale.ticks.length * 64) / Math.max(1, scale.maxWidth));
         const intervals = Math.max(1, Math.floor(last / weeksPerLabel));
-        scale.ticks = Array.from({ length: intervals + 1 }, (_, index) =>
-          scale.ticks[Math.round((last * index) / intervals)]
+        scale.ticks = Array.from(
+          { length: intervals + 1 },
+          (_, index) => scale.ticks[Math.round((last * index) / intervals)]
         );
       },
       grid: {

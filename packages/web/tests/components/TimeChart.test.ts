@@ -171,7 +171,12 @@ describe('HoldTimeChart.vue', () => {
       datasets: [{ pointStyle: ['triangle', 'circle', 'triangle'] }],
     });
     expect(wrapper.get('figcaption').text()).toBe('Extended holds by session date');
-    expect(wrapper.get('[aria-label="Extended hold values"]').findAll('li').map((item) => item.text())).toEqual([
+    expect(
+      wrapper
+        .get('[aria-label="Extended hold values"]')
+        .findAll('li')
+        .map((item) => item.text())
+    ).toEqual([
       'Jan 1, 2025 · Inhale hold · 10 seconds',
       'Jan 1, 2025 · Exhale hold · 20 seconds',
       'Jan 3, 2025 · Inhale hold · 30 seconds',
@@ -270,8 +275,18 @@ describe('HoldTimeChart.vue', () => {
           completedRepetitions: 1,
           startedAt: session.startedAt,
           extendedHolds: [
-            { completedAt: new Date(2026, 8, day, 9, 1), actualDuration: 20.0371, type: 'EXHALE', mode: 'TOLERANCE' },
-            { completedAt: new Date(2026, 8, day, 9, 2), actualDuration: 15, type: 'INHALE', mode: 'TIMED' },
+            {
+              completedAt: new Date(2026, 8, day, 9, 1),
+              actualDuration: 20.0371,
+              type: 'EXHALE',
+              mode: 'TOLERANCE',
+            },
+            {
+              completedAt: new Date(2026, 8, day, 9, 2),
+              actualDuration: 15,
+              type: 'INHALE',
+              mode: 'TIMED',
+            },
           ],
         },
       ];
@@ -289,7 +304,9 @@ describe('HoldTimeChart.vue', () => {
     const { plugins } = wrapper.getComponent(Line).vm.$attrs.options as {
       plugins: { tooltip: { callbacks: { label: (item: TooltipItem<'line'>) => string[] } } };
     };
-    expect(plugins.tooltip.callbacks.label({ dataIndex: 0 } as TooltipItem<'line'>)[0]).toBe('Exhale hold: 20s');
+    expect(plugins.tooltip.callbacks.label({ dataIndex: 0 } as TooltipItem<'line'>)[0]).toBe(
+      'Exhale hold: 20s'
+    );
   });
 
   it.each([
@@ -546,10 +563,27 @@ describe('SessionsPerWeekChart.vue', () => {
     const chart = wrapper.getComponent(Bar);
     expect(chart.vm.$attrs.data).toMatchObject({
       labels: expect.arrayContaining(['This week']),
-      datasets: [{ backgroundColor: ['#675e51', '#675e51', '#675e51', '#675e51', '#675e51', '#675e51', '#675e51', '#b1c8b5'] }],
+      datasets: [
+        {
+          backgroundColor: [
+            '#675e51',
+            '#675e51',
+            '#675e51',
+            '#675e51',
+            '#675e51',
+            '#675e51',
+            '#675e51',
+            '#b1c8b5',
+          ],
+        },
+      ],
     });
     const options = chart.vm.$attrs.options as {
-      scales: { x: { afterBuildTicks: (scale: { maxWidth: number; ticks: Array<{ value: number }> }) => void } };
+      scales: {
+        x: {
+          afterBuildTicks: (scale: { maxWidth: number; ticks: Array<{ value: number }> }) => void;
+        };
+      };
     };
     for (const maxWidth of [280, 410]) {
       const xScale = { maxWidth, ticks: Array.from({ length: 8 }, (_, value) => ({ value })) };

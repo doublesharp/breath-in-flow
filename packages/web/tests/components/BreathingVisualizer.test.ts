@@ -99,7 +99,9 @@ describe('BreathingVisualizer', () => {
       props: { phase: 'INHALE', currentTime: 2, totalTime: 4, scale: 0.8, isRunning: true },
     });
 
-    expect(wrapper.get('.breathing-circle').attributes('style')).toContain('transition: transform 0.1s linear');
+    expect(wrapper.get('.breathing-circle').attributes('style')).toContain(
+      'transition: transform 0.1s linear'
+    );
   });
 
   it('preserves the whole breathing circle scale while paused', async () => {

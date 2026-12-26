@@ -97,7 +97,11 @@ export function useModalIsolation(
     // Everything beside the dialog, at every level up to the body. A dialog that is
     // rendered in place shares its ancestors with the page it covers.
     const background: HTMLElement[] = [];
-    for (let element = dialog; element.parentElement && element !== document.body; element = element.parentElement) {
+    for (
+      let element = dialog;
+      element.parentElement && element !== document.body;
+      element = element.parentElement
+    ) {
       for (const sibling of element.parentElement.children) {
         if (sibling !== element && sibling instanceof HTMLElement) background.push(sibling);
       }

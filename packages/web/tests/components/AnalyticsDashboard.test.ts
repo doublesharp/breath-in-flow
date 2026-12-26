@@ -119,32 +119,41 @@ describe('AnalyticsDashboard.vue', () => {
     addSession('Timed hold', 'COMPLETED', [duration]);
 
     const wrapper = shallowMount(AnalyticsDashboard);
-    expect(wrapper.findAll('.stat-card').slice(2).map((card) => card.get('.tabular-nums').text())).toEqual([
-      expected,
-      expected,
-    ]);
+    expect(
+      wrapper
+        .findAll('.stat-card')
+        .slice(2)
+        .map((card) => card.get('.tabular-nums').text())
+    ).toEqual([expected, expected]);
   });
 
   it.each([
     ['COMPLETED', completedAt],
     ['IN_PROGRESS', new Date('2026-07-20T12:10:00Z')],
-  ] as const)('requests biometrics with the stored start and expected end for a %s session', async (status, end) => {
-    addSession('Recent practice', status);
-    vi.mocked(garminService.isConnected).mockReturnValue(true);
-    vi.mocked(garminService.getSessionBiometrics).mockImplementation(async (start, end) => biometrics(start, end));
+  ] as const)(
+    'requests biometrics with the stored start and expected end for a %s session',
+    async (status, end) => {
+      addSession('Recent practice', status);
+      vi.mocked(garminService.isConnected).mockReturnValue(true);
+      vi.mocked(garminService.getSessionBiometrics).mockImplementation(async (start, end) =>
+        biometrics(start, end)
+      );
 
-    const wrapper = shallowMount(AnalyticsDashboard);
-    await flushPromises();
+      const wrapper = shallowMount(AnalyticsDashboard);
+      await flushPromises();
 
-    expect(garminService.getSessionBiometrics).toHaveBeenCalledExactlyOnceWith(startedAt, end);
-    expect(wrapper.text()).not.toContain('Stress Levels During Last Session');
-  });
+      expect(garminService.getSessionBiometrics).toHaveBeenCalledExactlyOnceWith(startedAt, end);
+      expect(wrapper.text()).not.toContain('Stress Levels During Last Session');
+    }
+  );
 
   it('uses the demo time window when the wearable is connected and history is empty', async () => {
     vi.setSystemTime(startedAt);
     try {
       vi.mocked(garminService.isConnected).mockReturnValue(true);
-      vi.mocked(garminService.getSessionBiometrics).mockImplementation(async (start, end) => biometrics(start, end));
+      vi.mocked(garminService.getSessionBiometrics).mockImplementation(async (start, end) =>
+        biometrics(start, end)
+      );
 
       const wrapper = shallowMount(AnalyticsDashboard);
       await flushPromises();

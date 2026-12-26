@@ -358,7 +358,8 @@ describe('useModalIsolation', () => {
 
   it('isolates everything around a dialog that is rendered in place', async () => {
     const wrapper = mount(InlineHarness, { attachTo: document.body });
-    const inert = (testId: string) => wrapper.get(`[data-testid="${testId}"]`).element.hasAttribute('inert');
+    const inert = (testId: string) =>
+      wrapper.get(`[data-testid="${testId}"]`).element.hasAttribute('inert');
     await press('inline-trigger');
     expect(inert('inline-header')).toBe(true);
     expect(inert('inline-trigger')).toBe(true);

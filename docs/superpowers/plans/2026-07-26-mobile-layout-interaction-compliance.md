@@ -22,10 +22,12 @@
 ### Task 1: Rendered Mobile Compliance Gate
 
 **Files:**
+
 - Create: `packages/web/tests/e2e/mobile-compliance.spec.ts`
 - Modify: `packages/web/playwright.config.ts`
 
 **Interfaces:**
+
 - Consumes: the app's existing accessible names and `data-testid` attributes.
 - Produces: `assertMobileCompliance(page, surface, scope?)`, a reusable Playwright assertion for rendered target geometry and overflow.
 
@@ -42,51 +44,77 @@ type GeometryViolation = {
 };
 
 async function assertMobileCompliance(page: Page, surface: string, scopeSelector = 'body') {
-  const result = await page.evaluate(({ scopeSelector }) => {
-    const scope = document.querySelector(scopeSelector);
-    if (!scope) throw new Error(`Missing audit scope: ${scopeSelector}`);
+  const result = await page.evaluate(
+    ({ scopeSelector }) => {
+      const scope = document.querySelector(scopeSelector);
+      if (!scope) throw new Error(`Missing audit scope: ${scopeSelector}`);
 
-    const visibleDialogs = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].filter((dialog) => {
-      const rect = dialog.getBoundingClientRect();
-      const style = getComputedStyle(dialog);
-      return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
-    });
-    const auditRoot = visibleDialogs.at(-1) ?? scope;
-    const candidates = auditRoot.querySelectorAll<HTMLElement>(
-      'button, a[href], select, input, textarea, [role="button"], [role="radio"], [role="checkbox"]'
-    );
+      const visibleDialogs = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].filter(
+        (dialog) => {
+          const rect = dialog.getBoundingClientRect();
+          const style = getComputedStyle(dialog);
+          return (
+            rect.width > 0 &&
+            rect.height > 0 &&
+            style.display !== 'none' &&
+            style.visibility !== 'hidden'
+          );
+        }
+      );
+      const auditRoot = visibleDialogs.at(-1) ?? scope;
+      const candidates = auditRoot.querySelectorAll<HTMLElement>(
+        'button, a[href], select, input, textarea, [role="button"], [role="radio"], [role="checkbox"]'
+      );
 
-    const violations: GeometryViolation[] = [];
-    for (const element of candidates) {
-      const style = getComputedStyle(element);
-      const rect = element.getBoundingClientRect();
-      if (style.display === 'none' || style.visibility === 'hidden' || rect.width === 0 || rect.height === 0) continue;
-      if (element.closest('[inert]')) continue;
+      const violations: GeometryViolation[] = [];
+      for (const element of candidates) {
+        const style = getComputedStyle(element);
+        const rect = element.getBoundingClientRect();
+        if (
+          style.display === 'none' ||
+          style.visibility === 'hidden' ||
+          rect.width === 0 ||
+          rect.height === 0
+        )
+          continue;
+        if (element.closest('[inert]')) continue;
 
-      let effectiveRect = rect;
-      if (element.tagName === 'INPUT' && ['checkbox', 'radio'].includes(element.getAttribute('type') ?? '')) {
-        const label = element.closest('label') ?? (element.id ? auditRoot.querySelector(`label[for="${element.id}"]`) : null);
-        if (label) effectiveRect = label.getBoundingClientRect();
+        let effectiveRect = rect;
+        if (
+          element.tagName === 'INPUT' &&
+          ['checkbox', 'radio'].includes(element.getAttribute('type') ?? '')
+        ) {
+          const label =
+            element.closest('label') ??
+            (element.id ? auditRoot.querySelector(`label[for="${element.id}"]`) : null);
+          if (label) effectiveRect = label.getBoundingClientRect();
+        }
+
+        if (effectiveRect.width < 44 || effectiveRect.height < 44) {
+          violations.push({
+            element: element.tagName.toLowerCase(),
+            height: Math.round(effectiveRect.height),
+            label: (
+              element.getAttribute('aria-label') ||
+              element.textContent ||
+              element.getAttribute('name') ||
+              ''
+            )
+              .trim()
+              .replace(/\s+/g, ' ')
+              .slice(0, 80),
+            width: Math.round(effectiveRect.width),
+          });
+        }
       }
 
-      if (effectiveRect.width < 44 || effectiveRect.height < 44) {
-        violations.push({
-          element: element.tagName.toLowerCase(),
-          height: Math.round(effectiveRect.height),
-          label: (element.getAttribute('aria-label') || element.textContent || element.getAttribute('name') || '')
-            .trim()
-            .replace(/\s+/g, ' ')
-            .slice(0, 80),
-          width: Math.round(effectiveRect.width),
-        });
-      }
-    }
-
-    return {
-      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      violations,
-    };
-  }, { scopeSelector });
+      return {
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        violations,
+      };
+    },
+    { scopeSelector }
+  );
 
   expect(result.overflow, `${surface}: horizontal overflow`).toBeLessThanOrEqual(1);
   expect(result.violations, `${surface}: undersized targets`).toEqual([]);
@@ -147,6 +175,7 @@ git commit -m "test: add rendered mobile compliance gate"
 ### Task 2: Shared Touch Targets and Approved Spacing
 
 **Files:**
+
 - Modify: `packages/web/tests/components/App.test.ts`
 - Modify: `packages/web/tests/components/BreathingPracticeFlows.test.ts`
 - Modify: `packages/web/src/style.css`
@@ -154,6 +183,7 @@ git commit -m "test: add rendered mobile compliance gate"
 - Modify: `packages/web/src/components/BreathingPractice.vue`
 
 **Interfaces:**
+
 - Consumes: the rendered compliance assertions from Task 1.
 - Produces: global 44-pixel button/select targets, a safe compact switch target, and the approved responsive header/modal spacing.
 
@@ -280,11 +310,13 @@ git commit -m "fix: improve mobile spacing and touch targets"
 ### Task 3: Full-App Visual Proof and Release Gate
 
 **Files:**
+
 - Modify: `packages/web/tests/e2e/mobile-compliance.spec.ts`
 - Modify: component files only if the rendered audit identifies a remaining confirmed violation.
 - Create: Playwright snapshots under `packages/web/tests/e2e/mobile-compliance.spec.ts-snapshots/`
 
 **Interfaces:**
+
 - Consumes: `assertMobileCompliance` and shared styles from Tasks 1 and 2.
 - Produces: stable phone/desktop visual baselines and a zero-violation compliance report.
 

@@ -15,3 +15,6 @@ android
 
 # Local planning scratch space (not product source)
 .superpowers
+
+# Standalone design mockup, kept as authored
+design/breath-in-flow.html

@@ -660,7 +660,10 @@ async function replaceHrvState(snapshot: HrvStorageSnapshot): Promise<void> {
   await writeHrvState(measurements, assessments);
 }
 
-async function writeHrvState(measurements: HrvMeasurement[], assessments: AssessmentResult[]): Promise<void> {
+async function writeHrvState(
+  measurements: HrvMeasurement[],
+  assessments: AssessmentResult[]
+): Promise<void> {
   const db = await openDB();
   try {
     // One transaction spanning both stores makes the replacement atomic: an

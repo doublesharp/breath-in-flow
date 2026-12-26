@@ -81,7 +81,9 @@ describe('supportService', () => {
 
     it('names the app version on web and desktop, where native app info is unavailable', async () => {
       mocks.appGetInfo.mockRejectedValue(new Error('Not implemented on web.'));
-      expect(await createSupportMessage()).toContain(`App: ${AppConfig.appName} ${AppConfig.version}`);
+      expect(await createSupportMessage()).toContain(
+        `App: ${AppConfig.appName} ${AppConfig.version}`
+      );
     });
 
     it('gathers native info only when called, never on import', async () => {

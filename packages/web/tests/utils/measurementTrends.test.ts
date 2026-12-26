@@ -350,20 +350,18 @@ describe('measurement trends', () => {
       'legacy-undef',
       'v1-explicit',
     ]);
-    expect(getComparableMeasurements(all, legacyUndefined, 'frequency-domain').map(({ id }) => id)).toEqual([
-      'legacy-undef',
-      'v1-explicit',
-    ]);
+    expect(
+      getComparableMeasurements(all, legacyUndefined, 'frequency-domain').map(({ id }) => id)
+    ).toEqual(['legacy-undef', 'v1-explicit']);
 
     // v3 anchor isolates RMSSD and frequency-domain from v1 and v2.
     expect(getComparableMeasurements(all, v3Latest, 'rmssd').map(({ id }) => id)).toEqual([
       'v3-older',
       'v3-latest',
     ]);
-    expect(getComparableMeasurements(all, v3Latest, 'frequency-domain').map(({ id }) => id)).toEqual([
-      'v3-older',
-      'v3-latest',
-    ]);
+    expect(
+      getComparableMeasurements(all, v3Latest, 'frequency-domain').map(({ id }) => id)
+    ).toEqual(['v3-older', 'v3-latest']);
 
     // Average pulse rate stays continuous across algorithm versions.
     expect(getComparableMeasurements(all, v3Latest, 'average-pulse').map(({ id }) => id)).toEqual([

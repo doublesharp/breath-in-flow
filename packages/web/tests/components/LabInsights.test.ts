@@ -117,7 +117,9 @@ describe('LabInsights', () => {
     const wrapper = mount(LabInsights, {
       props: { measurements: [], latestAssessment: makeAssessment(), showEmptyGuidance: false },
     });
-    expect(wrapper.get('[data-testid="insight-card-rf-recommendation"]').text()).toContain('5.5 BPM');
+    expect(wrapper.get('[data-testid="insight-card-rf-recommendation"]').text()).toContain(
+      '5.5 BPM'
+    );
     expect(wrapper.find('[data-testid="no-data-card"]').exists()).toBe(false);
   });
 
@@ -185,7 +187,11 @@ describe('LabInsights', () => {
     first.unmount();
 
     expect(open(makeAssessment()).find(card).exists()).toBe(false);
-    expect(open({ ...makeAssessment(), id: 'assessment-2' }).find(card).exists()).toBe(true);
+    expect(
+      open({ ...makeAssessment(), id: 'assessment-2' })
+        .find(card)
+        .exists()
+    ).toBe(true);
   });
 
   it('shows a higher within-person RMSSD comparison', () => {
@@ -262,7 +268,9 @@ describe('LabInsights', () => {
   ])('keeps the measurement streak %s', (_case, now, days) => {
     vi.stubEnv('TZ', 'America/Los_Angeles');
     vi.useFakeTimers({ toFake: ['Date'], now });
-    const measurements = days.map((day) => makeMeasurement({ completedAt: new Date(2026, 2, day, 8) }));
+    const measurements = days.map((day) =>
+      makeMeasurement({ completedAt: new Date(2026, 2, day, 8) })
+    );
     const wrapper = mount(LabInsights, { props: { measurements, latestAssessment: null } });
 
     expect(wrapper.text()).toContain('5 days in a row');
@@ -325,7 +333,9 @@ describe('LabInsights', () => {
     const wrapper = mount(LabInsights, {
       props: { measurements, latestAssessment: null },
     });
-    expect(wrapper.get('[data-testid="insight-card-measurement-streak"]').text()).toContain('5 days in a row');
+    expect(wrapper.get('[data-testid="insight-card-measurement-streak"]').text()).toContain(
+      '5 days in a row'
+    );
     expect(wrapper.find('[data-testid="insight-card-rf-recommendation"]').exists()).toBe(false);
   });
 

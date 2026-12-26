@@ -7,7 +7,14 @@
       data-testid="no-data-card"
     >
       <div class="flex items-start gap-3">
-        <svg aria-hidden="true" class="h-5 w-5 shrink-0 text-sand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+        <svg
+          aria-hidden="true"
+          class="h-5 w-5 shrink-0 text-sand"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+        >
           <path :d="infoIcon" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
         <div>
@@ -26,7 +33,10 @@
         v-for="insight in insights"
         :key="insight.id"
         :data-testid="`insight-card-${insight.id}`"
-        :class="['rounded-xl border border-line-subtle border-l-4 bg-surface-inset p-4', insightStyles[insight.type].borderColor]"
+        :class="[
+          'rounded-xl border border-line-subtle border-l-4 bg-surface-inset p-4',
+          insightStyles[insight.type].borderColor,
+        ]"
       >
         <div class="flex items-start justify-between gap-3">
           <div class="flex items-start gap-3 flex-1">
@@ -55,7 +65,14 @@
             :aria-label="`Dismiss ${insight.title}`"
             @click="dismissAssessment"
           >
-            <svg aria-hidden="true" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <svg
+              aria-hidden="true"
+              class="h-4 w-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+            >
               <path d="m6 6 12 12M18 6 6 18" stroke-linecap="round" />
             </svg>
           </button>
@@ -86,11 +103,14 @@ interface Insight {
 
 // ─── Props ────────────────────────────────────────────────────────────────────
 
-const props = withDefaults(defineProps<{
-  measurements: HrvMeasurement[];
-  latestAssessment: AssessmentResult | null;
-  showEmptyGuidance?: boolean;
-}>(), { showEmptyGuidance: true });
+const props = withDefaults(
+  defineProps<{
+    measurements: HrvMeasurement[];
+    latestAssessment: AssessmentResult | null;
+    showEmptyGuidance?: boolean;
+  }>(),
+  { showEmptyGuidance: true }
+);
 
 // ─── Dismissed state ─────────────────────────────────────────────────────────
 

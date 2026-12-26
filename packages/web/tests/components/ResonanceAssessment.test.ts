@@ -61,7 +61,12 @@ vi.mock('../../src/services/permissionService', () => ({
 }));
 
 vi.mock('../../src/services/soundService', () => ({
-  soundService: { playClick: vi.fn(), playPhaseCue: vi.fn(), setEnabled: vi.fn(), setTheme: vi.fn() },
+  soundService: {
+    playClick: vi.fn(),
+    playPhaseCue: vi.fn(),
+    setEnabled: vi.fn(),
+    setTheme: vi.fn(),
+  },
 }));
 
 vi.mock('../../src/services/ppgService', () => ({
@@ -165,7 +170,9 @@ describe('ResonanceAssessment', () => {
     await wrapper.get('[data-testid="start-btn"]').trigger('click');
     await flushPromises();
     expect(ttsService.setEnabled).toHaveBeenLastCalledWith(true);
-    expect(ttsService.speak).toHaveBeenCalledWith('Full Breath In', { targetDurationSeconds: expect.any(Number) });
+    expect(ttsService.speak).toHaveBeenCalledWith('Full Breath In', {
+      targetDurationSeconds: expect.any(Number),
+    });
     const trial = ASSESSMENT_TRIALS[0];
     vi.mocked(ttsService.speak).mockClear();
     vi.mocked(soundService.playClick).mockClear();
@@ -175,17 +182,26 @@ describe('ResonanceAssessment', () => {
     expect(wrapper.text()).toContain('Follow the audio breathing cues');
     expect(wrapper.find('[data-testid="breathing-visualizer"]').exists()).toBe(false);
     expect(wrapper.get('[data-testid="sensor-breathing-phase"]').text()).toBe('Inhale');
-    expect(ttsService.speak).toHaveBeenLastCalledWith('Full Breath In', { targetDurationSeconds: trial.inhaleTime });
+    expect(ttsService.speak).toHaveBeenLastCalledWith('Full Breath In', {
+      targetDurationSeconds: trial.inhaleTime,
+    });
     const clicksAtTrialStart = vi.mocked(soundService.playClick).mock.calls.length;
     expect(soundService.playPhaseCue).toHaveBeenCalled();
 
     vi.advanceTimersByTime(trial.inhaleTime * 1_000 + 100);
     await flushPromises();
     expect(wrapper.get('[data-testid="sensor-breathing-phase"]').text()).toBe('Exhale');
-    expect(ttsService.speak).toHaveBeenLastCalledWith('Full Breath Out', { targetDurationSeconds: trial.exhaleTime });
+    expect(ttsService.speak).toHaveBeenLastCalledWith('Full Breath Out', {
+      targetDurationSeconds: trial.exhaleTime,
+    });
     expect(vi.mocked(soundService.playClick).mock.calls.length).toBeGreaterThan(clicksAtTrialStart);
 
-    await wrapper.setProps({ ttsEnabled: false, ttsVoice: undefined, soundEnabled: false, soundTheme: 'wind' });
+    await wrapper.setProps({
+      ttsEnabled: false,
+      ttsVoice: undefined,
+      soundEnabled: false,
+      soundTheme: 'wind',
+    });
     expect(ttsService.setEnabled).toHaveBeenLastCalledWith(false);
     expect(ttsService.setVoiceByUri).toHaveBeenLastCalledWith('');
     expect(soundService.setTheme).toHaveBeenLastCalledWith('wind');
@@ -209,7 +225,9 @@ describe('ResonanceAssessment', () => {
     wrapper.vm.setPhaseForTesting('SCORING');
     await wrapper.vm.$nextTick();
 
-    const toggle = wrapper.findAll('button').find((button) => button.text() === 'Show pulse variability data');
+    const toggle = wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Show pulse variability data');
     expect(toggle).toBeDefined();
     await toggle!.trigger('click');
     expect(wrapper.getComponent(HrOscillation).props('hrData')).toEqual([
@@ -921,65 +939,90 @@ describe('ResonanceAssessment', () => {
       for (const trial of wrapper.findAll('[data-testid="trial-card"]')) {
         await trial.get('[data-testid="comfort-rating"] button').trigger('click');
       }
-      const calculate = wrapper.findAll('button').find((button) => button.text() === 'Calculate Result');
+      const calculate = wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Calculate Result');
       expect(calculate).toBeDefined();
       await calculate!.trigger('click');
-      const save = wrapper.findAll('button').find((button) => button.text() === 'Save & Create Preset');
+      const save = wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Save & Create Preset');
       expect(save).toBeDefined();
       return { wrapper, save: save! };
     }
 
-    it.each(['create', 'update'])('links the assessment to a preset after a successful %s', async (operation) => {
-      const storage = useStorage();
-      const prior = operation === 'update'
-        ? storage.createConfig({ ...DEFAULT_BREATHING_CONFIG, name: 'My Resonance Frequency — old' })
-        : undefined;
-      const { wrapper, save } = await rateTrialsAndShowResult();
-      await save.trigger('click');
-      await flushPromises();
+    it.each(['create', 'update'])(
+      'links the assessment to a preset after a successful %s',
+      async (operation) => {
+        const storage = useStorage();
+        const prior =
+          operation === 'update'
+            ? storage.createConfig({
+                ...DEFAULT_BREATHING_CONFIG,
+                name: 'My Resonance Frequency — old',
+              })
+            : undefined;
+        const { wrapper, save } = await rateTrialsAndShowResult();
+        await save.trigger('click');
+        await flushPromises();
 
-      const [preset] = storage.getAllConfigs();
-      expect(storage.getAllConfigs()).toHaveLength(1);
-      expect(preset.id).toBeDefined();
-      if (prior) expect(preset.id).toBe(prior.id);
-      expect(preset.name).toMatch(/^My Resonance Frequency — [\d.]+ BPM$/);
-      expect(saveAssessment).toHaveBeenCalledTimes(2);
-      const [assessment] = saveAssessment.mock.calls[0];
-      expect(saveAssessment).toHaveBeenLastCalledWith({
-        ...assessment,
-        createdPresetId: preset.id,
-      });
-      expect(wrapper.emitted('complete')).toEqual([[preset]]);
-    });
-
-    it.each(['create', 'update'])('shows an inline error when the preset %s fails and links on retry', async (operation) => {
-      const storage = useStorage();
-      if (operation === 'update') {
-        storage.createConfig({ ...DEFAULT_BREATHING_CONFIG, name: 'My Resonance Frequency — old' });
+        const [preset] = storage.getAllConfigs();
+        expect(storage.getAllConfigs()).toHaveLength(1);
+        expect(preset.id).toBeDefined();
+        if (prior) expect(preset.id).toBe(prior.id);
+        expect(preset.name).toMatch(/^My Resonance Frequency — [\d.]+ BPM$/);
+        expect(saveAssessment).toHaveBeenCalledTimes(2);
+        const [assessment] = saveAssessment.mock.calls[0];
+        expect(saveAssessment).toHaveBeenLastCalledWith({
+          ...assessment,
+          createdPresetId: preset.id,
+        });
+        expect(wrapper.emitted('complete')).toEqual([[preset]]);
       }
-      vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => { throw new Error('Storage full'); });
-      const { wrapper, save } = await rateTrialsAndShowResult();
+    );
 
-      await save.trigger('click');
-      await flushPromises();
+    it.each(['create', 'update'])(
+      'shows an inline error when the preset %s fails and links on retry',
+      async (operation) => {
+        const storage = useStorage();
+        if (operation === 'update') {
+          storage.createConfig({
+            ...DEFAULT_BREATHING_CONFIG,
+            name: 'My Resonance Frequency — old',
+          });
+        }
+        vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => {
+          throw new Error('Storage full');
+        });
+        const { wrapper, save } = await rateTrialsAndShowResult();
 
-      expect(wrapper.get('[role="alert"]').text()).toContain('the practice preset could not be saved');
-      expect(wrapper.emitted('complete')).toBeUndefined();
-      expect(saveAssessment).toHaveBeenCalledOnce();
-      expect(storage.getAllConfigs()).toHaveLength(operation === 'create' ? 0 : 1);
+        await save.trigger('click');
+        await flushPromises();
 
-      await save.trigger('click');
-      await flushPromises();
-      expect(wrapper.find('[role="alert"]').exists()).toBe(false);
-      expect(saveAssessment).toHaveBeenCalledTimes(2);
-      expect(saveAssessment).toHaveBeenLastCalledWith(expect.objectContaining({
-        id: saveAssessment.mock.calls[0][0].id,
-        createdPresetId: storage.getAllConfigs()[0].id,
-      }));
-    });
+        expect(wrapper.get('[role="alert"]').text()).toContain(
+          'the practice preset could not be saved'
+        );
+        expect(wrapper.emitted('complete')).toBeUndefined();
+        expect(saveAssessment).toHaveBeenCalledOnce();
+        expect(storage.getAllConfigs()).toHaveLength(operation === 'create' ? 0 : 1);
+
+        await save.trigger('click');
+        await flushPromises();
+        expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+        expect(saveAssessment).toHaveBeenCalledTimes(2);
+        expect(saveAssessment).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            id: saveAssessment.mock.calls[0][0].id,
+            createdPresetId: storage.getAllConfigs()[0].id,
+          })
+        );
+      }
+    );
 
     it('retries linking a saved preset without creating a second assessment or preset', async () => {
-      saveAssessment.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('IndexedDB unavailable'));
+      saveAssessment
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error('IndexedDB unavailable'));
       const { wrapper, save } = await rateTrialsAndShowResult();
 
       await save.trigger('click');
@@ -987,7 +1030,9 @@ describe('ResonanceAssessment', () => {
 
       const storage = useStorage();
       const [preset] = storage.getAllConfigs();
-      expect(wrapper.get('[role="alert"]').text()).toContain('could not be linked to the assessment');
+      expect(wrapper.get('[role="alert"]').text()).toContain(
+        'could not be linked to the assessment'
+      );
       expect(wrapper.emitted('complete')).toBeUndefined();
 
       await save.trigger('click');
@@ -996,10 +1041,12 @@ describe('ResonanceAssessment', () => {
       expect(wrapper.find('[role="alert"]').exists()).toBe(false);
       expect(storage.getAllConfigs()).toHaveLength(1);
       expect(saveAssessment).toHaveBeenCalledTimes(3);
-      expect(saveAssessment).toHaveBeenLastCalledWith(expect.objectContaining({
-        id: saveAssessment.mock.calls[0][0].id,
-        createdPresetId: preset.id,
-      }));
+      expect(saveAssessment).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          id: saveAssessment.mock.calls[0][0].id,
+          createdPresetId: preset.id,
+        })
+      );
     });
 
     it('can return to the ratings or leave when the result cannot be saved', async () => {

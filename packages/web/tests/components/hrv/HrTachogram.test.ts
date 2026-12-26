@@ -98,7 +98,11 @@ describe('HrTachogram', () => {
   it('scales to the visible window so one early outlier cannot flatten the rest', () => {
     const frames: FrameRequestCallback[] = [];
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
-    const steady = Array.from({ length: 30 }, (_, i) => ({ time: 100 + i, hr: 60 + (i % 3), quality: 0.9 }));
+    const steady = Array.from({ length: 30 }, (_, i) => ({
+      time: 100 + i,
+      hr: 60 + (i % 3),
+      quality: 0.9,
+    }));
     const wrapper = mount(HrTachogram, {
       props: { hrData: [{ time: 2, hr: 150, quality: 0.2 }, ...steady], duration: 20 },
     });

@@ -620,14 +620,18 @@ describe('LabTab.vue', () => {
     const notes = dialog.querySelector<HTMLTextAreaElement>('textarea')!;
     notes.value = 'Measured before practice';
     notes.dispatchEvent(new Event('input', { bubbles: true }));
-    const save = Array.from(dialog.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Save');
+    const save = Array.from(dialog.querySelectorAll('button')).find(
+      (button) => button.textContent?.trim() === 'Save'
+    );
     expect(save).toBeDefined();
 
     hrvStorageMock.saveMeasurement.mockRejectedValueOnce(new Error('IndexedDB unavailable'));
     save!.click();
     await flushPromises();
 
-    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('Your measurement could not be saved.');
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain(
+      'Your measurement could not be saved.'
+    );
     expect(notes.value).toBe('Measured before practice');
     expect(save!.disabled).toBe(false);
     expect(dialog.isConnected).toBe(true);
@@ -677,7 +681,9 @@ describe('LabTab.vue', () => {
     finishStarting({ ok: true });
     await flushPromises();
     const start = performance.now();
-    const canvas = document.body.querySelector<HTMLCanvasElement>('[data-testid="measurement-dialog"] canvas')!;
+    const canvas = document.body.querySelector<HTMLCanvasElement>(
+      '[data-testid="measurement-dialog"] canvas'
+    )!;
     Object.defineProperty(canvas, 'clientWidth', { value: 400 });
     const arc = vi.mocked(canvas.getContext('2d')!.arc);
     arc.mockClear();
@@ -700,7 +706,10 @@ describe('LabTab.vue', () => {
     vi.advanceTimersByTime(100);
     await wrapper.vm.$nextTick();
 
-    const points = wrapper.getComponent(HrTachogram).props('hrData') as Array<{ time: number; hr: number }>;
+    const points = wrapper.getComponent(HrTachogram).props('hrData') as Array<{
+      time: number;
+      hr: number;
+    }>;
     expect(points.map(({ time }) => Number(time.toFixed(3)))).toEqual([1.8, 2.6, 3, 3.4]);
     expect(points[2].hr).toBe(74);
     // Beats sit at 1.8, 2.6 and 3.4 s of a 5 s signal. The estimate is not a beat.
@@ -916,29 +925,39 @@ describe('LabTab.vue', () => {
     [JSON.stringify({ ttsVoice: 'kokoro:af_heart' }), 'kokoro:af_heart'],
     [JSON.stringify({}), ''],
     ['{invalid', ''],
-  ])('passes the sound theme and voice preference from %s to the assessment', async (lastConfig, voice) => {
-    const storage = useStorage();
-    storage.setSoundTheme('water');
-    localStorage.setItem(LAST_CONFIG_STORAGE_KEY, lastConfig);
-    const wrapper = mount(LabTab, {
-      attachTo: document.body,
-      global: { stubs: { ResonanceAssessment: true } },
-    });
-    try {
-      const start = wrapper.findAll('button').find((button) => button.text().includes('Estimate My Breathing Response'));
-      expect(start).toBeDefined();
-      await start!.trigger('click');
-      const assessment = wrapper.getComponent(ResonanceAssessment);
-      expect(assessment.props()).toMatchObject({ soundEnabled: true, soundTheme: 'water', ttsEnabled: true, ttsVoice: voice });
-      storage.setSoundTheme('wind');
-      await wrapper.vm.$nextTick();
-      expect(assessment.props('soundTheme')).toBe('wind');
-    } finally {
-      wrapper.unmount();
-      localStorage.clear();
-      resetStorageForTesting();
+  ])(
+    'passes the sound theme and voice preference from %s to the assessment',
+    async (lastConfig, voice) => {
+      const storage = useStorage();
+      storage.setSoundTheme('water');
+      localStorage.setItem(LAST_CONFIG_STORAGE_KEY, lastConfig);
+      const wrapper = mount(LabTab, {
+        attachTo: document.body,
+        global: { stubs: { ResonanceAssessment: true } },
+      });
+      try {
+        const start = wrapper
+          .findAll('button')
+          .find((button) => button.text().includes('Estimate My Breathing Response'));
+        expect(start).toBeDefined();
+        await start!.trigger('click');
+        const assessment = wrapper.getComponent(ResonanceAssessment);
+        expect(assessment.props()).toMatchObject({
+          soundEnabled: true,
+          soundTheme: 'water',
+          ttsEnabled: true,
+          ttsVoice: voice,
+        });
+        storage.setSoundTheme('wind');
+        await wrapper.vm.$nextTick();
+        expect(assessment.props('soundTheme')).toBe('wind');
+      } finally {
+        wrapper.unmount();
+        localStorage.clear();
+        resetStorageForTesting();
+      }
     }
-  });
+  );
 
   it('shows one first-use card and opens the Quick Check preparation dialog', async () => {
     const wrapper = shallowMount(LabTab, {

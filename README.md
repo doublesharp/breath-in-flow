@@ -25,14 +25,14 @@ Take a structured breathing break while Breath in Flow handles the pace, holds, 
 
 Open the [latest GitHub release](https://github.com/doublesharp/breath-in-flow/releases/latest) and expand **Assets**. Choose the file for your device. The source code archives are for developers.
 
-| Device | Download | Installation |
-| --- | --- | --- |
-| Mac with Apple silicon | `…-arm64.dmg` | Open the disk image and drag Breath in Flow into Applications. |
-| Mac with Intel | The `.dmg` without `arm64` | Open the disk image and drag Breath in Flow into Applications. |
-| Windows | `Breath.in.Flow.Setup.…exe` | Open the installer. For a portable copy, choose the `.exe` without `Setup`. |
-| Linux on x86-64 | `.AppImage` or `.deb` | Allow the AppImage to run as a program, or open the Debian package in your software installer. |
-| Android | `.apk` | Open the APK on your phone and follow the Android installation prompt. |
-| iPhone or iPad | [Build with Xcode](#iphone-and-ipad-xcode) | A Mac and an Apple account are required. |
+| Device                 | Download                                   | Installation                                                                                   |
+| ---------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| Mac with Apple silicon | `…-arm64.dmg`                              | Open the disk image and drag Breath in Flow into Applications.                                 |
+| Mac with Intel         | The `.dmg` without `arm64`                 | Open the disk image and drag Breath in Flow into Applications.                                 |
+| Windows                | `Breath.in.Flow.Setup.…exe`                | Open the installer. For a portable copy, choose the `.exe` without `Setup`.                    |
+| Linux on x86-64        | `.AppImage` or `.deb`                      | Allow the AppImage to run as a program, or open the Debian package in your software installer. |
+| Android                | `.apk`                                     | Open the APK on your phone and follow the Android installation prompt.                         |
+| iPhone or iPad         | [Build with Xcode](#iphone-and-ipad-xcode) | A Mac and an Apple account are required.                                                       |
 
 These are custom builds distributed through GitHub. macOS and Windows may warn about an unverified developer. On a Mac, **About This Mac** shows whether you have an Apple chip or an Intel processor.
 
