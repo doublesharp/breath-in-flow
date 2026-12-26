@@ -13,7 +13,7 @@
             data-testid="export-backup"
             class="btn-primary"
             :disabled="exporting || erasing"
-            @click="exportBackup"
+            @click="startExport"
           >
             Export backup
           </button>
@@ -343,7 +343,14 @@ function restoreErrorMessage(error: unknown): string {
   return 'This file could not be restored.';
 }
 
+// Each message is about the last thing you did, so starting something new clears the other one.
+function startExport() {
+  restoreStatus.value = null;
+  void exportBackup();
+}
+
 async function handleFileChange(event: Event) {
+  exportStatus.value = null;
   restoreStatus.value = null;
   pendingRestore.value = null;
   const input = event.target as HTMLInputElement;

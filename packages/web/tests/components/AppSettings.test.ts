@@ -594,6 +594,15 @@ describe('AppSettings.vue', () => {
 
     expect(backupServiceMock.restoreBackup).toHaveBeenCalledTimes(1);
     expect(wrapper.get('[data-testid="restore-status"]').text().length).toBeGreaterThan(0);
+
+    // Only the latest message stays.
+    await wrapper.get('[data-testid="export-backup"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="restore-status"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="export-status"]').exists()).toBe(true);
+    await input.trigger('change');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="export-status"]').exists()).toBe(false);
   });
 
   it('exposes an accessible confirmation dialog', async () => {
