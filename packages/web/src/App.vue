@@ -242,6 +242,8 @@ function showTabFromTop() {
   window.scrollTo(0, 0);
   // This is what scrolls while a dialog is open.
   document.getElementById('app')?.scrollTo(0, 0);
+  // It opens with its header, also behind a dialog that opens at the same time.
+  headerHidden.value = false;
 }
 
 onMounted(async () => {

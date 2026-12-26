@@ -197,7 +197,7 @@ describe('App.vue', () => {
     wrapper.unmount();
   });
 
-  it('starts each tab at the top of the page', async () => {
+  it('starts each tab at the top of the page, with its header', async () => {
     usePreferences().setGoal('RELAX');
     const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     const wrapper = mount(App, {
@@ -205,10 +205,19 @@ describe('App.vue', () => {
       global: { stubs: { ...childStubs, transition: false } },
     });
     await flushPromises();
+    Object.defineProperty(window, 'scrollY', { value: 300, configurable: true });
+    window.dispatchEvent(new Event('scroll'));
+    await nextTick();
+    expect(wrapper.get('header').classes()).toContain('-translate-y-full');
+    // Editing a routine opens a dialog along with the tab, so the header can't follow the scrolling.
+    document.documentElement.toggleAttribute('data-held', true);
     scrollTo.mockClear();
     await tab(wrapper, 'Journal').trigger('click');
     await vi.waitFor(() => expect(wrapper.find('session-history-stub').exists()).toBe(true));
     expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0);
+    expect(wrapper.get('header').classes()).toContain('translate-y-0');
+    document.documentElement.toggleAttribute('data-held', false);
+    Object.defineProperty(window, 'scrollY', { value: 0, configurable: true });
     scrollTo.mockRestore();
     wrapper.unmount();
   });

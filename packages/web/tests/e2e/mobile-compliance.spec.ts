@@ -323,11 +323,15 @@ test('preset editing and local data erasure stay usable on a narrow phone', asyn
   await page.getByRole('button', { name: 'Routines', exact: true }).click();
   const edit = page.getByRole('button', { name: 'Edit Evening reset' });
   await checkTarget(edit);
+  // The header leaves while the page scrolls down. Practice opens with it, and has nothing to scroll.
+  const openSettings = page.getByRole('button', { name: 'Open settings' });
+  await page.evaluate(() => scrollTo(0, 60));
+  await expect(openSettings).not.toBeInViewport();
   await edit.click();
   await expect(name).toHaveValue('Evening reset');
   await configuration.getByRole('button', { name: 'Close practice settings' }).click();
 
-  await page.getByRole('button', { name: 'Open settings' }).click();
+  await openSettings.click();
   const settings = page.getByRole('dialog', { name: 'Settings' });
   const policy = settings.getByRole('link', { name: 'Read the privacy policy' });
   await checkTarget(policy);

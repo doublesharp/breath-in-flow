@@ -427,6 +427,8 @@ describe('useModalIsolation', () => {
     const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     vi.spyOn(window, 'scrollY', 'get').mockReturnValue(480);
     const held = () => document.documentElement.hasAttribute('data-held');
+    const placeTold = vi.fn(() => held());
+    window.addEventListener('scroll', placeTold);
     const wrapper = mount(StackedHarness, { attachTo: document.body });
     const vm = wrapper.vm as unknown as { first: boolean; second: boolean };
 
@@ -443,6 +445,10 @@ describe('useModalIsolation', () => {
     await nextTick();
     expect(held()).toBe(false);
     expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 480);
+    // The page may have moved while nobody listened, so the header looks again once it scrolls normally.
+    expect(placeTold).toHaveBeenCalledExactlyOnceWith(expect.any(Event));
+    expect(placeTold).toHaveReturnedWith(false);
+    window.removeEventListener('scroll', placeTold);
     app.remove();
     vi.restoreAllMocks();
   });

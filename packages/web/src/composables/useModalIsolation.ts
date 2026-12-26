@@ -68,8 +68,13 @@ function holdPage(hold: boolean) {
   if (!app) return;
   const top = hold ? window.scrollY : app.scrollTop;
   document.documentElement.toggleAttribute('data-held', hold);
-  if (hold) app.scrollTop = top;
-  else window.scrollTo(0, top);
+  if (hold) {
+    app.scrollTop = top;
+    return;
+  }
+  window.scrollTo(0, top);
+  // A page that changed meanwhile can be back at its top without having scrolled there.
+  window.dispatchEvent(new Event('scroll'));
 }
 
 function isolate(isolation: ActiveIsolation) {
