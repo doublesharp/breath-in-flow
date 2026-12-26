@@ -15,7 +15,7 @@
 - A Sound button under Start practice opens the sound and voice settings, and a crossed-out timer hides the countdown during a practice. On tablets and computers, the buttons at the top of a practice show their names.
 - Buttons and fields have clearer outlines, countdown numbers are bolder, and the words inside the breathing circle stay clear of it on every screen.
 - The field you type in stays in view above the keyboard on phones and tablets, upright or sideways, and the tab bar makes room for it. On iPhone, dialogs end above the keyboard too. Return closes the keyboard, number fields open a number pad, and searching no longer zooms the page.
-- A page keeps its place behind a dialog, however you scroll or drag.
+- A page keeps its place behind a dialog, however you scroll or drag. On Android and computers, a dialog now blurs the page behind it, as it does on iPhone.
 - The tab bar and dialog buttons stay fully in view on narrow Android phones once you have Morning Readiness results.
 - On iPhone, Practice shows everything you need to start without scrolling, pages scroll behind a clean status bar, reminder times stay clear of the button beside them, and a check-in's buttons stay still while it opens.
 - On a wide foldable, Practice puts its artwork beside the controls, so everything fits on one screen. On tablets, the artwork shows the lake in full, and Practice no longer scrolls on an iPad when it already fits.

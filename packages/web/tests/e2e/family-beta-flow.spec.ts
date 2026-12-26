@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { sourceURL } from '../../playwright.config';
 import { reviewScreenshot } from './visual';
 import { expect, test } from '@playwright/test';
 
@@ -12,7 +13,7 @@ test.beforeEach(async ({ page }) => {
 test('repeated shaped audio ticks decay to silence in the browser audio engine', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto(sourceURL);
   const results = await page.evaluate(async () => {
     const servicePath = '/src/services/soundService.ts';
     const { soundService } = await import(servicePath);
@@ -525,7 +526,7 @@ test('a missing download keeps its icon and links to the release page', async ({
 });
 
 test('rain, ocean, and tones fade to silence after a stop', async ({ page }) => {
-  await page.goto('/');
+  await page.goto(sourceURL);
   const samples = await page.evaluate(async () => {
     const path = '/src/services/soundscape.ts';
     const { playSoundscape } = await import(path);

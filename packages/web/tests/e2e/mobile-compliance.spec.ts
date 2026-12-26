@@ -1,3 +1,4 @@
+import { sourceURL } from '../../playwright.config';
 import { reviewScreenshot, waitForLayout } from './visual';
 import { expect, test, type Page } from '@playwright/test';
 
@@ -386,7 +387,7 @@ test('gradient follows breathing pressure and freezes on pause or reduced motion
 }) => {
   await page.clock.install({ time: new Date('2026-09-12T12:00:00Z') });
   await page.clock.pauseAt(new Date('2026-09-12T12:00:01Z'));
-  await page.goto('/animation-demo.html');
+  await page.goto(`${sourceURL}/animation-demo.html`);
   const field = page.getByTestId('breathing-pressure-field');
   const energy = page.getByTestId('pressure-energy');
   const circle = page.locator('.breathing-circle');

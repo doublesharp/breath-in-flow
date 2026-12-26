@@ -74,8 +74,8 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
     max(var(--gutter) + var(--keyboard), env(safe-area-inset-bottom, 0px))
     max(var(--gutter), env(safe-area-inset-left, 0px));
   background: rgb(5 28 26 / 58%);
+  /* The build adds Safari's prefixed copy. Writing that by hand made the minifier drop this line. */
   backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
 }
 .flow-overlay > :first-child {
   max-height: 100%;

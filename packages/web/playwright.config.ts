@@ -1,7 +1,11 @@
 import { defineConfig, devices } from '@playwright/test';
 
-const port = process.env.PLAYWRIGHT_PORT || '4174';
+const port = Number(process.env.PLAYWRIGHT_PORT || 4174);
 const baseURL = `http://127.0.0.1:${port}`;
+const site = `test-results/site-${port}`;
+
+/** The dev server, for the tests that import a source module or open the animation demo. */
+export const sourceURL = `http://127.0.0.1:${port + 100}`;
 
 export default defineConfig({
   testDir: './tests/e2e',
@@ -36,10 +40,19 @@ export default defineConfig({
       },
     },
   ],
-  webServer: {
-    command: `pnpm dev --mode e2e --host 127.0.0.1 --port ${port} --strictPort`,
-    url: baseURL,
-    reuseExistingServer: false,
-    timeout: 120_000,
-  },
+  webServer: [
+    {
+      // Test what people get. Minified styles can differ from the dev server's.
+      command: `pnpm exec vite build --mode e2e --outDir ${site} && pnpm exec vite preview --outDir ${site} --host 127.0.0.1 --port ${port} --strictPort`,
+      url: baseURL,
+      reuseExistingServer: false,
+      timeout: 120_000,
+    },
+    {
+      command: `pnpm dev --mode e2e --host 127.0.0.1 --port ${port + 100} --strictPort`,
+      url: sourceURL,
+      reuseExistingServer: false,
+      timeout: 120_000,
+    },
+  ],
 });
