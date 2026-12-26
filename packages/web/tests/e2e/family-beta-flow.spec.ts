@@ -17,7 +17,7 @@ test('repeated shaped audio ticks decay to silence in the browser audio engine',
     const servicePath = '/src/services/soundService.ts';
     const { soundService } = await import(servicePath);
     const results: Array<{ theme: string; signalPeak: number; tailPeak: number }> = [];
-    for (const theme of ['water', 'wind', 'chimes']) {
+    for (const theme of ['wood', 'water', 'wind', 'subtle', 'chimes']) {
       const context = new OfflineAudioContext(1, 44_100 * 3, 44_100);
       soundService.setTheme(theme);
       // Use the production graph with the real Web Audio renderer. The public

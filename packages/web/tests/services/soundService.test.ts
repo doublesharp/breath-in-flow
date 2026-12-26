@@ -273,6 +273,34 @@ describe('soundService', () => {
     }
   );
 
+  it('releases every beat and chime note, so a long practice does not build up nodes', async () => {
+    soundService.setEnabled(true);
+    for (const theme of ['wood', 'subtle'] as const) {
+      soundService.setTheme(theme);
+      soundService.playClick();
+    }
+    soundService.playCompletionChime();
+    await Promise.resolve();
+    const { _oscillators: sources } = FakeAudioContext.instances[0];
+    expect(sources).toHaveLength(5);
+    for (const source of sources) {
+      const envelope = source.connects[0] as FakeGain;
+      source.onended?.();
+      expect(source.disconnect).toHaveBeenCalledOnce();
+      expect(envelope.disconnect).toHaveBeenCalledOnce();
+    }
+  });
+
+  it('reuses one burst of noise for every wind beat', () => {
+    soundService.setTheme('wind');
+    soundService.setEnabled(true);
+    const context = FakeAudioContext.instances[0];
+    const createBuffer = vi.spyOn(context, 'createBuffer');
+    for (let beat = 0; beat < 60; beat++) soundService.playClick();
+    expect(context._bufferSources).toHaveLength(60);
+    expect(createBuffer).toHaveBeenCalledOnce();
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();

@@ -1,12 +1,19 @@
 import { playSoundscape } from './soundscape';
 import type { SoundTheme } from '@breath-in-flow/shared';
 
+// Web Audio spans [-1, 1] across length - 1 intervals. An odd table places silent
+// input exactly at zero instead of interpolating a negative DC value.
+const SATURATION_CURVE = Float32Array.from({ length: 257 }, (_, i) =>
+  Math.tanh(((2 * i) / 256 - 1) * 1.7)
+);
+
 class SoundService {
   private audioContext: AudioContext | null = null;
   private isEnabled = false;
   private currentTheme: SoundTheme = 'wood';
   private playbackGeneration = 0;
   private reverbs = new WeakMap<AudioContext, { input: GainNode; output: GainNode }>();
+  private noise = new WeakMap<AudioContext, AudioBuffer>();
 
   private createReverb(ctx: AudioContext) {
     const existing = this.reverbs.get(ctx);
@@ -40,14 +47,7 @@ class SoundService {
 
   private applySoftSaturation(ctx: AudioContext, node: AudioNode) {
     const shaper = ctx.createWaveShaper();
-    // Web Audio spans [-1, 1] across length - 1 intervals. An odd table places
-    // silent input exactly at zero instead of interpolating a negative DC value.
-    const curve = new Float32Array(257);
-    for (let i = 0; i < curve.length; i++) {
-      const x = (2 * i) / (curve.length - 1) - 1;
-      curve[i] = Math.tanh(x * 1.7);
-    }
-    shaper.curve = curve;
+    shaper.curve = SATURATION_CURVE;
     node.connect(shaper);
     return shaper;
   }
@@ -167,41 +167,24 @@ class SoundService {
       .then(() => {
         const t = ctx.currentTime;
 
-        // Note 1: C5 (523 Hz)
-        const osc1 = ctx.createOscillator();
-        osc1.type = 'sine';
-        osc1.frequency.value = 523;
-        const gain1 = ctx.createGain();
-        gain1.gain.setValueAtTime(0, t);
-        gain1.gain.linearRampToValueAtTime(0.3, t + 0.02);
-        gain1.gain.exponentialRampToValueAtTime(0.001, t + 0.6);
-        osc1.connect(gain1).connect(ctx.destination);
-        osc1.start(t);
-        osc1.stop(t + 0.6);
-
-        // Note 2: E5 (659 Hz) — delayed slightly
-        const osc2 = ctx.createOscillator();
-        osc2.type = 'sine';
-        osc2.frequency.value = 659;
-        const gain2 = ctx.createGain();
-        gain2.gain.setValueAtTime(0, t + 0.15);
-        gain2.gain.linearRampToValueAtTime(0.3, t + 0.17);
-        gain2.gain.exponentialRampToValueAtTime(0.001, t + 0.8);
-        osc2.connect(gain2).connect(ctx.destination);
-        osc2.start(t + 0.15);
-        osc2.stop(t + 0.8);
-
-        // Note 3: G5 (784 Hz) — final resolve
-        const osc3 = ctx.createOscillator();
-        osc3.type = 'sine';
-        osc3.frequency.value = 784;
-        const gain3 = ctx.createGain();
-        gain3.gain.setValueAtTime(0, t + 0.3);
-        gain3.gain.linearRampToValueAtTime(0.25, t + 0.32);
-        gain3.gain.exponentialRampToValueAtTime(0.001, t + 1.2);
-        osc3.connect(gain3).connect(ctx.destination);
-        osc3.start(t + 0.3);
-        osc3.stop(t + 1.2);
+        // C5, E5, and G5, each starting while the last one fades.
+        for (const [frequency, delay, peak, end] of [
+          [523, 0, 0.3, 0.6],
+          [659, 0.15, 0.3, 0.8],
+          [784, 0.3, 0.25, 1.2],
+        ]) {
+          const note = ctx.createOscillator();
+          note.type = 'sine';
+          note.frequency.value = frequency;
+          const gain = ctx.createGain();
+          gain.gain.setValueAtTime(0, t + delay);
+          gain.gain.linearRampToValueAtTime(peak, t + delay + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.001, t + end);
+          note.connect(gain).connect(ctx.destination);
+          this.releaseOnEnd(note, gain);
+          note.start(t + delay);
+          note.stop(t + end);
+        }
       })
       .catch(() => {
         // Completion still succeeds when the browser cannot resume audio.
@@ -250,6 +233,7 @@ class SoundService {
     const rev = this.createReverb(ctx);
     osc.connect(gain);
     gain.connect(rev.input);
+    this.releaseOnEnd(osc, gain);
 
     osc.start(t);
     osc.stop(t + 0.1);
@@ -345,6 +329,7 @@ class SoundService {
 
     osc.connect(gain);
     gain.connect(ctx.destination);
+    this.releaseOnEnd(osc, gain);
 
     osc.start(t);
     osc.stop(t + 0.14);
@@ -376,12 +361,12 @@ class SoundService {
   }
 
   private makeNoise(ctx: AudioContext) {
-    const bufferSize = ctx.sampleRate * 0.2;
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = Math.random() * 2 - 1;
+    let buffer = this.noise.get(ctx);
+    if (!buffer) {
+      buffer = ctx.createBuffer(1, ctx.sampleRate * 0.2, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+      this.noise.set(ctx, buffer);
     }
 
     const src = ctx.createBufferSource();
