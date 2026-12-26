@@ -109,7 +109,7 @@
                 title="Soundscape"
                 @click="muted = !muted"
               >
-                <FlowIcon :name="muted ? 'volume-x' : 'waves'" />
+                <FlowIcon :name="muted ? 'volume-x' : 'waves'" /><span class="view-label">Soundscape</span>
               </button>
               <button
                 :aria-pressed="horizon"
@@ -117,7 +117,7 @@
                 title="Horizon view"
                 @click="horizon = !horizon"
               >
-                <FlowIcon name="mountain" />
+                <FlowIcon name="mountain" /><span class="view-label">Horizon view</span>
               </button>
               <button
                 :aria-pressed="focusMode"
@@ -125,7 +125,7 @@
                 title="Hide countdown"
                 @click="focusMode = !focusMode"
               >
-                <FlowIcon :name="focusMode ? 'timer-off' : 'timer'" />
+                <FlowIcon name="timer-off" /><span class="view-label">Hide countdown</span>
               </button>
             </div>
           </header>
@@ -167,21 +167,27 @@
               </div>
             </div>
 
+            <!-- It keeps its place while paused, so the ring doesn't change size. -->
             <div
-              v-if="timer.phase.value === 'EXTENDED_INHALE_HOLD' || timer.phase.value === 'EXTENDED_EXHALE_HOLD'"
+              v-if="extendedHoldMode"
               class="release-controls"
+              :class="{ invisible: timer.phase.value === 'PAUSED' }"
             >
               <p>
-                {{ isToleranceExtendedHold ? 'Hold as long as it’s comfortable' : 'Hold until the countdown ends' }}
+                {{
+                  extendedHoldMode === 'TOLERANCE'
+                    ? 'Hold as long as it’s comfortable'
+                    : 'Hold until the countdown ends'
+                }}
               </p>
               <button
                 @click="endExtendedHold"
                 class="btn-warning btn-action"
-                :aria-keyshortcuts="isToleranceExtendedHold ? 'Space Enter' : undefined"
+                :aria-keyshortcuts="extendedHoldMode === 'TOLERANCE' ? 'Space Enter' : undefined"
               >
                 <FlowIcon name="wind" />Release hold
               </button>
-              <p v-if="isToleranceExtendedHold" class="key-hint" aria-hidden="true">or press Space</p>
+              <p v-if="extendedHoldMode === 'TOLERANCE'" class="key-hint" aria-hidden="true">or press Space</p>
             </div>
 
             <div v-if="isBetweenSets" class="set-break">
@@ -1316,12 +1322,11 @@ const remaining = computed(() =>
   )
 );
 
-const isToleranceExtendedHold = computed(() => {
-  const phase = timer.phase.value;
-  if (phase !== 'EXTENDED_INHALE_HOLD' && phase !== 'EXTENDED_EXHALE_HOLD') return false;
-
-  const mode = timer.isFirstExtendedHold.value ? config.extendedHoldMode : config.secondExtendedHoldMode;
-  return mode === 'TOLERANCE';
+/** How the extended hold in progress ends, also while it is paused. */
+const extendedHoldMode = computed(() => {
+  const phase = timer.pausedPhase.value ?? timer.phase.value;
+  if (!phase.startsWith('EXTENDED_')) return null;
+  return timer.isFirstExtendedHold.value ? config.extendedHoldMode : config.secondExtendedHoldMode;
 });
 
 watch(
@@ -1484,7 +1489,7 @@ function handleKeydown(event: KeyboardEvent) {
 
   // Space or Enter releases a hold that has no countdown. Otherwise Space pauses and resumes.
   if (event.defaultPrevented || event.repeat || (event.key !== ' ' && event.key !== 'Enter')) return;
-  const releasesHold = isToleranceExtendedHold.value;
+  const releasesHold = extendedHoldMode.value === 'TOLERANCE' && !timer.isPaused.value;
   if (!isRunning.value || !(releasesHold || (event.key === ' ' && inBreath.value))) return;
   if (
     showStopConfirmation.value ||

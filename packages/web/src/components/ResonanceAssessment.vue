@@ -108,82 +108,82 @@
                 "
               />
             </ol>
-            <header class="text-center">
-              <h2
-                ref="phaseHeadingRef"
-                data-assessment-phase-heading
-                class="flow-heading"
-                tabindex="-1"
-                aria-live="polite"
-              >
-                {{ phaseHeaderText }}
-              </h2>
-              <p class="mt-1 text-secondary">{{ phaseDetailText }}</p>
-              <p
-                v-if="isBreathingPhase"
-                data-testid="time-left"
-                class="mt-1 text-sm text-muted tabular-nums"
-                :class="{ invisible: !timeLeft }"
-              >
-                {{ timeLeft }} left
-              </p>
-            </header>
-            <p
-              v-if="sensorStatusMessage && phase !== 'WARMUP'"
-              class="rounded-xl border border-clay/25 bg-clay/8 p-3 text-center text-sm text-sand"
-              role="status"
-            >
-              {{ sensorStatusMessage }}
-            </p>
-
-            <p
-              v-if="phase === 'TRIAL_REST'"
-              class="my-auto text-center text-7xl font-extralight text-primary tabular-nums"
-            >
-              {{ formatTime(restTimeRemaining) }}
-            </p>
-
-            <!-- The phone is under a fingertip or on the chest here, so the words are large and the sound leads. -->
-            <div
-              v-else-if="selectedSensorMode !== 'none' && phase === 'TRIAL_BREATHING'"
-              class="my-auto flex flex-col items-center gap-8 text-center"
-            >
-              <div>
-                <p data-testid="sensor-breathing-phase" role="status" aria-atomic="true" class="flow-heading !text-5xl">
-                  {{ timer.isRunning.value ? timer.phaseInfo.value.label : 'Getting ready' }}
-                </p>
+            <div class="trial-step">
+              <div class="space-y-6">
+                <header class="text-center">
+                  <h2
+                    ref="phaseHeadingRef"
+                    data-assessment-phase-heading
+                    class="flow-heading"
+                    tabindex="-1"
+                    aria-live="polite"
+                  >
+                    {{ phaseHeaderText }}
+                  </h2>
+                  <p class="mt-1 text-secondary">{{ phaseDetailText }}</p>
+                  <p
+                    v-if="isBreathingPhase"
+                    data-testid="time-left"
+                    class="mt-1 text-sm text-muted tabular-nums"
+                    :class="{ invisible: !timeLeft }"
+                  >
+                    {{ timeLeft }} left
+                  </p>
+                </header>
                 <p
-                  class="mt-3 text-7xl font-extralight text-primary tabular-nums"
-                  :class="{ invisible: !timer.isRunning.value }"
+                  v-if="sensorStatusMessage && phase !== 'WARMUP'"
+                  class="rounded-xl border border-clay/25 bg-clay/8 p-3 text-center text-sm text-sand"
+                  role="status"
                 >
-                  {{ formatTime(timer.currentTime.value) }}
+                  {{ sensorStatusMessage }}
                 </p>
               </div>
-              <SignalQualityIndicator
-                :quality="sensorQuality"
-                :sensor-type="selectedSensorMode === 'accelerometer' ? 'scg' : 'ppg'"
-              />
-              <p class="max-w-xs text-secondary">Follow the audio breathing cues. {{ activeSensor.reminder }}</p>
-              <p
-                v-if="isFinishingTrialData"
-                data-testid="finishing-trial-data"
-                class="text-sm text-sage"
-                role="status"
-                aria-live="polite"
-              >
-                Almost done. Keep breathing with the cues.
-              </p>
-            </div>
 
-            <div v-else data-testid="breathing-visualizer" class="my-auto [--guide-size:min(100vw,50dvh,34rem)]">
-              <BreathingVisualizer
-                :phase="timer.phase.value"
-                :current-time="timer.currentTime.value"
-                :total-time="timer.totalPhaseTime.value"
-                :scale="timer.breathingScale.value"
-                :is-running="timer.isRunning.value"
-                :config="timerConfig"
-              />
+              <p v-if="phase === 'TRIAL_REST'" class="trial-guide trial-count">
+                {{ formatTime(restTimeRemaining) }}
+              </p>
+
+              <!-- The phone is under a fingertip or on the chest here, so the words are large and the sound leads. -->
+              <div v-else-if="isSensorTrial" class="trial-guide">
+                <div>
+                  <p
+                    data-testid="sensor-breathing-phase"
+                    role="status"
+                    aria-atomic="true"
+                    class="flow-heading trial-cue"
+                  >
+                    {{ timer.isRunning.value ? timer.phaseInfo.value.label : 'Getting ready' }}
+                  </p>
+                  <p class="trial-count mt-2" :class="{ invisible: !timer.isRunning.value }">
+                    {{ formatTime(timer.currentTime.value) }}
+                  </p>
+                </div>
+                <SignalQualityIndicator
+                  :quality="sensorQuality"
+                  :sensor-type="selectedSensorMode === 'accelerometer' ? 'scg' : 'ppg'"
+                />
+                <p class="max-w-xs text-secondary">Follow the audio breathing cues. {{ activeSensor.reminder }}</p>
+                <p
+                  v-if="isFinishingTrialData"
+                  data-testid="finishing-trial-data"
+                  class="text-sm text-sage"
+                  role="status"
+                  aria-live="polite"
+                >
+                  Almost done. Keep breathing with the cues.
+                </p>
+              </div>
+
+              <div v-else data-testid="breathing-visualizer" class="trial-guide">
+                <BreathingVisualizer
+                  :phase="timer.phase.value"
+                  :current-time="timer.currentTime.value"
+                  :total-time="timer.totalPhaseTime.value"
+                  :scale="timer.breathingScale.value"
+                  :is-running="timer.isRunning.value"
+                  :config="timerConfig"
+                />
+              </div>
             </div>
           </template>
 
@@ -394,6 +394,7 @@
       </div>
 
       <div class="task-actions">
+        <p v-if="isSensorTrial">This trial can’t pause while it records your pulse.</p>
         <p v-if="phase === 'SCORING' && !allTrialsRated">Rate comfort for all 5 trials to continue</p>
         <p v-if="phase === 'RESULT' && resultSaveError" class="!text-danger" role="alert">{{ resultSaveError }}</p>
         <button data-testid="cancel-btn" class="btn-secondary" :disabled="isSavingResult" @click="requestCancel">
@@ -409,7 +410,7 @@
         >
           Start assessment
         </button>
-        <button v-else-if="isPacedPhase && canPause" class="btn-primary" @click="togglePause">
+        <button v-else-if="isPacedPhase && !isSensorTrial" class="btn-primary" @click="togglePause">
           {{ isPaused ? 'Resume' : 'Pause' }}
         </button>
         <button
@@ -707,7 +708,7 @@ const currentTrial = computed(() => trials.value[currentTrialIndex.value]);
 
 const isBreathingPhase = computed(() => phase.value === 'WARMUP' || phase.value === 'TRIAL_BREATHING');
 const isPacedPhase = computed(() => isBreathingPhase.value || phase.value === 'TRIAL_REST');
-const canPause = computed(() => phase.value !== 'TRIAL_BREATHING' || selectedSensorMode.value === 'none');
+const isSensorTrial = computed(() => phase.value === 'TRIAL_BREATHING' && selectedSensorMode.value !== 'none');
 
 const finishedTrials = computed(() => currentTrialIndex.value + (phase.value === 'TRIAL_REST' ? 1 : 0));
 
@@ -726,7 +727,7 @@ const phaseDetailText = computed(() => {
     return `Next: trial ${next + 1} of ${trials.value.length}, at ${trials.value[next]?.rate} breaths/min`;
   }
   const rate = phase.value === 'WARMUP' ? assessmentConfig.warmupRate : currentTrial.value.rate;
-  return `${rate} breaths/min · ${describeRhythm(timerConfig)}`;
+  return breakBetweenParts(`${rate} breaths/min · ${describeRhythm(timerConfig)}`);
 });
 
 // A trial with a sensor breathes on past its two minutes until it has enough clean beats.
@@ -1086,7 +1087,7 @@ function clearFinishingDataTimeout() {
 // ======================== Pause / Cancel ========================
 
 function togglePause() {
-  if (!canPause.value) return;
+  if (isSensorTrial.value) return;
   if (isPaused.value) {
     isPaused.value = false;
     if (isBreathingPhase.value) timer.resume();

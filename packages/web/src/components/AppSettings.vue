@@ -84,7 +84,7 @@
       <section v-if="selfDistributed" aria-labelledby="updates-title">
         <h3 id="updates-title" class="section-title">App updates</h3>
         <SwitchRow
-          hint="Practice asks GitHub once a day. Your journal and pulse data stay on this device."
+          hint="Breath in Flow checks GitHub once a day. Your journal and pulse data stay on this device."
           :model-value="enabled"
           @update:model-value="setEnabled"
         >

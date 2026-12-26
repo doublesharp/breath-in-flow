@@ -486,6 +486,55 @@ test('Practice settings remains usable in landscape with enlarged text', async (
   await assertMobileCompliance(page, 'Landscape Practice settings');
 });
 
+test('session controls fit beside the practice name at every width', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'android-phone', 'One project covers every width');
+  await completeOnboarding(page);
+  await page.getByRole('button', { name: 'Sound and voice settings' }).click();
+  await page.getByLabel('Soundscape', { exact: true }).selectOption('rain');
+  await page.getByRole('button', { name: 'Use these settings' }).click();
+  await page.getByRole('button', { name: 'Start practice' }).click();
+  await page.getByTestId('checkin-skip').click();
+  const bar = page.getByTestId('session-dialog').locator('.session-bar');
+  await expect(bar.getByRole('button', { name: 'Soundscape' })).toBeVisible();
+
+  for (const width of [360, 744, 834, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await waitForLayout(page);
+    const edges = await bar.evaluate((header) =>
+      [...header.querySelectorAll('button, h1')].flatMap((item) => {
+        const { left, right } = item.getBoundingClientRect();
+        return [left, right];
+      })
+    );
+    expect(edges, `${width}: nothing overlaps`).toEqual([...edges].sort((a, b) => a - b));
+    expect(edges.at(-1), `${width}: nothing is cut off`).toBeLessThanOrEqual(width);
+  }
+});
+
+test('a breathing trial held sideways shows its whole guide beside its name', async ({ page }) => {
+  test.skip(test.info().project.name !== 'android-phone', 'Phone-only landscape audit');
+  await completeOnboarding(page);
+  await page.getByRole('button', { name: 'Pulse', exact: true }).click();
+  await page.getByRole('button', { name: 'Estimate my breathing response' }).click();
+  await page.getByTestId('assessment-sensor-none').click();
+  await page.getByRole('button', { name: 'Start assessment' }).click();
+  await expect(page.getByRole('heading', { name: 'Warm-up' })).toBeVisible();
+
+  for (const [width, height] of [
+    [844, 390],
+    [667, 375],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await waitForLayout(page);
+    const name = (await page.getByRole('heading', { name: 'Warm-up' }).boundingBox())!;
+    const guide = (await page.locator('.breath-orbit').boundingBox())!;
+    const actions = (await page.locator('.task-actions').boundingBox())!;
+    expect(guide.y, `${width}: top of the guide`).toBeGreaterThanOrEqual(0);
+    expect(guide.y + guide.height, `${width}: end of the guide`).toBeLessThanOrEqual(actions.y);
+    expect(name.x + name.width, `${width}: the name`).toBeLessThanOrEqual(guide.x);
+  }
+});
+
 test('an engine too old for the styles says how to update instead of opening a broken app', async ({
   page,
 }) => {

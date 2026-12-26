@@ -62,7 +62,7 @@
           <FlowIcon name="chevron-right" />
         </button>
         <button type="button" class="choice-row" data-testid="protocol-freeform" @click="showPrepScreen(null)">
-          <FlowIcon name="activity" />
+          <FlowIcon name="infinity" />
           <span>
             <b>Freeform</b>
             <span>Runs until you stop it</span>
@@ -88,7 +88,7 @@
         <div data-testid="prep-content" :inert="isStartPending || undefined" class="task-body">
           <div class="mx-auto flex min-h-full max-w-md flex-col justify-center gap-6 py-6">
             <header class="text-center">
-              <FlowIcon :name="prepProtocol?.icon ?? 'activity'" class="mx-auto mb-3 size-9 text-sage" />
+              <FlowIcon :name="prepProtocol?.icon ?? 'infinity'" class="mx-auto mb-3 size-9 text-sage" />
               <h2 id="pulse-prep-dialog-title" class="flow-heading">
                 {{ prepProtocol?.name || 'Freeform' }}
               </h2>
@@ -524,7 +524,7 @@ const protocols: Protocol[] = [
     name: 'Morning Readiness',
     duration: 180,
     description: 'The same check each morning, to follow your own trend',
-    icon: 'sunrise',
+    icon: 'sun',
   },
   {
     id: 'full-analysis',

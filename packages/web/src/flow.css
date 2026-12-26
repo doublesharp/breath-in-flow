@@ -24,6 +24,7 @@
   --text-danger: #932d22;
   --line-subtle: #193e3426;
   --line-strong: #193e344d;
+  --line-control: #193e3490;
   --select-arrow: var(--arrow-on-light);
   background: var(--paper);
   color: var(--ink);
@@ -234,7 +235,6 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   }
 }
 .flow-paper .btn-secondary {
-  border: 1px solid var(--line-strong);
   color: var(--ink);
   border-radius: 99px;
 }
@@ -765,18 +765,19 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
 /* The name stays in the middle, above the phase, whatever is beside it. */
 .session-bar {
   display: grid;
-  grid-template-columns: 1fr minmax(0, auto) 1fr;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.375rem;
   width: min(100% - 1.5rem, 65rem);
   min-height: 2.75rem;
 }
 .session-bar > button {
   justify-self: start;
+  border: 1px solid color-mix(in srgb, currentColor 40%, transparent);
 }
 .session-bar h1 {
   grid-column: 2;
-  font-size: 0.94rem;
+  font-size: clamp(0.85rem, 3.9vw, 0.94rem);
   min-width: 0;
   text-align: center;
   overflow: hidden;
@@ -792,11 +793,29 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   padding-inline: 0.6rem;
   border-radius: 2rem;
   flex-shrink: 0;
+  white-space: nowrap;
 }
 .view-controls {
   display: flex;
   justify-self: end;
   gap: 0.25rem;
+}
+/* Icons alone on a phone. With more room, each has its label below it, then beside it. */
+.view-label {
+  display: none;
+}
+@media (min-width: 720px) and (min-height: 501px) {
+  .view-label {
+    display: inline;
+  }
+}
+@media (max-width: 1023px) {
+  .view-controls button {
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.15rem;
+    font-size: 0.75rem;
+  }
 }
 .session-bar [aria-pressed='true'] {
   background: #daf2e421;
@@ -811,7 +830,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   display: grid;
   place-items: center;
   width: 100%;
-  height: var(--guide-size, min(80vw, 26rem));
+  height: var(--guide-size);
   color: var(--paper);
   margin: auto;
 }
@@ -823,7 +842,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   display: grid;
   place-items: center;
   position: absolute;
-  width: var(--guide-size, min(80vw, 26rem));
+  width: var(--guide-size);
   aspect-ratio: 1;
   pointer-events: none;
 }
@@ -877,13 +896,14 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   justify-items: center;
   gap: 0.45rem;
 }
+/* The words grow and shrink with the ring. Its opening is 0.29 of the ring's size when the breath is out. */
 .breath-cue .phase-pill {
   border: none;
   background: none;
   color: inherit;
-  font: 400 clamp(1.8rem, min(9vw, 6dvh), 3.4rem)/1.06 var(--display);
+  font: 400 calc(var(--guide-size) * 0.085) / 1.06 var(--display);
   letter-spacing: -0.045em;
-  max-width: 10em;
+  white-space: pre-line;
   text-wrap: balance;
 }
 .breath-cue .phase-pill-clay {
@@ -893,13 +913,12 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   color: inherit;
 }
 .breath-cue .phase-pill-paused {
-  font-size: clamp(1.55rem, 6vw, 2.4rem);
-  max-width: 8em;
+  font-size: max(1.15rem, calc(var(--guide-size) * 0.056));
 }
 .breath-cue [data-testid='phase-time'] {
-  font-size: clamp(2.5rem, min(13vw, 8dvh), 5rem);
+  font-size: calc(var(--guide-size) * 0.12);
   line-height: 1.15;
-  font-weight: 300;
+  font-weight: 400;
   letter-spacing: -0.045em;
 }
 .breath-cue .flow-icon {
@@ -1019,11 +1038,20 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   --guide-size: min(94vw, 48dvh, 31rem);
 }
 .guided-session.is-summary {
-  --guide-size: min(80vw, 39dvh, 20rem);
+  --guide-size: min(80vw, 39dvh, 26rem);
 }
 .is-summary .breath-cue .phase-pill {
   max-width: 4.6em;
-  font-size: clamp(1.55rem, 5vw, 2.1rem);
+  font-size: calc(var(--guide-size) * 0.078);
+}
+.is-summary .breath-cue [data-testid='phase-time'] {
+  font-size: calc(var(--guide-size) * 0.15);
+}
+/* The ring opens slowly when a set or a practice ends. */
+@media (prefers-reduced-motion: no-preference) {
+  .is-summary .breath-orbit > * {
+    transition: transform 1.6s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  }
 }
 .set-break,
 .session-summary {
@@ -1062,7 +1090,6 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
 }
 .session-notes textarea {
   min-height: 4rem;
-  border-color: #a2c0ad75;
   background: #153434;
 }
 .session-notes [role='alert'] {
@@ -1151,9 +1178,6 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   .transport {
     margin-top: 0.65rem;
   }
-  .breath-cue .phase-pill {
-    font-size: 1.65rem;
-  }
   .horizon-guide .breath-cue {
     padding-top: 0;
   }
@@ -1173,14 +1197,11 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
     display: grid;
     grid-template-columns: 1fr 1fr;
     grid-template-rows: auto 1fr;
-    padding: 0 0.8rem 0.65rem;
+    padding: 0.35rem 0.8rem 0.65rem;
   }
   .guided-session:not(.with-horizon) .session-bar {
     grid-column: 1/-1;
     justify-self: center;
-  }
-  .is-summary .breath-cue .phase-pill {
-    font-size: 1.65rem;
   }
   .guided-session:not(.with-horizon) .session-actions {
     width: 100%;
@@ -1189,7 +1210,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   /* The sky needs the full width, so the progress and the controls share one row on the water. */
   .with-horizon .session-frame {
     gap: 0;
-    padding-block: 0 0.65rem;
+    padding-block: 0.35rem 0.65rem;
   }
   .with-horizon .breath-guide {
     min-height: 0;
@@ -1399,7 +1420,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border: 1px solid var(--line-subtle);
+  border: 1px solid var(--line-control);
   border-radius: 1.3rem;
   background: var(--surface-card);
   overflow: hidden;
@@ -1437,6 +1458,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   --text-muted: #b8cfc4;
   --accent-sage: #b1c8b5;
   --line-strong: #d9ffe44d;
+  --line-control: #d9ffe473;
   --surface-page: #0b2929;
   --surface-inset: #163b38;
   --select-arrow: var(--arrow-on-dark);
@@ -1927,7 +1949,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
 }
 .choice-chip {
   padding: 0.35rem 1rem;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line-control);
   border-radius: 2rem;
   color: var(--text-secondary);
   font-size: 0.9rem;
@@ -2022,6 +2044,54 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   text-align: center;
   text-wrap: balance;
 }
+/* A trial's name and time sit above its guide, or beside it on a phone held sideways. */
+.trial-step {
+  --guide-size: min(100vw, 50dvh, 34rem);
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+.trial-guide {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2rem;
+  margin-block: auto;
+  text-align: center;
+}
+.trial-cue {
+  font-size: clamp(2.25rem, 9dvh, 3rem);
+}
+.trial-count {
+  color: var(--text-primary);
+  font-size: clamp(3rem, 12dvh, 4.5rem);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .trial-step {
+    --guide-size: min(45vw, 62dvh);
+    flex-direction: row;
+    align-items: center;
+  }
+  .trial-step > * {
+    flex: 1;
+  }
+  .trial-guide {
+    flex-flow: row wrap;
+    justify-content: center;
+    gap: 0.75rem 2rem;
+  }
+  /* A message shares the row with its buttons. */
+  .task-dialog .task-actions {
+    align-items: center;
+  }
+  .task-dialog .task-actions > p {
+    flex: 1 1 10rem;
+    max-width: max-content;
+  }
+}
 
 .guided-session.scene-moon {
   background:
@@ -2040,11 +2110,11 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   color: var(--paper);
 }
 .scene-moon .session-bar [aria-pressed='true'] {
-  background: #14243875;
+  background: #daf2e430;
 }
 @media (hover: hover) {
   .scene-moon .session-bar button:hover {
-    background: #14243875;
+    background: #daf2e430;
   }
 }
 .guided-session.scene-forest {

@@ -66,7 +66,7 @@ export function useBreathingTimer(config: BreathingConfig, options: UseBreathing
       const progress = 1 - time / total;
       const eased = (1 - Math.cos(progress * Math.PI)) / 2;
       return 1.0 - eased * 0.4;
-    } else if (currentPhase === 'INHALE_HOLD' || currentPhase === 'EXTENDED_INHALE_HOLD') {
+    } else if (['INHALE_HOLD', 'EXTENDED_INHALE_HOLD', 'SESSION_COMPLETE'].includes(currentPhase)) {
       return 1.0;
     } else if (currentPhase === 'EXHALE_HOLD' || currentPhase === 'EXTENDED_EXHALE_HOLD') {
       return 0.6;

@@ -73,7 +73,7 @@
             <li>
               <strong>Try one breath</strong>, under Sound &amp; voice, previews the cues without saving a session.
             </li>
-            <li>The mountain switches to Horizon view, and the timer beside it hides the countdown.</li>
+            <li>The mountain switches to Horizon view, and the crossed-out timer beside it hides the countdown.</li>
             <li>
               <strong>Pause</strong> holds the timer and sounds. <strong>Resume</strong> picks up where you left off.
             </li>

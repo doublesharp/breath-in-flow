@@ -6,20 +6,21 @@
 - The Practice artwork reaches the top of the screen on iPhone with its birds clear of the app's name, and the clock and battery icons stay readable over light and dark screens. Android phones show the app's green behind their system bars.
 - Turning a phone sideways keeps text and controls clear of the camera housing, and Start practice and the buttons under it stay above the tab bar.
 - Buttons no longer look pressed after a tap turns them off on touch screens, and a button you can't use yet looks dimmed.
-- Finishing a practice shows its time, breaths, sets, and longest hold, with one place for notes that save themselves as you type. A practice you finish by hand between sets ends on the same page.
+- The breathing circle opens fully as a practice ends, and the page shows your time, breaths, sets, and longest hold, with one place for notes that save themselves as you type. A practice you finish by hand between sets ends on the same page.
 - Check-ins name both ends of the comfort scale and the feeling you choose.
 - Stopping early offers to save, keep practicing, or discard in plain words, and short messages confirm a save without waiting for a tap.
 - Practice settings group the rhythm, sound, extended holds, and sets, with one kind of switch and larger step buttons. A timed hold starts at 15 seconds, and a new routine asks for its own name.
 - Every screen uses the same names for the same things: routines, breaths, beat, and the tabs themselves. Help is shorter and follows those names.
 - Settings has its own button at the top for backups, your goal, reminders, privacy, and erasing your data. Every Help topic now fits on screen, with new ones for Routines and the Journal, and both screens give their text more room when you turn a phone sideways.
-- A Sound button under Start practice opens the sound and voice settings, and a timer icon hides the countdown during a practice.
+- A Sound button under Start practice opens the sound and voice settings, and a crossed-out timer hides the countdown during a practice. On tablets and computers, the buttons at the top of a practice show their names.
+- Buttons and fields have clearer outlines, countdown numbers are bolder, and the words inside the breathing circle stay clear of it on every screen.
 - Searching your routines on an iPhone no longer zooms the page.
 - The tab bar and dialog buttons stay fully in view on narrow Android phones once you have Morning Readiness results.
 - On iPhone, Practice fits the screen without scrolling, pages scroll behind a clean status bar, and reminder times stay clear of the button beside them.
 - Folding or unfolding a phone during a practice keeps the practice running, and a pulse reading says so when another app takes the camera in split screen.
 - Horizon view fills the screen when you turn your phone sideways, with the controls along the water, and every session control stays in view on small phones.
 - Set breaks show one rest countdown and which set comes next. On a computer, Space pauses and resumes the guide.
-- Routines with fast breathing or long holds show a short safety note, and Cyclic Hyperventilation explains its technique and precautions.
+- Routines with fast breathing or long holds show a short safety note, and Cyclic Hyperventilation explains its technique and precautions. How to use scrolls its routine into view.
 - When camera or motion access is off, the message names the right place to turn it on for iPhone, Android, desktop, or your browser.
 - A session now pauses where the guide stopped when your computer or phone sleeps, instead of finishing on its own and recording the sleep as a breath hold. A guided assessment trial goes back to its setup step.
 - With the app open in two windows, notes you type in one never replace newer notes from the other, a practice still saves in full after the Journal is cleared elsewhere, and each setting keeps its latest choice. Erasing your data or restoring a backup in one window starts the others over too.
@@ -37,7 +38,7 @@
 - On a computer, Pulse Variability offers the camera alone, with steps for bright light instead of a flash, and a breathing response assessment starts without a sensor.
 - Open a saved pulse result to see its full analysis, edit its notes, or delete it.
 - When a pulse reading stops early, the reason stays in view with ways to try again. A reading ends at once when a sensor fails. With the camera and chest sensors together, the signal level now drops when both lose your pulse.
-- Estimated Breathing Response shows your progress through its five trials and the time left in each, and its charts shade each inhale where it happened. Every step opens at its top, and the result lists how each rate felt and marks the best match.
+- Estimated Breathing Response shows your progress through its five trials and the time left in each, and its charts shade each inhale where it happened. Every step opens at its top and fits a phone held sideways, and the result lists how each rate felt and marks the best match. A trial that records your pulse says why it can't pause.
 - An assessment is saved as soon as you reach its result, with or without a routine. If it can't be saved, the page says so and lets you try again. Saving one as a routine updates the routine from your last assessment and leaves your other routines alone.
 - On desktop, dropping a file on the window or following an outside link no longer replaces the app and ends your session.
 - On desktop, the scrollbar matches the light screens.

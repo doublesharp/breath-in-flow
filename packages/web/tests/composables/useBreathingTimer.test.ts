@@ -1101,12 +1101,13 @@ describe('useBreathingTimer', () => {
       expect(timer.progress.value).toBe(0.5);
     });
 
-    it('breathingScale returns expected values for EXHALE_HOLD and IDLE', () => {
+    it('breathingScale returns expected values for EXHALE_HOLD, SESSION_COMPLETE, and IDLE', () => {
       config.inhaleTime = 2;
       config.exhaleTime = 2;
       config.inhaleHoldTime = 0;
       config.exhaleHoldTime = 0;
       config.repetitions = 1;
+      config.targetSets = 1;
 
       const timer = useBreathingTimer(config);
 
@@ -1115,6 +1116,10 @@ describe('useBreathingTimer', () => {
       vi.advanceTimersByTime(4000);
       expect(timer.phase.value).toBe('EXHALE_HOLD');
       expect(timer.breathingScale.value).toBeCloseTo(0.6, 3);
+
+      vi.advanceTimersByTime(2100);
+      expect(timer.phase.value).toBe('SESSION_COMPLETE');
+      expect(timer.breathingScale.value).toBe(1);
 
       timer.stop();
       expect(timer.breathingScale.value).toBeCloseTo(0.8, 3);

@@ -312,7 +312,7 @@ describe('ResonanceAssessment', () => {
     await wrapper.get('[data-testid="start-btn"]').trigger('click');
     await flushPromises();
     expect(phaseHeading(wrapper).text()).toBe('Warm-up');
-    expect(wrapper.text()).toContain('5.5 breaths/min · 4.4s in · 6.5s out');
+    expect(wrapper.text().replace(/\s+/g, ' ')).toContain('5.5 breaths/min · 4.4s in · 6.5s out');
     expect(timeLeft(wrapper).text()).toBe('1:06 left');
 
     await vi.advanceTimersByTimeAsync(67_000);
@@ -716,16 +716,22 @@ describe('ResonanceAssessment', () => {
     });
   });
 
-  it('disables pause during sensor trials while retaining manual-trial and rest pause', async () => {
+  it('says why a sensor trial has no pause, and pauses manual trials and rests', async () => {
     const wrapper = mount(ResonanceAssessment);
+    const reason = 'This trial can’t pause while it records your pulse.';
+    await showPhase(wrapper, 'WARMUP');
+    expect(wrapper.text()).not.toContain(reason);
+    expect(buttonNamed(wrapper, 'Pause')).toBeDefined();
     await showPhase(wrapper, 'TRIAL_BREATHING');
 
     expect(wrapper.text()).toContain('Keep your fingertip over the rear camera and stay still.');
+    expect(wrapper.text()).toContain(reason);
     expect(buttonNamed(wrapper, 'Pause')).toBeUndefined();
 
     await showPhase(wrapper, 'INTRO');
     await chooseSensor(wrapper, 'none');
     await showPhase(wrapper, 'TRIAL_BREATHING');
+    expect(wrapper.text()).not.toContain(reason);
     await buttonNamed(wrapper, 'Pause').trigger('click');
     expect(wrapper.text()).toContain('Resume');
     await buttonNamed(wrapper, 'Resume').trigger('click');

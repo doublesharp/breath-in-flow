@@ -49,16 +49,17 @@ const props = defineProps<{
 const phaseInfo = computed(() => {
   return getPhaseInfo(props.phase, props.config);
 });
+// A paused hold says which one it is, to come back to it the same way.
 const pausedPhaseLabels: Partial<Record<BreathingPhase, string>> = {
   INHALE_HOLD: 'Inhale hold',
   EXHALE_HOLD: 'Exhale hold',
-  EXTENDED_INHALE_HOLD: 'Extended inhale hold',
-  EXTENDED_EXHALE_HOLD: 'Extended exhale hold',
+  EXTENDED_INHALE_HOLD: 'Inhale hold',
+  EXTENDED_EXHALE_HOLD: 'Exhale hold',
 };
 const phaseLabel = computed(() => {
   if (props.phase !== 'PAUSED' || !props.pausedPhase) return phaseInfo.value.label;
   const label = pausedPhaseLabels[props.pausedPhase] ?? getPhaseInfo(props.pausedPhase).label;
-  return `${label} · Paused`;
+  return `${label}\nPaused`;
 });
 // Only a timed extended hold has a total time; a tolerance hold counts up.
 const instruction = computed(() =>

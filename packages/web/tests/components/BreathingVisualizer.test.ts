@@ -119,7 +119,9 @@ describe('BreathingVisualizer', () => {
     });
     expect(circle.attributes('style')).toBe(activeTransform);
     expect(circle.classes()).toContain('breathing-circle-paused');
-    expect(wrapper.get('.phase-pill').text()).toBe('Exhale · Paused');
+    expect(wrapper.get('.phase-pill').text()).toBe('Exhale\nPaused');
+    await wrapper.setProps({ pausedPhase: 'EXTENDED_EXHALE_HOLD' });
+    expect(wrapper.get('.phase-pill').text()).toBe('Exhale hold\nPaused');
   });
 
   it('preserves the whole breathing circle scale with reduced motion', async () => {

@@ -109,7 +109,7 @@
         <span class="section-count">{{ presets.length }}</span>
       </div>
       <div class="routine-grid">
-        <article v-for="preset in presets" :key="preset.id" class="routine-card">
+        <article v-for="preset in presets" :id="`routine-${preset.id}`" :key="preset.id" class="routine-card">
           <div class="routine-card-heading">
             <h4>{{ preset.config.name }}</h4>
             <RoutinePin :id="preset.id" :name="preset.config.name" />
@@ -180,7 +180,7 @@
 
 <script setup lang="ts">
 import FlowIcon from './FlowIcon.vue';
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import { useModalIsolation } from '../composables/useModalIsolation';
 import { useStorage } from '../composables';
 import { usePreferences } from '../composables/usePreferences';
@@ -227,8 +227,16 @@ function loadPreset(preset: GuidedPreset) {
   emit('loadConfig', presetConfig(preset));
 }
 
-function toggleGuidance(id: string) {
-  expandedGuidanceId.value = expandedGuidanceId.value === id ? null : id;
+async function toggleGuidance(id: string) {
+  const isOpening = expandedGuidanceId.value !== id;
+  expandedGuidanceId.value = isOpening ? id : null;
+  if (!isOpening) return;
+  // On the last card, the guidance would open below the tab bar.
+  await nextTick();
+  document.getElementById(`routine-${id}`)?.scrollIntoView?.({
+    block: 'nearest',
+    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+  });
 }
 
 function formatDate(date?: Date): string {

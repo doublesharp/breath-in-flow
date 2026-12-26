@@ -54,7 +54,7 @@ To check for a new version, open **Settings → App updates**. Automatic checks 
 1. Choose a starting goal during onboarding and open **Practice**.
 2. Pick a duration, choose a routine from **Routines**, or open **Adjust rhythm**. Drag the peak to balance inhale and exhale. Choose **Try one breath** to preview the timing and sound without saving a session.
 3. Tap **Start practice** and follow the guide. On a computer, press **Space** or **Enter** to end a hold that runs at your pace.
-4. Tap the mountain for **Horizon view** or the timer to hide the countdown. The app remembers your guide and countdown choices. Switch **Beat** and **Voice** on or off independently. Tap **Stop** to pause while you decide whether to continue, save your progress, or exit.
+4. Tap the mountain for **Horizon view** or the crossed-out timer to hide the countdown. The app remembers your guide and countdown choices. Switch **Beat** and **Voice** on or off independently. Tap **Stop** to pause while you decide whether to continue, save your progress, or exit.
 
 When starting a breathing response assessment in **Pulse Variability**, tap **Test audio** before positioning your phone. The trial screen shows the current breathing phase.
 

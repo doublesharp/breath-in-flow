@@ -1,4 +1,4 @@
-import { DOMWrapper, enableAutoUnmount, mount } from '@vue/test-utils';
+import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { nextTick } from 'vue';
 import PracticePresets from '../../src/components/PracticePresets.vue';
@@ -302,6 +302,25 @@ describe('PracticePresets.vue', () => {
     });
     expect(emittedConfig.guidance).toBeUndefined();
     expect(emittedConfig.description).toBeUndefined();
+  });
+
+  it('brings a card into view when its guidance opens, but not when it closes', async () => {
+    useStorageMock.mockReturnValue({ getAllConfigs: () => [] });
+    const scrollIntoView = vi.fn();
+    const wrapper = mount(PracticePresets, { attachTo: document.body });
+    const toggle = wrapper.get('[data-testid="guidance-cyclic-hyperventilation"]');
+    toggle.element.closest('article')!.scrollIntoView = scrollIntoView;
+
+    await toggle.trigger('click');
+    await flushPromises();
+    expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({
+      block: 'nearest',
+      behavior: 'smooth',
+    });
+
+    await toggle.trigger('click');
+    await flushPromises();
+    expect(scrollIntoView).toHaveBeenCalledOnce();
   });
 
   it('shows the risks of cyclic hyperventilation before it can be loaded', async () => {

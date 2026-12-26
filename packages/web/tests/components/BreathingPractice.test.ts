@@ -44,6 +44,7 @@ const endExtendedHoldMock = vi.fn();
 const isRunning = ref(false);
 const timerIsPaused = ref(false);
 const timerPhase = ref('IDLE');
+const timerPausedPhase = ref<string | null>(null);
 const timerCurrentTime = ref(0);
 const timerTotalPhaseTime = ref(0);
 const timerCurrentSet = ref(1);
@@ -119,7 +120,7 @@ vi.mock('@/composables/useBreathingTimer', () => {
       return {
         // component expects refs like `phase.value` etc.
         phase: timerPhase,
-        pausedPhase: ref(null),
+        pausedPhase: timerPausedPhase,
         currentTime: timerCurrentTime,
         totalPhaseTime: timerTotalPhaseTime,
         isRunning,
@@ -216,6 +217,7 @@ describe('BreathingPractice.vue', () => {
       timerIsPaused.value = false;
     });
     timerPhase.value = 'IDLE';
+    timerPausedPhase.value = null;
     timerCurrentTime.value = 0;
     timerTotalPhaseTime.value = 0;
     timerCurrentSet.value = 1;
@@ -1347,6 +1349,25 @@ describe('BreathingPractice.vue', () => {
     wrapper.unmount();
     expect(removeListener).toHaveBeenCalledWith('keydown', expect.any(Function));
     removeListener.mockRestore();
+  });
+
+  it('keeps the release controls in place while a hold is paused, and resumes it with Space', async () => {
+    isRunning.value = true;
+    timerPhase.value = 'EXTENDED_EXHALE_HOLD';
+    mount(BreathingPractice, { attachTo: document.body });
+    await flushPromises();
+    const dialog = page.get('[data-testid="session-dialog"]');
+    expect(dialog.get('.release-controls').classes()).not.toContain('invisible');
+
+    timerPausedPhase.value = 'EXTENDED_EXHALE_HOLD';
+    timerPhase.value = 'PAUSED';
+    timerIsPaused.value = true;
+    await nextTick();
+    expect(dialog.get('.release-controls').classes()).toContain('invisible');
+
+    await dialog.trigger('keydown', { key: ' ' });
+    expect(resumeMock).toHaveBeenCalledOnce();
+    expect(endExtendedHoldMock).not.toHaveBeenCalled();
   });
 
   it('leaves keys alone on interactive controls, while paused, or with a stop confirmation open', async () => {
