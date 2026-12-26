@@ -3,108 +3,30 @@ import { mount } from '@vue/test-utils';
 import SignalQualityIndicator from '@/components/hrv/SignalQualityIndicator.vue';
 
 describe('SignalQualityIndicator', () => {
-  it('mounts without errors', () => {
-    const wrapper = mount(SignalQualityIndicator, {
-      props: { quality: 0.8, sensorType: 'ppg' },
-    });
-    expect(wrapper.exists()).toBe(true);
-  });
+  it.each([
+    [1.5, 'ppg', '100%', 'Excellent signal'],
+    [0.85, 'ppg', '85%', 'Excellent signal'],
+    [0.75, 'scg', '75%', 'Good signal'],
+    [0.5, 'ppg', '50%', 'Fair signal'],
+    [0.35, 'ppg', '35%', 'Adjust finger position'],
+    [0.35, 'scg', '35%', 'Hold very still'],
+    [0.2, 'ppg', '20%', 'Poor signal. Check your finger'],
+    [0.2, 'scg', '20%', 'Too much motion'],
+    [-0.5, 'ppg', '0%', 'Poor signal. Check your finger'],
+  ] as const)(
+    'turns a quality of %s from %s into %s and "%s"',
+    (quality, sensorType, percent, message) => {
+      const wrapper = mount(SignalQualityIndicator, { props: { quality, sensorType } });
+      expect(wrapper.get('span').text()).toBe(percent);
+      expect(wrapper.get('p').text()).toBe(message);
+    }
+  );
 
-  it('displays correct percentage for high quality', () => {
-    const wrapper = mount(SignalQualityIndicator, {
-      props: { quality: 0.85, sensorType: 'ppg' },
-    });
-    expect(wrapper.text()).toContain('85%');
-  });
-
-  it('displays correct percentage for low quality', () => {
-    const wrapper = mount(SignalQualityIndicator, {
-      props: { quality: 0.2, sensorType: 'ppg' },
-    });
-    expect(wrapper.text()).toContain('20%');
-  });
-
-  it('shows "Good signal" message for quality >= 0.7', () => {
-    const wrapper = mount(SignalQualityIndicator, {
-      props: { quality: 0.75, sensorType: 'ppg' },
-    });
-    expect(wrapper.text()).toContain('Good signal');
-  });
-
-  it('shows "Excellent signal" for quality >= 0.85', () => {
-    const wrapper = mount(SignalQualityIndicator, {
-      props: { quality: 0.9, sensorType: 'ppg' },
-    });
-    expect(wrapper.text()).toContain('Excellent signal');
-  });
-
-  it('shows PPG-specific message for poor quality', () => {
-    const wrapper = mount(SignalQualityIndicator, {
-      props: { quality: 0.2, sensorType: 'ppg' },
-    });
-    expect(wrapper.text()).toMatch(/Poor|finger/i);
-  });
-
-  it('shows SCG-specific message for poor quality', () => {
-    const wrapper = mount(SignalQualityIndicator, {
-      props: { quality: 0.2, sensorType: 'scg' },
-    });
-    expect(wrapper.text()).toMatch(/motion|still/i);
-  });
-
-  it('shows PPG sensor label', () => {
-    const wrapper = mount(SignalQualityIndicator, {
-      props: { quality: 0.8, sensorType: 'ppg' },
-    });
-    expect(wrapper.text()).toContain('PPG Sensor');
-  });
-
-  it('shows SCG sensor label', () => {
-    const wrapper = mount(SignalQualityIndicator, {
-      props: { quality: 0.8, sensorType: 'scg' },
-    });
-    expect(wrapper.text()).toContain('SCG Sensor');
-  });
-
-  it('clamps percentage at 0 for negative quality', () => {
-    const wrapper = mount(SignalQualityIndicator, {
-      props: { quality: -0.5, sensorType: 'ppg' },
-    });
-    expect(wrapper.text()).toContain('0%');
-  });
-
-  it('clamps percentage at 100 for quality > 1', () => {
-    const wrapper = mount(SignalQualityIndicator, {
-      props: { quality: 1.5, sensorType: 'ppg' },
-    });
-    expect(wrapper.text()).toContain('100%');
-  });
-
-  it('renders SVG ring', () => {
-    const wrapper = mount(SignalQualityIndicator, {
-      props: { quality: 0.7, sensorType: 'ppg' },
-    });
-    expect(wrapper.find('svg').exists()).toBe(true);
-  });
-
-  it('accepts custom ringSize', () => {
-    const wrapper = mount(SignalQualityIndicator, {
-      props: { quality: 0.8, sensorType: 'ppg', ringSize: 100 },
-    });
-    expect(wrapper.props('ringSize')).toBe(100);
-  });
-
-  it('shows "Adjust finger position" for mid-range PPG quality', () => {
-    const wrapper = mount(SignalQualityIndicator, {
-      props: { quality: 0.35, sensorType: 'ppg' },
-    });
-    expect(wrapper.text()).toContain('Adjust finger position');
-  });
-
-  it('shows "Hold very still" for mid-range SCG quality', () => {
-    const wrapper = mount(SignalQualityIndicator, {
-      props: { quality: 0.35, sensorType: 'scg' },
-    });
-    expect(wrapper.text()).toContain('Hold very still');
+  it('fills the ring with the signal and leaves it empty without one', async () => {
+    const wrapper = mount(SignalQualityIndicator, { props: { quality: 0.75, sensorType: 'ppg' } });
+    const level = () => wrapper.find('[data-testid="signal-level"]');
+    expect(level().attributes('stroke-dashoffset')).toBe('0.25');
+    await wrapper.setProps({ quality: 0 });
+    expect(level().exists()).toBe(false);
   });
 });

@@ -41,7 +41,8 @@ export class SensorFusionService {
   private offsetCandidates: number[] = [];
   private matchTimeoutId: ReturnType<typeof setTimeout> | null = null;
   private consecutiveMatches = 0;
-  private fusedQuality = 0;
+  private sourceQuality: Record<Source, number> = { ppg: 0, scg: 0 };
+  private quality = 0;
 
   setCallbacks(callbacks: SensorFusionCallbacks): void {
     this.callbacks = callbacks;
@@ -73,8 +74,17 @@ export class SensorFusionService {
       : null;
   }
 
+  /** Either sensor can carry a measurement alone, so the better one sets the quality. */
+  setSourceQuality(source: Source, quality: number): void {
+    this.sourceQuality[source] = quality;
+    const best = Math.max(this.sourceQuality.ppg, this.sourceQuality.scg);
+    if (best === this.quality) return;
+    this.quality = best;
+    this.callbacks.onQualityChange?.(best);
+  }
+
   getQuality(): number {
-    return this.fusedQuality;
+    return this.quality;
   }
 
   reset(): void {
@@ -82,7 +92,8 @@ export class SensorFusionService {
     this.pendingSCG = [];
     this.offsetCandidates = [];
     this.consecutiveMatches = 0;
-    this.fusedQuality = 0;
+    this.sourceQuality = { ppg: 0, scg: 0 };
+    this.quality = 0;
     this.clearMatchTimeout();
   }
 
@@ -213,9 +224,7 @@ export class SensorFusionService {
   }
 
   private emit(sample: FusedIBISample): void {
-    this.fusedQuality = sample.confidence;
     this.callbacks.onFusedIBI?.(sample);
-    this.callbacks.onQualityChange?.(sample.confidence);
   }
 
   private clearMatchTimeout(): void {

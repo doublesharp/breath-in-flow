@@ -119,7 +119,7 @@ describe('pulse variability component persistence integration', () => {
     });
   });
 
-  it('persists reactive assessment trials and links the practice preset through real IndexedDB', async () => {
+  it('persists reactive assessment trials and links the practice routine through real IndexedDB', async () => {
     const wrapper = mount(ResonanceAssessment, {
       global: {
         stubs: {
@@ -130,10 +130,10 @@ describe('pulse variability component persistence integration', () => {
       },
     });
     const vm = wrapper.vm as unknown as {
-      setPhaseForTesting: (phase: 'SCORING') => void;
+      phase: string;
       trials: Array<{ comfortRating?: number; notes?: string }>;
     };
-    vm.setPhaseForTesting('SCORING');
+    vm.phase = 'SCORING';
     await wrapper.vm.$nextTick();
     vm.trials.forEach((trial, index) => {
       trial.comfortRating = 4;
@@ -147,7 +147,7 @@ describe('pulse variability component persistence integration', () => {
       .trigger('click');
     await wrapper
       .findAll('button')
-      .find((button) => button.text().includes('Save & Create Preset'))!
+      .find((button) => button.text() === 'Save as Routine')!
       .trigger('click');
     await vi.waitFor(() => {
       expect(wrapper.emitted('complete'), wrapper.text()).toHaveLength(1);

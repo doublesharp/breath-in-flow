@@ -9,6 +9,14 @@ export interface WellnessInsight {
 
 export type ComparableMetric = 'rmssd' | 'average-pulse' | 'frequency-domain';
 
+export const measurementTypeNames: Record<HrvMeasurement['type'], string> = {
+  'quick-check': 'Quick Check',
+  'full-analysis': 'Full Analysis',
+  'morning-readiness': 'Morning Readiness',
+  freeform: 'Freeform',
+  'assessment-trial': 'Assessment Trial',
+};
+
 function getAlgorithmVersion(measurement: HrvMeasurement): number {
   return measurement.algorithmVersion ?? 1;
 }
@@ -153,7 +161,7 @@ export function buildWithinPersonInsights(measurements: HrvMeasurement[]): Welln
       id: 'rmssd-comparison',
       title: 'RMSSD comparison',
       direction,
-      message: `Your latest RMSSD was ${comparison} your recent comparable measurements. For useful comparisons, collect readings with the same protocol, duration, sensor, and conditions.`,
+      message: `Your latest RMSSD was ${comparison} your recent comparable readings.`,
     },
   ];
 }

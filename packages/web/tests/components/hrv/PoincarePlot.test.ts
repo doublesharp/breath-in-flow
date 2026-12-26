@@ -2,78 +2,32 @@ import { describe, it, expect, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import PoincarePlot from '@/components/hrv/PoincarePlot.vue';
 
-const sampleRR = [850, 870, 830, 860, 880, 820, 855, 865, 845, 875];
-
 describe('PoincarePlot', () => {
-  it('mounts without errors with empty RR intervals', () => {
-    const wrapper = mount(PoincarePlot, {
-      props: { rrIntervals: [] },
-    });
-    expect(wrapper.exists()).toBe(true);
+  const { fillText, arc } = document.createElement('canvas').getContext('2d')!;
+
+  it('plots each interval against the next on one shared scale', () => {
+    vi.mocked(arc).mockClear();
+    const wrapper = mount(PoincarePlot, { props: { rrIntervals: [900, 1_000, 900, 900] } });
+
+    const [rising, falling, steady] = vi.mocked(arc).mock.calls;
+    expect(arc).toHaveBeenCalledTimes(3);
+    // 900 → 1000 and 1000 → 900 mirror each other across the dashed line.
+    expect(falling[0] - rising[0]).toBeCloseTo(falling[1] - rising[1]);
+    expect(falling[0]).toBeGreaterThan(rising[0]);
+    expect(steady[0]).toBeCloseTo(rising[0]);
+    expect(steady[1]).toBeCloseTo(falling[1]);
+    expect(wrapper.get('canvas').attributes('aria-label')).toBe(
+      'Poincaré plot of 3 pairs of neighboring intervals'
+    );
   });
 
-  it('renders a canvas element', () => {
-    const wrapper = mount(PoincarePlot, {
-      props: { rrIntervals: [] },
-    });
-    expect(wrapper.find('canvas').exists()).toBe(true);
-  });
+  it('draws nothing without a pair and redraws at the new size when the window is resized', async () => {
+    vi.mocked(fillText).mockClear();
+    const wrapper = mount(PoincarePlot, { props: { rrIntervals: [850] } });
+    expect(fillText).not.toHaveBeenCalled();
 
-  it('renders with RR interval data', () => {
-    const wrapper = mount(PoincarePlot, {
-      props: { rrIntervals: sampleRR },
-    });
-    expect(wrapper.exists()).toBe(true);
-  });
-
-  it('shows axis label text', () => {
-    const wrapper = mount(PoincarePlot, {
-      props: { rrIntervals: sampleRR },
-    });
-    // The plot heading should be there
-    expect(wrapper.text()).toContain('Poincaré');
-  });
-
-  it('shows RR axis description', () => {
-    const wrapper = mount(PoincarePlot, {
-      props: { rrIntervals: sampleRR },
-    });
-    expect(wrapper.text()).toContain('RR[n]');
-  });
-
-  it('handles single RR interval (edge case)', () => {
-    const wrapper = mount(PoincarePlot, {
-      props: { rrIntervals: [850] },
-    });
-    expect(wrapper.exists()).toBe(true);
-  });
-
-  it('handles exactly 2 RR intervals', () => {
-    const wrapper = mount(PoincarePlot, {
-      props: { rrIntervals: [850, 870] },
-    });
-    expect(wrapper.exists()).toBe(true);
-  });
-
-  it('accepts custom size prop', () => {
-    const wrapper = mount(PoincarePlot, {
-      props: { rrIntervals: sampleRR, size: 320 },
-    });
-    expect(wrapper.props('size')).toBe(320);
-  });
-
-  it('handles large datasets', () => {
-    const rrData = Array.from({ length: 200 }, () => 800 + Math.round(Math.random() * 100));
-    const wrapper = mount(PoincarePlot, {
-      props: { rrIntervals: rrData },
-    });
-    expect(wrapper.exists()).toBe(true);
-  });
-
-  it('redraws at the new size when the window is resized', async () => {
-    const wrapper = mount(PoincarePlot, { props: { rrIntervals: sampleRR } });
-    const fillText = vi.mocked(wrapper.get('canvas').element.getContext('2d')!.fillText);
-    fillText.mockClear();
+    await wrapper.setProps({ rrIntervals: [850, 870] });
+    vi.mocked(fillText).mockClear();
     window.dispatchEvent(new Event('resize'));
     await vi.waitFor(() => expect(fillText).toHaveBeenCalled());
   });

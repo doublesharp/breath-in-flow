@@ -405,6 +405,25 @@ describe('SensorFusionService', () => {
     expect(emitted[1].source).toBe('scg');
   });
 
+  it('reports the better sensor, and drops to zero once both lose the signal', () => {
+    const service = createSensorFusionService();
+    const reported: number[] = [];
+    service.setCallbacks({ onQualityChange: (quality) => reported.push(quality) });
+
+    service.setSourceQuality('scg', 0.5);
+    service.setSourceQuality('ppg', 0.9);
+    service.setSourceQuality('scg', 0.2);
+    service.setSourceQuality('ppg', 0);
+    service.setSourceQuality('scg', 0);
+    expect(reported).toEqual([0.5, 0.9, 0.2, 0]);
+
+    service.setSourceQuality('ppg', 0.8);
+    service.reset();
+    expect(service.getQuality()).toBe(0);
+    service.setSourceQuality('scg', 0.3);
+    expect(service.getQuality()).toBe(0.3);
+  });
+
   it('reset clears all state', () => {
     const emitted: FusedIBISample[] = [];
     sensorFusionService.setCallbacks({

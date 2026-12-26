@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import ResonanceAssessment, {
   buildAssessmentTrials,
   RESONANCE_TRIAL_DURATION_SECONDS,
@@ -85,6 +85,7 @@ vi.mock('../../src/services/sensorFusion', () => ({
     setCallbacks: vi.fn(),
     addPPGSample: vi.fn(),
     addSCGSample: vi.fn(),
+    setSourceQuality: vi.fn(),
     getQuality: vi.fn(() => 0),
   },
 }));
@@ -128,6 +129,32 @@ function resonanceAnalysis(available = true): HRVAnalysis {
     },
   };
 }
+
+type Assessment = VueWrapper<InstanceType<typeof ResonanceAssessment>>;
+
+/** The component's own state, for tests that start partway through a 25-minute assessment. */
+function stateOf(wrapper: Assessment) {
+  return wrapper.vm as unknown as {
+    phase: 'INTRO' | 'WARMUP' | 'TRIAL_BREATHING' | 'TRIAL_REST' | 'SCORING' | 'RESULT';
+    trialAnalyses: (HRVAnalysis | null)[];
+    startTrial: (index: number) => Promise<void>;
+  };
+}
+
+async function showPhase(wrapper: Assessment, phase: ReturnType<typeof stateOf>['phase']) {
+  stateOf(wrapper).phase = phase;
+  await wrapper.vm.$nextTick();
+}
+
+const phaseHeading = (wrapper: Assessment) =>
+  wrapper.get<HTMLElement>('[data-assessment-phase-heading]');
+const chooseSensor = (wrapper: Assessment, sensor: 'camera' | 'accelerometer' | 'dual' | 'none') =>
+  wrapper.get(`[data-testid="assessment-sensor-${sensor}"]`).trigger('click');
+const buttonNamed = (wrapper: Assessment, name: string) =>
+  wrapper.findAll('button').find((button) => button.text() === name)!;
+const trialCards = (wrapper: Assessment) => wrapper.findAll('[data-testid="trial-card"]');
+const openTrialDetails = (wrapper: Assessment, index: number) =>
+  trialCards(wrapper)[index].get('[data-testid="trial-details-toggle"]').trigger('click');
 
 // Several tests advance hundreds of virtual seconds (warmup + full trials) against the
 // production 100ms breathing-timer interval, which re-renders Vue on every tick. That is
@@ -217,32 +244,6 @@ describe('ResonanceAssessment', () => {
     expect(ttsService.setEnabled).toHaveBeenLastCalledWith(false);
   });
 
-  it('plots raw heart-rate timestamps in elapsed seconds', async () => {
-    const wrapper = mount(ResonanceAssessment);
-    const analysis = resonanceAnalysis();
-    analysis.raw.timestamps = [45_000, 46_000, 46_980];
-    wrapper.vm.setTrialAnalysisForTesting(0, analysis);
-    wrapper.vm.setPhaseForTesting('SCORING');
-    await wrapper.vm.$nextTick();
-
-    const toggle = wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Show pulse variability data');
-    expect(toggle).toBeDefined();
-    await toggle!.trigger('click');
-    expect(wrapper.getComponent(HrOscillation).props('hrData')).toEqual([
-      { time: 0, hr: 60 },
-      { time: 1, hr: 61.2 },
-      { time: 1.98, hr: 58.8 },
-    ]);
-
-    const emptyAnalysis = resonanceAnalysis();
-    emptyAnalysis.raw = { rrIntervals: [], timestamps: [], instantaneousHR: [] };
-    wrapper.vm.setTrialAnalysisForTesting(0, emptyAnalysis);
-    await wrapper.vm.$nextTick();
-    expect(wrapper.getComponent(HrOscillation).props('hrData')).toEqual([]);
-  });
-
   it('builds every configured trial to last at least two minutes', () => {
     const trials = buildAssessmentTrials(ASSESSMENT_TRIALS, RESONANCE_TRIAL_DURATION_SECONDS);
 
@@ -258,19 +259,8 @@ describe('ResonanceAssessment', () => {
 
   it('does not render general frequency-domain power for short resonance trials', async () => {
     const wrapper = mount(ResonanceAssessment);
-
-    await wrapper.vm.setPhaseForTesting('RESULT');
-    await wrapper.vm.setTrialAnalysisForTesting(0, {
-      timeDomain: {
-        meanRR: 1_000,
-        sdnn: 20,
-        rmssd: 18,
-        pnn50: 5,
-        meanHR: 60,
-        minHR: 55,
-        maxHR: 68,
-        hrRange: 13,
-      },
+    stateOf(wrapper).trialAnalyses[0] = {
+      ...resonanceAnalysis(),
       frequencyDomain: {
         available: true,
         value: {
@@ -282,54 +272,47 @@ describe('ResonanceAssessment', () => {
           spectrum: [{ frequency: 0.1, power: 100 }],
         },
       },
-      poincare: { available: false, reason: 'protocol-not-supported' },
-      resonance: {
-        available: true,
-        value: {
-          peakToTroughAmplitude: 12,
-          waveformSmoothness: 0.8,
-          phaseSynchrony: 0.7,
-          lfPeakCount: 1,
-          lfPeakAmplitude: 80,
-        },
-      },
-      quality: {
-        totalSamples: 120,
-        artifactsDetected: 0,
-        artifactPercentage: 0,
-        meanSignalQuality: 0.9,
-      },
-      raw: { rrIntervals: [], timestamps: [], instantaneousHR: [] },
-    });
-    await wrapper.vm.$nextTick();
+    };
+    await showPhase(wrapper, 'SCORING');
+    await openTrialDetails(wrapper, 0);
 
+    expect(wrapper.text()).toContain('LF peak share');
     expect(wrapper.findComponent({ name: 'FrequencySpectrum' }).exists()).toBe(false);
-    expect(wrapper.text()).not.toContain('LF Power');
+    expect(wrapper.text()).not.toContain('LF power');
   });
 
   it('renders INTRO phase by default', () => {
     const wrapper = mount(ResonanceAssessment);
-    expect(wrapper.text()).toContain('Resonance Frequency Assessment');
+    expect(phaseHeading(wrapper).text()).toBe('Estimated Breathing Response');
     expect(wrapper.text()).toContain('Start Assessment');
   });
 
   it('focuses and politely announces each replaced assessment phase heading', async () => {
     const wrapper = mount(ResonanceAssessment, { attachTo: document.body });
 
-    await wrapper.vm.setPhaseForTesting('SCORING');
-    await wrapper.vm.$nextTick();
+    await showPhase(wrapper, 'SCORING');
     await wrapper.vm.$nextTick();
 
-    const heading = wrapper.get<HTMLElement>('[data-assessment-phase-heading]');
-    expect(heading.text()).toContain('Rate Your Trials');
+    const heading = phaseHeading(wrapper);
+    expect(heading.text()).toBe('Rate Your Trials');
     expect(heading.attributes('aria-live')).toBe('polite');
     expect(document.activeElement).toBe(heading.element);
     wrapper.unmount();
   });
 
-  it('shows warmup config controls on INTRO', () => {
+  it('paces the warm-up at the chosen rate and for the chosen time', async () => {
     const wrapper = mount(ResonanceAssessment);
-    expect(wrapper.text()).toContain('Warmup');
+    await chooseSensor(wrapper, 'none');
+    await wrapper.get('#warmup-duration').setValue('60');
+    await wrapper.get('#warmup-rate').setValue('5.5');
+    await wrapper.get('[data-testid="start-btn"]').trigger('click');
+    await flushPromises();
+    expect(phaseHeading(wrapper).text()).toBe('Warm-up');
+    expect(wrapper.text()).toContain('5.5 breaths/min · 4.4 s in, 6.5 s out');
+
+    await vi.advanceTimersByTimeAsync(67_000);
+    await flushPromises();
+    expect(phaseHeading(wrapper).text()).toBe('Trial 1 of 5');
   });
 
   it('emits cancel when back button clicked on INTRO', async () => {
@@ -341,7 +324,8 @@ describe('ResonanceAssessment', () => {
   it('transitions to WARMUP when Start Assessment clicked', async () => {
     const wrapper = mount(ResonanceAssessment);
     await wrapper.find('[data-testid="start-btn"]').trigger('click');
-    expect(wrapper.text()).toContain('Warmup');
+    await flushPromises();
+    expect(phaseHeading(wrapper).text()).toBe('Warm-up');
     expect(wrapper.find('[data-testid="breathing-visualizer"]').exists()).toBe(true);
   });
 
@@ -353,10 +337,7 @@ describe('ResonanceAssessment', () => {
       })
     );
     const wrapper = mount(ResonanceAssessment);
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text().includes('Chest Motion'))!
-      .trigger('click');
+    await chooseSensor(wrapper, 'accelerometer');
 
     await wrapper.find('[data-testid="start-btn"]').trigger('click');
 
@@ -366,7 +347,7 @@ describe('ResonanceAssessment', () => {
     resolvePermission({ camera: 'granted', motion: 'granted' });
     await flushPromises();
 
-    expect(wrapper.text()).toContain('Warmup');
+    expect(phaseHeading(wrapper).text()).toBe('Warm-up');
   });
 
   it('invalidates pending permission after inactive then active and requires another Start', async () => {
@@ -393,7 +374,7 @@ describe('ResonanceAssessment', () => {
     await wrapper.find('[data-testid="start-btn"]').trigger('click');
     await flushPromises();
     expect(requestSensorPermissions).toHaveBeenCalledTimes(2);
-    expect(wrapper.text()).toContain('Warmup');
+    expect(phaseHeading(wrapper).text()).toBe('Warm-up');
   });
 
   it('returns to setup with actionable permission guidance when motion is denied', async () => {
@@ -402,10 +383,7 @@ describe('ResonanceAssessment', () => {
       'Motion sensor permission denied. Please allow access in your browser settings and reload.'
     );
     const wrapper = mount(ResonanceAssessment);
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text().includes('Chest Motion'))!
-      .trigger('click');
+    await chooseSensor(wrapper, 'accelerometer');
 
     await wrapper.find('[data-testid="start-btn"]').trigger('click');
     await flushPromises();
@@ -415,50 +393,37 @@ describe('ResonanceAssessment', () => {
     expect(wrapper.find('[data-testid="breathing-visualizer"]').exists()).toBe(false);
   });
 
-  it.each([
-    { label: 'camera', mode: 'camera', selection: null },
-    { label: 'dual', mode: 'dual', selection: 'Camera + Chest' },
-  ])('starts $label permission preflight from the Start gesture', async ({ mode, selection }) => {
-    let resolvePermission!: (permissions: { camera: 'granted'; motion: 'granted' }) => void;
-    requestSensorPermissions.mockReturnValueOnce(
-      new Promise((resolve) => {
-        resolvePermission = resolve;
-      })
-    );
-    const wrapper = mount(ResonanceAssessment);
-    if (selection) {
-      await wrapper
-        .findAll('button')
-        .find((button) => button.text().includes(selection))!
-        .trigger('click');
+  it.each(['camera', 'dual'] as const)(
+    'asks for %s permission from the Start tap',
+    async (mode) => {
+      let resolvePermission!: (permissions: { camera: 'granted'; motion: 'granted' }) => void;
+      requestSensorPermissions.mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolvePermission = resolve;
+        })
+      );
+      const wrapper = mount(ResonanceAssessment);
+      await chooseSensor(wrapper, mode);
+
+      await wrapper.find('[data-testid="start-btn"]').trigger('click');
+
+      expect(requestSensorPermissions).toHaveBeenCalledWith(mode);
+      expect(wrapper.text()).toContain('Start Assessment');
+      expect(wrapper.find('[data-testid="breathing-visualizer"]').exists()).toBe(false);
+
+      resolvePermission({ camera: 'granted', motion: 'granted' });
+      await flushPromises();
+      expect(phaseHeading(wrapper).text()).toBe('Warm-up');
     }
+  );
 
-    await wrapper.find('[data-testid="start-btn"]').trigger('click');
-
-    expect(requestSensorPermissions).toHaveBeenCalledWith(mode);
-    expect(wrapper.text()).toContain('Start Assessment');
-    expect(wrapper.find('[data-testid="breathing-visualizer"]').exists()).toBe(false);
-
-    resolvePermission({ camera: 'granted', motion: 'granted' });
-    await flushPromises();
-    expect(wrapper.text()).toContain('Warmup');
-  });
-
-  it.each([
-    { label: 'camera', mode: 'camera', selection: null },
-    { label: 'dual', mode: 'dual', selection: 'Camera + Chest' },
-  ])('keeps $label denial in setup with actionable guidance', async ({ selection }) => {
+  it.each(['camera', 'dual'] as const)('explains a denied %s permission in setup', async (mode) => {
     requestSensorPermissions.mockResolvedValueOnce({ camera: 'denied', motion: 'granted' });
     getPermissionDeniedMessage.mockReturnValueOnce(
       'Camera permission denied. Please allow access in your browser settings and reload.'
     );
     const wrapper = mount(ResonanceAssessment);
-    if (selection) {
-      await wrapper
-        .findAll('button')
-        .find((button) => button.text().includes(selection))!
-        .trigger('click');
-    }
+    await chooseSensor(wrapper, mode);
 
     await wrapper.find('[data-testid="start-btn"]').trigger('click');
     await flushPromises();
@@ -474,18 +439,18 @@ describe('ResonanceAssessment', () => {
     const wrapper = mount(ResonanceAssessment);
     await wrapper.find('[data-testid="start-btn"]').trigger('click');
     await wrapper.find('[data-testid="cancel-btn"]').trigger('click');
-    expect(wrapper.text()).toContain('Cancel assessment');
+    expect(wrapper.text()).toContain('End the assessment?');
   });
 
   it('pauses and resumes an active warmup', async () => {
     const wrapper = mount(ResonanceAssessment);
     await wrapper.find('[data-testid="start-btn"]').trigger('click');
 
-    const pauseButton = wrapper.findAll('button').find((button) => button.text() === 'Pause');
+    const pauseButton = buttonNamed(wrapper, 'Pause');
     await pauseButton!.trigger('click');
     expect(wrapper.text()).toContain('Resume');
 
-    const resumeButton = wrapper.findAll('button').find((button) => button.text() === 'Resume');
+    const resumeButton = buttonNamed(wrapper, 'Resume');
     await resumeButton!.trigger('click');
     expect(wrapper.text()).toContain('Pause');
   });
@@ -495,13 +460,10 @@ describe('ResonanceAssessment', () => {
     await wrapper.find('[data-testid="start-btn"]').trigger('click');
     await wrapper.find('[data-testid="cancel-btn"]').trigger('click');
 
-    const confirmButton = wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Confirm Cancel');
-    await confirmButton!.trigger('click');
+    await buttonNamed(wrapper, 'End Assessment').trigger('click');
 
     expect(wrapper.emitted('cancel')).toBeTruthy();
-    expect(wrapper.text()).not.toContain('Cancel assessment?');
+    expect(wrapper.text()).not.toContain('End the assessment?');
   });
 
   it('releases an active trial sensor once and returns to a restart state on backgrounding', async () => {
@@ -569,42 +531,23 @@ describe('ResonanceAssessment', () => {
     expect(wrapper.text()).not.toContain('Continue with manual scoring for this trial.');
   });
 
-  describe('Sensor mode selection', () => {
-    it('renders sensor mode selector in INTRO phase', () => {
-      const wrapper = mount(ResonanceAssessment);
-      const sensorSection = wrapper.find('[data-testid="sensor-selection"]');
-      expect(sensorSection.exists()).toBe(true);
-      expect(sensorSection.text()).toContain('Pulse Timing Measurement');
-      expect(sensorSection.text()).toContain('Camera Pulse (Recommended)');
-      expect(sensorSection.text()).toContain('Manual Scoring');
-      expect(sensorSection.text()).toContain('Camera + Chest');
-      expect(sensorSection.text()).toContain('Chest Motion');
-      expect(sensorSection.text()).not.toMatch(/\bBeta\b/i);
-    });
+  it('offers the four ways to follow a pulse and explains the chosen one', async () => {
+    const wrapper = mount(ResonanceAssessment);
+    const choices = wrapper.get('[data-testid="sensor-selection"]').findAll('button');
+    const chosen = () =>
+      choices
+        .filter((button) => button.attributes('aria-pressed') === 'true')
+        .map((button) => button.text());
+    const description = () => wrapper.get('[data-testid="sensor-description"]').text();
+    expect(choices.map((button) => button.text())).toEqual(['Camera', 'Chest', 'Both', 'None']);
+    expect(chosen()).toEqual(['Camera']);
+    expect(description()).toContain('fingertip over the rear camera');
 
-    it('keeps supported sensor positioning guidance without experimental treatment', () => {
-      const wrapper = mount(ResonanceAssessment);
-      const sensorSection = wrapper.find('[data-testid="sensor-selection"]');
-      const buttons = sensorSection.findAll('button');
-      // 4 modes: none, dual, camera, accelerometer
-      expect(buttons).toHaveLength(4);
-      expect(buttons[2].text()).toContain('Camera + Chest');
-      expect(buttons[2].text()).toContain('both signals');
-      expect(buttons[3].text()).toContain('phone flat on your chest');
-      expect(sensorSection.text()).not.toContain('Best Accuracy');
-    });
-
-    it('defaults to the recommended camera pulse sensor mode', () => {
-      const wrapper = mount(ResonanceAssessment);
-      const sensorSection = wrapper.find('[data-testid="sensor-selection"]');
-      const buttons = sensorSection.findAll('button');
-      expect(buttons[0].classes()).toContain('border-sage');
-      expect(buttons[0].attributes('aria-pressed')).toBe('true');
-      expect(buttons[1].classes()).not.toContain('border-sage');
-      expect(buttons[1].attributes('aria-pressed')).toBe('false');
-      expect(buttons[2].classes()).not.toContain('border-sage');
-      expect(buttons[3].classes()).not.toContain('border-sage');
-    });
+    await chooseSensor(wrapper, 'accelerometer');
+    expect(chosen()).toEqual(['Chest']);
+    expect(description()).toContain('flat on your chest');
+    await chooseSensor(wrapper, 'none');
+    expect(description()).toContain('Rate each trial by how it feels');
   });
 
   it('isolates and names the cancel confirmation while focusing the safe action', async () => {
@@ -621,7 +564,7 @@ describe('ResonanceAssessment', () => {
     expect(dialog.attributes('role')).toBe('alertdialog');
     expect(dialog.attributes('aria-modal')).toBe('true');
     expect(dialog.attributes('aria-labelledby')).toBe('cancel-assessment-title');
-    expect(document.activeElement?.textContent).toContain('Go Back');
+    expect(document.activeElement?.textContent).toBe('Keep Going');
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await wrapper.vm.$nextTick();
@@ -631,107 +574,86 @@ describe('ResonanceAssessment', () => {
   });
 
   describe('Scoring phase', () => {
-    it('shows 5 trial cards in SCORING phase', async () => {
+    it('marks the chosen symptoms and lets them be cleared', async () => {
       const wrapper = mount(ResonanceAssessment);
-      await wrapper.vm.setPhaseForTesting('SCORING');
-      await wrapper.vm.$nextTick();
-      const cards = wrapper.findAll('[data-testid="trial-card"]');
-      expect(cards).toHaveLength(5);
+      await showPhase(wrapper, 'SCORING');
+      expect(trialCards(wrapper)).toHaveLength(5);
+
+      const dizzy = buttonNamed(wrapper, 'Dizzy');
+      expect(dizzy.attributes('aria-pressed')).toBe('false');
+      await dizzy.trigger('click');
+      expect(dizzy.attributes('aria-pressed')).toBe('true');
+      await dizzy.trigger('click');
+      expect(dizzy.attributes('aria-pressed')).toBe('false');
     });
 
-    it('shows comfort rating for each trial', async () => {
+    it('lets a pulse observation be set and cleared', async () => {
       const wrapper = mount(ResonanceAssessment);
-      await wrapper.vm.setPhaseForTesting('SCORING');
-      await wrapper.vm.$nextTick();
-      expect(wrapper.findAll('[data-testid="comfort-rating"]')).toHaveLength(5);
+      await showPhase(wrapper, 'SCORING');
+      await openTrialDetails(wrapper, 0);
+      for (const name of ['Small', 'Very smooth']) {
+        const choice = buttonNamed(wrapper, name);
+        await choice.trigger('click');
+        expect(choice.attributes('aria-pressed')).toBe('true');
+        await choice.trigger('click');
+        expect(choice.attributes('aria-pressed')).toBe('false');
+      }
     });
 
-    it('toggles symptom, amplitude, and smoothness observations', async () => {
+    it('shows the measured pulse response, or says why there is none', async () => {
       const wrapper = mount(ResonanceAssessment);
-      await wrapper.vm.setPhaseForTesting('SCORING');
-      await wrapper.vm.$nextTick();
+      stateOf(wrapper).trialAnalyses[0] = resonanceAnalysis();
+      stateOf(wrapper).trialAnalyses[1] = resonanceAnalysis(false);
+      await showPhase(wrapper, 'SCORING');
 
-      const dizziness = wrapper.findAll('button').find((button) => button.text() === 'Dizziness');
-      await dizziness!.trigger('click');
-      expect(dizziness!.classes()).toContain('bg-terracotta/12');
-      await dizziness!.trigger('click');
-      expect(dizziness!.classes()).not.toContain('bg-terracotta/12');
+      await openTrialDetails(wrapper, 0);
+      const response = trialCards(wrapper)[0].text();
+      expect(response).toContain('12.0 BPM');
+      expect(response).toContain('0.80');
+      expect(response).toContain('80.0%');
 
-      const smallAmplitude = wrapper.findAll('button').find((button) => button.text() === 'Small');
-      await smallAmplitude!.trigger('click');
-      expect(smallAmplitude!.classes()).toContain('bg-sage/15');
-
-      const smooth = wrapper.findAll('button').find((button) => button.text() === 'Very Smooth');
-      await smooth!.trigger('click');
-      expect(smooth!.classes()).toContain('bg-sand/15');
-    });
-
-    it('expands available pulse-variability details and explains unavailable analysis', async () => {
-      const wrapper = mount(ResonanceAssessment);
-      await wrapper.vm.setTrialAnalysisForTesting(0, resonanceAnalysis());
-      await wrapper.vm.setTrialAnalysisForTesting(1, resonanceAnalysis(false));
-      await wrapper.vm.setPhaseForTesting('SCORING');
-      await wrapper.vm.$nextTick();
-
-      const toggles = wrapper
-        .findAll('button')
-        .filter((button) => button.text() === 'Show pulse variability data');
-      await toggles[0].trigger('click');
-      expect(wrapper.text()).toContain('LF Peak Share');
-      expect(wrapper.text()).toContain('80.0%');
-      expect(wrapper.text()).toContain('12.0 BPM');
-      expect(wrapper.text()).toContain('0.80');
-
-      await toggles[1].trigger('click');
-      expect(wrapper.text()).toContain(
+      await openTrialDetails(wrapper, 1);
+      expect(trialCards(wrapper)[1].text()).toContain(
         'Automatic breathing-response metrics were unavailable for this trial.'
       );
     });
 
     it('limits trial notes to the length an assessment can store', async () => {
       const wrapper = mount(ResonanceAssessment);
-      wrapper.vm.setPhaseForTesting('SCORING');
-      await wrapper.vm.$nextTick();
-      for (const notes of wrapper.findAll('[data-testid="trial-card"] textarea')) {
-        expect(notes.attributes('maxlength')).toBe(String(MAX_TRIAL_NOTES_LENGTH));
-      }
+      await showPhase(wrapper, 'SCORING');
+      await openTrialDetails(wrapper, 2);
+      expect(wrapper.get('textarea').attributes('maxlength')).toBe(String(MAX_TRIAL_NOTES_LENGTH));
     });
 
     it('explains a trial without automatic data only when a sensor was used', async () => {
       const wrapper = mount(ResonanceAssessment);
-      wrapper.vm.setTrialAnalysisForTesting(0, resonanceAnalysis());
-      wrapper.vm.setPhaseForTesting('SCORING');
-      await wrapper.vm.$nextTick();
+      stateOf(wrapper).trialAnalyses[0] = resonanceAnalysis();
+      await showPhase(wrapper, 'SCORING');
       const explained = () =>
-        wrapper
-          .findAll('[data-testid="trial-card"]')
-          .map((card) => card.text().includes('did not produce enough clean beats'));
+        trialCards(wrapper).map((card) =>
+          card.text().includes('did not produce enough clean beats')
+        );
       expect(explained()).toEqual([false, true, true, true, true]);
 
-      wrapper.vm.setPhaseForTesting('INTRO');
-      await wrapper.vm.$nextTick();
-      await wrapper
-        .findAll('button')
-        .find((button) => button.text().includes('Manual Scoring'))!
-        .trigger('click');
-      wrapper.vm.setPhaseForTesting('SCORING');
-      await wrapper.vm.$nextTick();
+      await showPhase(wrapper, 'INTRO');
+      await chooseSensor(wrapper, 'none');
+      await showPhase(wrapper, 'SCORING');
       expect(explained()).toEqual([false, false, false, false, false]);
     });
 
     it('names every rating group and note field', async () => {
       const wrapper = mount(ResonanceAssessment, { attachTo: document.body });
-      wrapper.vm.setPhaseForTesting('SCORING');
-      await wrapper.vm.$nextTick();
-      for (const card of wrapper.findAll('[data-testid="trial-card"]')) {
+      await showPhase(wrapper, 'SCORING');
+      for (const [index, card] of trialCards(wrapper).entries()) {
+        await openTrialDetails(wrapper, index);
         const names = card
           .findAll('[role="group"]')
           .map((group) => wrapper.get(`[id="${group.attributes('aria-labelledby')}"]`).text());
-        expect(names.map((name) => name.split(' (')[0])).toEqual([
+        expect(names).toEqual([
           'Comfort',
           'Symptoms',
-          'HR Amplitude',
-          'Waveform Smoothness',
+          'Pulse swing with each breath',
+          'Shape of the pulse wave',
         ]);
         expect(card.get(`label[for="${card.get('textarea').attributes('id')}"]`).text()).toContain(
           'Notes'
@@ -741,64 +663,56 @@ describe('ResonanceAssessment', () => {
 
     it('calculates a result only after every trial has a comfort rating', async () => {
       const wrapper = mount(ResonanceAssessment);
-      await wrapper.vm.setPhaseForTesting('SCORING');
-      await wrapper.vm.$nextTick();
+      await showPhase(wrapper, 'SCORING');
 
-      const calculate = wrapper
-        .findAll('button')
-        .find((button) => button.text() === 'Calculate Result')!;
+      const calculate = buttonNamed(wrapper, 'Calculate Result');
       expect(calculate.attributes('disabled')).toBeDefined();
 
-      for (const card of wrapper.findAll('[data-testid="trial-card"]')) {
+      expect(wrapper.text()).toContain('Rate comfort for all 5 trials to continue');
+
+      for (const card of trialCards(wrapper)) {
         await card
           .findAll('button')
           .find((button) => button.text() === '5')!
           .trigger('click');
       }
       expect(calculate.attributes('disabled')).toBeUndefined();
+      expect(wrapper.text()).not.toContain('Rate comfort for all 5 trials to continue');
       await calculate.trigger('click');
 
-      expect(wrapper.text()).toContain('Suggested Rate');
-      const alternativeRate = wrapper
-        .findAll('button')
-        .find((button) => button.text().includes('6.5 BPM'))!;
-      await alternativeRate.trigger('click');
-      expect(alternativeRate.classes()).toContain('ring-2');
+      expect(phaseHeading(wrapper).text()).toBe('Suggested Rate');
+      const rates = wrapper.get('[role="group"][aria-label="Practice rate"]').findAll('button');
+      expect(rates).toHaveLength(5);
+      await rates[0].trigger('click');
+      expect(rates.map((rate) => rate.attributes('aria-pressed'))).toEqual([
+        'true',
+        'false',
+        'false',
+        'false',
+        'false',
+      ]);
+      expect(wrapper.get('[data-testid="selected-rate"]').text()).toContain('6.5');
     });
   });
 
   it('disables pause during sensor trials while retaining manual-trial and rest pause', async () => {
     const wrapper = mount(ResonanceAssessment);
-    await wrapper.vm.setPhaseForTesting('TRIAL_BREATHING');
-    await wrapper.vm.$nextTick();
+    await showPhase(wrapper, 'TRIAL_BREATHING');
 
-    expect(wrapper.text()).toContain('Keep your finger covering the camera lens');
-    expect(wrapper.findAll('button').find((button) => button.text() === 'Pause')).toBeUndefined();
+    expect(wrapper.text()).toContain('Keep your fingertip over the rear camera and stay still.');
+    expect(buttonNamed(wrapper, 'Pause')).toBeUndefined();
 
-    await wrapper.vm.setPhaseForTesting('INTRO');
-    await wrapper.vm.$nextTick();
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text().includes('Manual Scoring'))!
-      .trigger('click');
-    await wrapper.vm.setPhaseForTesting('TRIAL_BREATHING');
-    await wrapper.vm.$nextTick();
-    const manualPause = wrapper.findAll('button').find((button) => button.text() === 'Pause')!;
-    await manualPause.trigger('click');
+    await showPhase(wrapper, 'INTRO');
+    await chooseSensor(wrapper, 'none');
+    await showPhase(wrapper, 'TRIAL_BREATHING');
+    await buttonNamed(wrapper, 'Pause').trigger('click');
     expect(wrapper.text()).toContain('Resume');
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Resume')!
-      .trigger('click');
+    await buttonNamed(wrapper, 'Resume').trigger('click');
 
-    await wrapper.vm.setPhaseForTesting('TRIAL_REST');
-    await wrapper.vm.$nextTick();
+    await showPhase(wrapper, 'TRIAL_REST');
     expect(wrapper.text()).toContain('Rest Quietly');
-    expect(wrapper.text()).toContain('Next trial:');
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Pause')!
-      .trigger('click');
+    expect(wrapper.text()).toContain('Next: trial 2 of 5, at 6 breaths/min');
+    await buttonNamed(wrapper, 'Pause').trigger('click');
     expect(wrapper.text()).toContain('Resume');
   });
 
@@ -806,15 +720,11 @@ describe('ResonanceAssessment', () => {
     { rate: 6, trialIndex: 1, phaseOffset: Math.PI / 3 },
     { rate: 5, trialIndex: 3, phaseOffset: Math.PI / 2 },
   ])(
-    'paces the $rate BPM sensor trial until a finalized 120-second detected-beat window is available',
+    'paces the $rate breaths/min sensor trial until a finalized 120-second detected-beat window is available',
     async ({ rate, trialIndex, phaseOffset }) => {
       const wrapper = mount(ResonanceAssessment);
-      const vm = wrapper.vm as unknown as {
-        startTrialForTesting: (index: number) => Promise<void>;
-        getPhaseForTesting: () => string;
-        getTrialAnalysisForTesting: (index: number) => HRVAnalysis | null;
-      };
-      await vm.startTrialForTesting(trialIndex);
+      const state = stateOf(wrapper);
+      await state.startTrial(trialIndex);
       await flushPromises();
 
       const callbacks = vi.mocked(ppgService.start).mock.calls.at(-1)![0] as {
@@ -830,10 +740,10 @@ describe('ResonanceAssessment', () => {
 
       let elapsedSeconds = 0;
       let sawFinishingState = false;
-      while (elapsedSeconds < 132 && vm.getPhaseForTesting() === 'TRIAL_BREATHING') {
+      while (elapsedSeconds < 132 && state.phase === 'TRIAL_BREATHING') {
         elapsedSeconds += 1;
         await vi.advanceTimersByTimeAsync(1_000);
-        if (vm.getPhaseForTesting() !== 'TRIAL_BREATHING') break;
+        if (state.phase !== 'TRIAL_BREATHING') break;
         const interval =
           1_000 + Math.sin(phaseOffset + 2 * Math.PI * (rate / 60) * (beatTimestamp / 1_000)) * 45;
         beatTimestamp += interval;
@@ -848,7 +758,7 @@ describe('ResonanceAssessment', () => {
           const finishingState = wrapper.find('[data-testid="finishing-trial-data"]');
           sawFinishingState ||=
             finishingState.exists() &&
-            finishingState.text().includes('Finishing clean data collection');
+            finishingState.text().includes('Almost done. Keep breathing with the cues.');
         }
       }
       await flushPromises();
@@ -856,7 +766,7 @@ describe('ResonanceAssessment', () => {
       expect(elapsedSeconds).toBeGreaterThan(120);
       expect(elapsedSeconds).toBeLessThanOrEqual(132);
       expect(ppgService.stop).toHaveBeenCalledOnce();
-      const analysis = vm.getTrialAnalysisForTesting(trialIndex);
+      const analysis = state.trialAnalyses[trialIndex];
       expect(analysis).not.toBeNull();
       expect(analysis!.raw.timestamps.at(-1)! - analysis!.raw.timestamps[0]).toBeGreaterThanOrEqual(
         120_000
@@ -866,14 +776,44 @@ describe('ResonanceAssessment', () => {
     }
   );
 
+  it('times the plotted beats from the first paced breath, so inhales are shaded where they happened', async () => {
+    const wrapper = mount(ResonanceAssessment);
+    const state = stateOf(wrapper);
+    await vi.advanceTimersByTimeAsync(3_000);
+    await state.startTrial(1);
+    const pacingStartedAt = performance.now();
+    const callbacks = vi.mocked(ppgService.start).mock.calls.at(-1)![0] as {
+      onIBI: (sample: IBISample) => void;
+    };
+    const { inhaleTime, exhaleTime } = ASSESSMENT_TRIALS[1];
+    let beatAt = pacingStartedAt + 200;
+    for (let second = 0; second < 140 && state.phase === 'TRIAL_BREATHING'; second++) {
+      const breath = (2 * Math.PI * (beatAt - pacingStartedAt)) / 1_000 / (inhaleTime + exhaleTime);
+      const interval = 1_000 + Math.sin(breath) * 45;
+      beatAt += interval;
+      callbacks.onIBI({
+        timestamp: beatAt,
+        interval,
+        quality: 0.9,
+        provenance: { source: 'ppg', method: 'peak-detected' },
+      });
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    const analysis = state.trialAnalyses[1]!;
+    await showPhase(wrapper, 'SCORING');
+    await openTrialDetails(wrapper, 1);
+
+    const chart = wrapper.getComponent(HrOscillation);
+    expect(chart.props()).toMatchObject({ inhaleSeconds: inhaleTime, exhaleSeconds: exhaleTime });
+    const firstBeat = chart.props('hrData')[0].time;
+    expect(firstBeat).toBeGreaterThan(5);
+    expect(firstBeat).toBeCloseTo((analysis.raw.timestamps[0] - pacingStartedAt) / 1_000, 3);
+  });
+
   it('stops a sensor trial at the derived hard cap when detected timestamps cannot fill the clean window', async () => {
     const wrapper = mount(ResonanceAssessment);
-    const vm = wrapper.vm as unknown as {
-      startTrialForTesting: (index: number) => Promise<void>;
-      getPhaseForTesting: () => string;
-      getTrialAnalysisForTesting: (index: number) => HRVAnalysis | null;
-    };
-    await vm.startTrialForTesting(1);
+    const state = stateOf(wrapper);
+    await state.startTrial(1);
     await flushPromises();
     const callbacks = vi.mocked(ppgService.start).mock.calls.at(-1)![0] as {
       onIBI: (sample: IBISample) => void;
@@ -887,10 +827,10 @@ describe('ResonanceAssessment', () => {
     });
 
     let elapsedSeconds = 0;
-    while (elapsedSeconds < 140 && vm.getPhaseForTesting() === 'TRIAL_BREATHING') {
+    while (elapsedSeconds < 140 && state.phase === 'TRIAL_BREATHING') {
       elapsedSeconds += 1;
       await vi.advanceTimersByTimeAsync(1_000);
-      if (vm.getPhaseForTesting() !== 'TRIAL_BREATHING') break;
+      if (state.phase !== 'TRIAL_BREATHING') break;
       timestamp += 100;
       callbacks.onIBI({
         timestamp,
@@ -903,9 +843,9 @@ describe('ResonanceAssessment', () => {
 
     expect(elapsedSeconds).toBe(132);
     expect(ppgService.stop).toHaveBeenCalledOnce();
-    expect(vm.getTrialAnalysisForTesting(1)).toBeNull();
+    expect(state.trialAnalyses[1]).toBeNull();
     // Say so during the rest, while the sensor can still be repositioned.
-    expect(vm.getPhaseForTesting()).toBe('TRIAL_REST');
+    expect(state.phase).toBe('TRIAL_REST');
     expect(wrapper.get('[role="status"]').text()).toContain('did not produce enough clean');
   });
 
@@ -919,19 +859,16 @@ describe('ResonanceAssessment', () => {
       }
     };
     const wrapper = mount(ResonanceAssessment);
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text().includes('Manual Scoring'))!
-      .trigger('click');
+    await chooseSensor(wrapper, 'none');
     await wrapper.get('[data-testid="start-btn"]').trigger('click');
     await flushPromises();
 
-    expect(wrapper.text()).toContain('Warmup');
+    expect(phaseHeading(wrapper).text()).toBe('Warm-up');
     expect(requestSensorPermissions).not.toHaveBeenCalled();
 
     await advanceSeconds(130);
     await flushPromises();
-    expect(wrapper.text()).toContain('Trial 1/5');
+    expect(wrapper.text()).toContain('Trial 1 of 5');
     expect(wrapper.find('[data-testid="breathing-visualizer"]').exists()).toBe(true);
 
     await advanceSeconds(140);
@@ -940,38 +877,28 @@ describe('ResonanceAssessment', () => {
 
     await advanceSeconds(121);
     await flushPromises();
-    expect(wrapper.text()).toContain('Trial 2/5');
+    expect(wrapper.text()).toContain('Trial 2 of 5');
   });
 
   describe('Result phase', () => {
     it('shows suggested rate after calculating', async () => {
       const wrapper = mount(ResonanceAssessment);
-      await wrapper.vm.setPhaseForTesting('RESULT');
-      await wrapper.vm.$nextTick();
+      await showPhase(wrapper, 'RESULT');
       expect(wrapper.text()).toContain('Suggested Rate');
     });
 
     async function rateTrialsAndShowResult() {
       const wrapper = mount(ResonanceAssessment);
-      wrapper.vm.setPhaseForTesting('SCORING');
-      await wrapper.vm.$nextTick();
-      for (const trial of wrapper.findAll('[data-testid="trial-card"]')) {
+      await showPhase(wrapper, 'SCORING');
+      for (const trial of trialCards(wrapper)) {
         await trial.get('[data-testid="comfort-rating"] button').trigger('click');
       }
-      const calculate = wrapper
-        .findAll('button')
-        .find((button) => button.text() === 'Calculate Result');
-      expect(calculate).toBeDefined();
-      await calculate!.trigger('click');
-      const save = wrapper
-        .findAll('button')
-        .find((button) => button.text() === 'Save & Create Preset');
-      expect(save).toBeDefined();
-      return { wrapper, save: save! };
+      await buttonNamed(wrapper, 'Calculate Result').trigger('click');
+      return { wrapper, save: buttonNamed(wrapper, 'Save as Routine') };
     }
 
     it.each(['create', 'update'])(
-      'links the assessment to a preset after a successful %s',
+      'links the assessment to a routine after a successful %s',
       async (operation) => {
         const storage = useStorage();
         const prior =
@@ -989,7 +916,7 @@ describe('ResonanceAssessment', () => {
         expect(storage.getAllConfigs()).toHaveLength(1);
         expect(preset.id).toBeDefined();
         if (prior) expect(preset.id).toBe(prior.id);
-        expect(preset.name).toMatch(/^My Resonance Frequency — [\d.]+ BPM$/);
+        expect(preset.name).toMatch(/^My Resonance Frequency — [\d.]+ breaths\/min$/);
         expect(saveAssessment).toHaveBeenCalledTimes(2);
         const [assessment] = saveAssessment.mock.calls[0];
         expect(saveAssessment).toHaveBeenLastCalledWith({
@@ -1001,7 +928,7 @@ describe('ResonanceAssessment', () => {
     );
 
     it.each(['create', 'update'])(
-      'shows an inline error when the preset %s fails and links on retry',
+      'shows an inline error when the routine %s fails and links on retry',
       async (operation) => {
         const storage = useStorage();
         if (operation === 'update') {
@@ -1019,7 +946,7 @@ describe('ResonanceAssessment', () => {
         await flushPromises();
 
         expect(wrapper.get('[role="alert"]').text()).toContain(
-          'the practice preset could not be saved'
+          'the practice routine could not be saved'
         );
         expect(wrapper.emitted('complete')).toBeUndefined();
         expect(saveAssessment).toHaveBeenCalledOnce();
@@ -1038,7 +965,7 @@ describe('ResonanceAssessment', () => {
       }
     );
 
-    it('retries linking a saved preset without creating a second assessment or preset', async () => {
+    it('retries linking a saved routine without creating a second assessment or routine', async () => {
       saveAssessment
         .mockResolvedValueOnce(undefined)
         .mockRejectedValueOnce(new Error('IndexedDB unavailable'));
@@ -1082,24 +1009,18 @@ describe('ResonanceAssessment', () => {
       rejectAssessment(new Error('IndexedDB unavailable'));
       await flushPromises();
 
-      await wrapper
-        .findAll('button')
-        .find((button) => button.text() === 'Edit ratings')!
-        .trigger('click');
+      await buttonNamed(wrapper, 'Edit ratings').trigger('click');
       expect(wrapper.text()).toContain('Rate Your Trials');
 
       await wrapper.get('[data-testid="cancel-btn"]').trigger('click');
       expect(wrapper.get('[data-testid="cancel-assessment-dialog"]').text()).toContain(
-        'All progress will be lost.'
+        'Your progress so far will be lost.'
       );
-      await wrapper
-        .findAll('button')
-        .find((button) => button.text() === 'Confirm Cancel')!
-        .trigger('click');
+      await buttonNamed(wrapper, 'End Assessment').trigger('click');
       expect(wrapper.emitted('cancel')).toHaveLength(1);
     });
 
-    it('says the assessment is kept when leaving after only its preset failed', async () => {
+    it('says the assessment is kept when leaving after only its routine failed', async () => {
       vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
         throw new Error('Storage full');
       });
@@ -1113,7 +1034,7 @@ describe('ResonanceAssessment', () => {
       );
     });
 
-    it('does not create a practice preset when authoritative assessment persistence fails', async () => {
+    it('does not create a routine when authoritative assessment persistence fails', async () => {
       localStorage.removeItem(CONFIGS_STORAGE_KEY);
       let rejectAssessment!: (error: Error) => void;
       saveAssessment.mockReturnValueOnce(
@@ -1122,13 +1043,9 @@ describe('ResonanceAssessment', () => {
         })
       );
       const wrapper = mount(ResonanceAssessment);
-      await wrapper.vm.setPhaseForTesting('RESULT');
-      await wrapper.vm.$nextTick();
+      await showPhase(wrapper, 'RESULT');
 
-      await wrapper
-        .findAll('button')
-        .find((button) => button.text().includes('Save & Create Preset'))!
-        .trigger('click');
+      await buttonNamed(wrapper, 'Save as Routine').trigger('click');
 
       expect(localStorage.getItem(CONFIGS_STORAGE_KEY)).toBeNull();
       expect(wrapper.emitted('complete')).toBeUndefined();

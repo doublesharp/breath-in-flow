@@ -1,137 +1,77 @@
 <template>
-  <div class="space-y-4 sm:space-y-6">
+  <div class="mx-auto max-w-4xl space-y-8">
     <header>
       <p class="eyebrow">Pulse</p>
       <h2 class="flow-heading">Pulse Variability</h2>
     </header>
-    <!-- Section A: Standalone HRV Measurement -->
-    <div class="card-solid !p-3 sm:!p-6 space-y-3 sm:space-y-4">
-      <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        <h3 class="font-semibold">Measurement</h3>
-        <div class="flex shrink-0 gap-1">
-          <button
-            @click="mode = 'guided'"
-            :aria-pressed="mode === 'guided'"
-            :class="[
-              'px-2.5 py-1 rounded-lg text-xs font-medium transition-colors',
-              mode === 'guided'
-                ? 'text-surface-page bg-sage'
-                : 'text-secondary bg-surface-inset hover:bg-surface-raised',
-            ]"
-          >
-            Guided
-          </button>
-          <button
-            @click="mode = 'freeform'"
-            :aria-pressed="mode === 'freeform'"
-            :class="[
-              'px-2.5 py-1 rounded-lg text-xs font-medium transition-colors',
-              mode === 'freeform'
-                ? 'text-surface-page bg-sage'
-                : 'text-secondary bg-surface-inset hover:bg-surface-raised',
-            ]"
-          >
-            Freeform
-          </button>
-        </div>
-      </div>
 
-      <!-- Sensor selector — compact row -->
+    <section class="chart-card" aria-labelledby="take-reading-title">
+      <h3 id="take-reading-title">Take a reading</h3>
       <div
         ref="sensorSelectionRef"
-        class="grid grid-cols-3 gap-2"
+        class="duration-strip !mt-4 sm:max-w-sm"
         data-testid="sensor-selection"
         role="group"
         aria-label="Pulse sensor"
       >
         <button
-          v-for="s in sensorOptions"
-          :key="s.value"
-          :data-testid="`sensor-${s.value}`"
-          @click="selectedSensor = s.value"
-          :aria-pressed="selectedSensor === s.value"
-          :class="[
-            'min-h-11 px-2 py-2 rounded-lg border text-center text-xs font-medium transition-all',
-            selectedSensor === s.value
-              ? 'border-sage bg-sage/10 text-primary'
-              : 'border-line-subtle bg-surface-inset text-muted',
-          ]"
+          v-for="sensor in pulseSensors"
+          :key="sensor.value"
+          type="button"
+          :data-testid="`sensor-${sensor.value}`"
+          :aria-pressed="selectedSensor === sensor.value"
+          @click="selectedSensor = sensor.value"
         >
-          <span class="block">{{ s.label }}</span>
-          <span v-if="s.badge" class="mt-0.5 block text-[9px] uppercase tracking-wide text-sage">
-            {{ s.badge }}
-          </span>
+          {{ sensor.label }}
         </button>
       </div>
+      <p data-testid="sensor-description" class="mt-3 text-sm text-muted">{{ activeSensor.description }}</p>
 
-      <!-- Permission error -->
       <div
         v-if="permissionError"
-        class="rounded-lg bg-terracotta/10 border border-terracotta/30 p-2 text-xs text-danger"
+        ref="recoveryRef"
+        data-testid="measurement-problem"
+        class="mt-4 rounded-xl border border-clay/25 bg-clay/10 p-4"
+        role="alert"
       >
-        {{ permissionError }}
-      </div>
-      <div
-        v-if="measurementNotice"
-        class="rounded-lg bg-clay/10 border border-clay/25 p-2 text-xs text-sand"
-        role="status"
-      >
-        {{ measurementNotice }}
-      </div>
-      <div v-if="showRecoveryActions" class="rounded-xl border border-clay/25 bg-clay/8 p-3" role="alert">
-        <p class="text-sm text-sand">Choose how you want to continue.</p>
-        <div class="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
-          <button class="btn-primary min-h-11 rounded-lg px-3" @click="retryMeasurement">Retry</button>
-          <button class="btn-secondary min-h-11 rounded-lg px-3" @click="chooseAnotherSensor">Change sensor</button>
-          <button class="min-h-11 rounded-lg px-3 text-secondary hover:bg-surface-inset" @click="dismissRecovery">
-            Cancel
-          </button>
+        <p class="text-sm text-primary">{{ permissionError }}</p>
+        <div v-if="showRecoveryActions" class="mt-3 flex flex-wrap gap-2">
+          <button class="btn-primary" @click="retryMeasurement">Try again</button>
+          <button class="btn-secondary" @click="chooseAnotherSensor">Change sensor</button>
+          <button class="btn-ghost" @click="dismissRecovery">Dismiss</button>
         </div>
       </div>
 
-      <!-- Guided protocols — compact single-line cards -->
-      <div v-if="mode === 'guided'" class="space-y-2">
+      <div class="mt-4">
         <button
-          v-for="p in protocols"
-          :key="p.id"
-          :data-testid="`protocol-${p.id}`"
-          @click="showPrepScreen(p)"
-          class="flex items-center gap-2 sm:gap-3 w-full p-2.5 sm:p-3 rounded-xl text-left transition-colors bg-surface-inset hover:bg-surface-raised border border-line-subtle hover:border-sage/30 active:scale-[0.98]"
+          v-for="protocol in protocols"
+          :key="protocol.id"
+          type="button"
+          class="choice-row"
+          :data-testid="`protocol-${protocol.id}`"
+          @click="showPrepScreen(protocol)"
         >
-          <svg
-            aria-hidden="true"
-            class="w-5 h-5 shrink-0 text-sage"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path :d="p.iconPath" />
-          </svg>
-          <div class="flex-1 min-w-0">
-            <div class="font-semibold text-primary text-sm">{{ p.name }}</div>
-            <div :data-testid="`protocol-description-${p.id}`" class="mt-0.5 text-xs leading-relaxed text-muted">
-              {{ p.description }}
-            </div>
-          </div>
-          <span class="flex shrink-0 items-center gap-2 text-xs text-secondary tabular-nums">
-            {{ formatDuration(p.duration) }}
-            <span aria-hidden="true" class="text-xl leading-none text-sage">›</span>
+          <FlowIcon :name="protocol.icon" />
+          <span>
+            <b>{{ protocol.name }}</b>
+            <span :data-testid="`protocol-description-${protocol.id}`">{{ protocol.description }}</span>
           </span>
+          <span class="tabular-nums">{{ protocol.duration / 60 }} min</span>
+          <FlowIcon name="chevron-right" />
+        </button>
+        <button type="button" class="choice-row" data-testid="protocol-freeform" @click="showPrepScreen(null)">
+          <FlowIcon name="activity" />
+          <span>
+            <b>Freeform</b>
+            <span>Runs until you stop it</span>
+          </span>
+          <span>1 min or more</span>
+          <FlowIcon name="chevron-right" />
         </button>
       </div>
+    </section>
 
-      <!-- Freeform — start button -->
-      <div v-if="mode === 'freeform'">
-        <button @click="showPrepScreen(null)" class="w-full btn-primary py-3 rounded-xl font-semibold">
-          Start Measurement
-        </button>
-      </div>
-    </div>
-
-    <!-- ═══ PREP SCREEN MODAL — instructions before starting ═══ -->
+    <!-- Preparation -->
     <Teleport to="body">
       <div
         v-if="showPrep"
@@ -141,153 +81,97 @@
         aria-modal="true"
         aria-labelledby="pulse-prep-dialog-title"
         tabindex="-1"
-        class="fixed inset-0 z-50 bg-surface-page flex flex-col overflow-y-auto safe-area-top safe-area-bottom safe-area-x"
+        class="task-dialog"
       >
-        <div
-          data-testid="prep-content"
-          :inert="isStartPending || undefined"
-          class="flex-1 flex flex-col justify-center items-center px-6 py-5 text-center"
-        >
-          <!-- Protocol info -->
-          <svg
-            aria-hidden="true"
-            class="w-9 h-9 mb-4 shrink-0 text-sage"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path :d="prepProtocol?.iconPath ?? 'M3 12h4l2-6 4 12 2-6h6'" />
-          </svg>
-          <h2 id="pulse-prep-dialog-title" class="flow-heading mb-1">
-            {{ prepProtocol?.name || 'Freeform Measurement' }}
-          </h2>
+        <div data-testid="prep-content" :inert="isStartPending || undefined" class="task-body">
+          <div class="mx-auto flex min-h-full max-w-md flex-col justify-center gap-6 py-6">
+            <header class="text-center">
+              <FlowIcon :name="prepProtocol?.icon ?? 'activity'" class="mx-auto mb-3 size-9 text-sage" />
+              <h2 id="pulse-prep-dialog-title" class="flow-heading">
+                {{ prepProtocol?.name || 'Freeform Measurement' }}
+              </h2>
+              <p class="mt-1 text-secondary">{{ prepProtocol?.description ?? 'Runs until you stop it' }}</p>
+            </header>
 
-          <!-- Duration slider -->
-          <div v-if="prepProtocol" class="w-full max-w-xs mb-6">
-            <label for="measurement-duration" class="mb-2 block text-xs font-medium text-secondary">
-              Analyzed duration
-            </label>
-            <div class="flex justify-between items-baseline mb-1">
-              <span class="text-lg font-bold text-primary">{{ formatDuration(customDuration) }}</span>
-              <span v-if="customDuration < 60" class="text-[10px] text-sand">Longer = more accurate</span>
+            <div v-if="prepProtocol">
+              <div class="flex items-baseline justify-between">
+                <label for="measurement-duration" class="text-sm text-secondary">Length</label>
+                <span class="text-lg font-semibold text-primary">{{ formatDuration(customDuration) }}</span>
+              </div>
+              <input
+                id="measurement-duration"
+                v-model.number="customDuration"
+                data-testid="measurement-duration"
+                type="range"
+                :min="minimumProtocolDuration"
+                :max="maximumProtocolDuration"
+                step="30"
+                aria-describedby="measurement-duration-note"
+                :aria-valuetext="formatDuration(customDuration)"
+                class="w-full"
+                :style="{ '--filled': `${durationFilled}%` }"
+              />
+              <p id="measurement-duration-note" class="text-sm text-muted">
+                Takes about {{ formatTimer(captureDurationSeconds) }} in all, so the signal can settle.
+              </p>
             </div>
-            <input
-              id="measurement-duration"
-              data-testid="measurement-duration"
-              type="range"
-              v-model.number="customDuration"
-              :min="minimumProtocolDuration"
-              :max="prepProtocol.id === 'full-analysis' ? 600 : 300"
-              step="30"
-              aria-label="Analyzed duration"
-              :aria-valuetext="formatDuration(customDuration)"
-              class="w-full h-1.5 rounded-full appearance-none bg-surface-raised accent-sage"
-            />
-            <div class="flex justify-between text-[9px] text-muted mt-1">
-              <span>{{ formatDuration(minimumProtocolDuration) }}</span>
-              <span>{{ formatDuration(prepProtocol.id === 'full-analysis' ? 600 : 300) }}</span>
+
+            <div class="rounded-2xl border border-line-subtle bg-surface-inset p-5">
+              <h3 class="font-semibold text-primary">For a good reading</h3>
+              <ol class="mt-3 list-decimal space-y-2 pl-5 text-secondary marker:text-sage">
+                <li v-for="step in activeSensor.steps" :key="step">{{ step }}</li>
+              </ol>
             </div>
-            <p class="mt-2 text-[11px] text-muted">
-              Analyzes {{ formatTimer(customDuration) }} after {{ formatTimer(captureDurationSeconds) }}–{{
-                formatTimer(maxCaptureDurationSeconds)
-              }}
-              of sensor capture.
+
+            <div v-if="selectedSensor !== 'accelerometer'" class="space-y-4">
+              <div v-if="availableCameras.length > 1">
+                <label for="measurement-camera" class="form-label">Camera</label>
+                <select id="measurement-camera" v-model="selectedCameraId" class="form-select">
+                  <option value="">Default (rear)</option>
+                  <option v-for="camera in availableCameras" :key="camera.deviceId" :value="camera.deviceId">
+                    {{ camera.label }}
+                  </option>
+                </select>
+              </div>
+              <div class="flex items-center justify-between">
+                <span class="text-secondary">Use the flash</span>
+                <button
+                  type="button"
+                  aria-label="Use the flash"
+                  :aria-pressed="useTorch"
+                  :class="['relative w-11 rounded-lg', useTorch ? 'text-sage' : 'text-muted']"
+                  @click="useTorch = !useTorch"
+                >
+                  <span class="block h-6 rounded-full border border-current" aria-hidden="true">
+                    <span
+                      class="absolute top-1/2 left-1 size-4 -translate-y-1/2 rounded-full bg-current transition-transform"
+                      :class="{ 'translate-x-5': useTorch }"
+                    />
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <p
+              v-if="permissionError"
+              class="rounded-xl border border-terracotta/30 bg-terracotta/10 p-3 text-sm text-danger"
+              role="alert"
+            >
+              {{ permissionError }}
             </p>
-          </div>
-          <p v-else class="text-sm text-muted mb-6">Manual stop</p>
-
-          <!-- Sensor-specific instructions -->
-          <div class="rounded-2xl bg-surface-inset border border-line-subtle p-5 mb-6 max-w-sm">
-            <h3 class="text-sm font-semibold text-sage mb-3">How to get a good reading</h3>
-            <div v-if="selectedSensor === 'camera'" class="space-y-2 text-sm text-secondary text-left">
-              <p>1. Place your <strong class="text-primary">fingertip</strong> gently over the rear camera lens</p>
-              <p>2. The flash will turn on to illuminate your finger</p>
-              <p>3. Press firmly but don't squeeze — stay relaxed</p>
-              <p>4. Keep completely still during the measurement</p>
-            </div>
-            <div v-else-if="selectedSensor === 'accelerometer'" class="space-y-2 text-sm text-secondary text-left">
-              <p>1. Lie down or recline comfortably</p>
-              <p>2. Place the phone <strong class="text-primary">flat on your chest</strong> (sternum area)</p>
-              <p>3. Screen can face up — just keep the phone stable</p>
-              <p>4. Breathe normally and stay as still as possible</p>
-            </div>
-            <div v-else class="space-y-2 text-sm text-secondary text-left">
-              <p>1. Place phone <strong class="text-primary">screen-down on your chest</strong></p>
-              <p>2. Cover the rear camera with your <strong class="text-primary">fingertip</strong></p>
-              <p>3. The flash will illuminate your finger from below</p>
-              <p>4. Stay still — follow audio cues for breathing</p>
-            </div>
-          </div>
-
-          <!-- Camera options (only when camera or dual sensor selected) -->
-          <div v-if="selectedSensor === 'camera' || selectedSensor === 'dual'" class="w-full max-w-sm space-y-3 mb-6">
-            <!-- Camera picker -->
-            <div v-if="availableCameras.length > 1" class="text-left">
-              <label for="measurement-camera" class="text-xs font-medium text-muted block mb-1">Camera</label>
-              <select
-                id="measurement-camera"
-                v-model="selectedCameraId"
-                class="w-full py-2 px-3 rounded-lg bg-surface-inset border border-line-subtle text-sm text-primary"
-              >
-                <option value="">Default (rear)</option>
-                <option v-for="cam in availableCameras" :key="cam.deviceId" :value="cam.deviceId">
-                  {{ cam.label }}
-                </option>
-              </select>
-            </div>
-
-            <!-- Torch toggle -->
-            <div class="flex items-center justify-between">
-              <span class="text-sm text-secondary">Flash / Torch</span>
-              <button
-                @click="useTorch = !useTorch"
-                aria-label="Flash / Torch"
-                :aria-pressed="useTorch"
-                :class="['relative w-11 rounded-lg', useTorch ? 'text-sage' : 'text-muted']"
-              >
-                <span class="block h-6 rounded-full border border-current" aria-hidden="true">
-                  <span
-                    class="absolute top-1/2 left-1 size-4 -translate-y-1/2 rounded-full bg-current transition-transform"
-                    :class="{ 'translate-x-5': useTorch }"
-                  />
-                </span>
-              </button>
-            </div>
-          </div>
-
-          <!-- Permission error -->
-          <div
-            v-if="permissionError"
-            class="rounded-xl bg-terracotta/10 border border-terracotta/30 p-3 text-sm text-danger mb-4 max-w-sm"
-          >
-            {{ permissionError }}
           </div>
         </div>
 
-        <!-- Bottom buttons -->
-        <div data-testid="prep-actions" class="mobile-action-dock px-6 pt-3 space-y-3">
-          <button
-            @click="confirmStart"
-            :disabled="isStartPending"
-            :aria-busy="isStartPending"
-            class="w-full btn-primary min-h-11 py-4 rounded-2xl font-bold text-lg disabled:cursor-not-allowed disabled:opacity-50"
-          >
+        <div data-testid="prep-actions" class="task-actions">
+          <button class="btn-secondary" @click="cancelPendingStart">Cancel</button>
+          <button class="btn-primary" :disabled="isStartPending" :aria-busy="isStartPending" @click="confirmStart">
             Start
-          </button>
-          <button
-            @click="cancelPendingStart"
-            class="w-full py-3 rounded-xl font-medium text-muted hover:text-secondary"
-          >
-            Cancel
           </button>
         </div>
       </div>
     </Teleport>
 
-    <!-- ═══ FULLSCREEN MEASUREMENT MODAL ═══ -->
+    <!-- Measuring, then its result. A saved result opens here too. -->
     <Teleport to="body">
       <div
         v-if="isMeasuring || showResults"
@@ -297,291 +181,216 @@
         aria-modal="true"
         aria-labelledby="pulse-measurement-dialog-title"
         tabindex="-1"
-        class="fixed inset-0 z-50 bg-surface-page overflow-y-auto safe-area-top safe-area-bottom safe-area-x"
+        class="task-dialog"
       >
-        <!-- Measuring view -->
-        <div v-if="isMeasuring" class="flex flex-col h-full p-4">
-          <h2
-            id="pulse-measurement-dialog-title"
-            ref="measurementPhaseHeadingRef"
-            data-testid="measurement-phase-heading"
-            class="sr-only"
-            tabindex="-1"
-            aria-live="polite"
-          >
-            Pulse variability measurement in progress
-          </h2>
-          <!-- Header -->
-          <div class="flex items-center justify-between mb-4">
-            <div>
-              <div class="text-xs text-muted">{{ selectedProtocol ? selectedProtocol.name : 'Freeform' }}</div>
-              <div class="text-2xl font-bold text-primary font-mono">
-                {{ formatTimer(elapsedSeconds) }}
-                <span v-if="selectedProtocol" class="text-muted text-base"
-                  >/ {{ formatTimer(captureDurationSeconds) }}</span
-                >
+        <template v-if="isMeasuring">
+          <div class="task-body">
+            <div class="mx-auto max-w-3xl space-y-5 py-4">
+              <h2
+                id="pulse-measurement-dialog-title"
+                ref="measurementPhaseHeadingRef"
+                data-testid="measurement-phase-heading"
+                class="sr-only"
+                tabindex="-1"
+                aria-live="polite"
+              >
+                Pulse variability measurement in progress
+              </h2>
+              <div>
+                <div class="flex min-h-14 items-center justify-between gap-4">
+                  <div>
+                    <p class="text-sm text-secondary">{{ selectedProtocol?.name ?? 'Freeform' }}</p>
+                    <p class="text-2xl font-semibold text-primary tabular-nums">
+                      {{ formatTimer(elapsedSeconds) }}
+                      <span v-if="selectedProtocol" class="text-base font-normal text-muted"
+                        >/ {{ formatTimer(captureDurationSeconds) }}</span
+                      >
+                    </p>
+                  </div>
+                  <SignalQualityIndicator
+                    inline
+                    :quality="sensorQuality"
+                    :sensor-type="selectedSensor === 'accelerometer' ? 'scg' : 'ppg'"
+                  />
+                </div>
+                <div v-if="selectedProtocol" class="mt-3 h-1.5 overflow-hidden rounded-full bg-surface-raised">
+                  <div
+                    data-testid="measurement-progress"
+                    class="h-full rounded-full bg-sage transition-all duration-1000"
+                    :style="{ width: `${Math.min(100, (elapsedSeconds / captureDurationSeconds) * 100)}%` }"
+                  />
+                </div>
               </div>
-            </div>
-            <SignalQualityIndicator
-              :quality="sensorQuality"
-              :sensor-type="selectedSensor === 'accelerometer' ? 'scg' : 'ppg'"
-              :ring-size="48"
-            />
-          </div>
 
-          <!-- Progress bar -->
-          <div v-if="selectedProtocol" class="w-full h-1.5 rounded-full bg-surface-raised overflow-hidden mb-3">
-            <div
-              data-testid="measurement-progress"
-              class="h-full rounded-full bg-sage transition-all duration-1000"
-              :style="{ width: `${Math.min(100, (elapsedSeconds / captureDurationSeconds) * 100)}%` }"
-            />
-          </div>
+              <p class="text-secondary">{{ activeSensor.reminder }}</p>
+              <p
+                v-if="measurementNotice"
+                class="rounded-xl border border-clay/25 bg-clay/10 p-3 text-sm text-sand"
+                role="status"
+              >
+                {{ measurementNotice }}
+              </p>
 
-          <!-- Sensor instructions -->
-          <p class="text-xs text-muted mb-3">
-            {{
-              selectedSensor === 'camera'
-                ? 'Finger on rear camera lens. Keep still.'
-                : selectedSensor === 'accelerometer'
-                  ? 'Phone flat on chest. Breathe normally.'
-                  : 'Phone on chest, finger on camera.'
-            }}
-          </p>
-          <p
-            v-if="measurementNotice"
-            class="mb-3 rounded-lg border border-clay/25 bg-clay/10 p-2 text-xs text-sand"
-            role="status"
-          >
-            {{ measurementNotice }}
-          </p>
-
-          <!-- Charts area — fills remaining space -->
-          <div class="flex-1 space-y-3 min-h-0 overflow-y-auto">
-            <!-- HR tachogram -->
-            <div v-if="hrDataPoints.length > 0">
-              <div class="text-xs text-muted mb-1">Heart Rate</div>
               <HrTachogram
+                v-if="hrDataPoints.length > 0"
                 :hr-data="hrDataPoints"
                 :duration="Math.min(60, Math.max(15, elapsedSeconds))"
-                :height="100"
               />
-            </div>
-            <div v-else class="min-h-20 rounded-xl bg-surface-inset p-4 text-center text-sm text-muted" role="status">
-              {{ signalGuidance }}
-            </div>
+              <p
+                v-else
+                class="flex h-36 items-center justify-center rounded-xl bg-surface-inset p-4 text-center text-secondary"
+                role="status"
+              >
+                {{ signalGuidance }}
+              </p>
 
-            <!-- Raw sensor signal -->
-            <div>
-              <div class="text-xs text-muted mb-1">Raw Sensor Signal</div>
-              <canvas ref="rawSignalCanvas" class="w-full rounded-lg bg-surface-inset" height="80" />
-            </div>
+              <figure>
+                <figcaption class="mb-2 flex items-baseline justify-between gap-4 text-sm text-secondary">
+                  Sensor signal
+                  <span class="inline-flex items-center gap-2 text-xs text-muted">
+                    <span class="size-1.5 rounded-full bg-clay" aria-hidden="true" />
+                    Beat
+                  </span>
+                </figcaption>
+                <div class="h-24 rounded-xl bg-surface-inset">
+                  <canvas
+                    ref="rawSignalCanvas"
+                    class="h-full w-full"
+                    role="img"
+                    aria-label="Live sensor signal with each detected beat marked"
+                  />
+                </div>
+              </figure>
 
-            <!-- Debug toggle + log -->
-            <button
-              v-if="debugControlsEnabled"
-              @click="showDebug = !showDebug"
-              class="text-[10px] text-muted hover:text-muted w-full text-center"
-            >
-              {{ showDebug ? 'Hide' : 'Show' }} Debug
-            </button>
-            <div
-              v-if="debugControlsEnabled && showDebug"
-              class="rounded-lg bg-black/50 border border-line-subtle p-2 max-h-32 overflow-y-auto font-mono text-[9px] text-muted space-y-px"
-            >
-              <div v-for="(line, i) in debugLog" :key="i">{{ line }}</div>
-            </div>
-          </div>
-
-          <p v-if="leaveHint" data-testid="leave-hint" class="mt-3 text-center text-sm text-sand" role="status">
-            {{ leaveHint }}
-          </p>
-          <!-- Stop button — pinned to bottom -->
-          <button
-            @click="stopMeasurement"
-            class="mobile-action-dock mt-3 w-full btn-danger min-h-11 pt-3 rounded-xl font-semibold shrink-0"
-          >
-            Stop Measurement
-          </button>
-        </div>
-
-        <!-- Results view -->
-        <div v-if="showResults && currentAnalysis" class="p-4 space-y-4">
-          <h2
-            id="pulse-measurement-dialog-title"
-            ref="measurementPhaseHeadingRef"
-            data-testid="measurement-phase-heading"
-            class="text-lg font-bold text-primary"
-            tabindex="-1"
-            aria-live="polite"
-          >
-            Pulse Variability Results
-          </h2>
-          <HrvMetricsDashboard :analysis="currentAnalysis" />
-          <section
-            v-if="currentEligibility"
-            data-testid="measurement-quality"
-            class="rounded-xl border border-line-subtle bg-surface-inset p-4"
-            aria-labelledby="measurement-quality-title"
-          >
-            <h3 id="measurement-quality-title" class="font-semibold text-primary">Measurement quality</h3>
-            <dl class="mt-3 grid grid-cols-2 gap-3 text-sm">
-              <div>
-                <dt class="text-secondary">Time covered</dt>
-                <dd class="font-semibold text-primary">
-                  {{
-                    currentEligibility.coveragePercentage === undefined
-                      ? 'Not recorded'
-                      : `${currentEligibility.coveragePercentage.toFixed(0)}%`
-                  }}
-                </dd>
-              </div>
-              <div>
-                <dt class="text-secondary">Longest sample gap</dt>
-                <dd class="font-semibold text-primary">
-                  {{
-                    currentEligibility.maximumGapSeconds === undefined
-                      ? 'Not recorded'
-                      : `${currentEligibility.maximumGapSeconds.toFixed(1)} s`
-                  }}
-                </dd>
-              </div>
-              <div>
-                <dt class="text-secondary">Corrected beats</dt>
-                <dd class="font-semibold text-primary">{{ currentEligibility.artifactPercentage.toFixed(1) }}%</dd>
-              </div>
-              <div>
-                <dt class="text-secondary">Average signal quality</dt>
-                <dd class="font-semibold text-primary">{{ (currentEligibility.meanQuality * 100).toFixed(0) }}%</dd>
-              </div>
-            </dl>
-            <ul
-              v-if="currentEligibility.warnings.length > 0"
-              class="mt-3 space-y-2 rounded-lg border border-clay/25 bg-clay/8 p-3 text-sm text-sand"
-            >
-              <li v-for="warning in currentEligibility.warnings" :key="warning">
-                {{ eligibilityWarningMessage(warning) }}
-              </li>
-            </ul>
-            <p class="mt-3 text-xs leading-relaxed text-secondary">
-              This is a phone-derived wellness estimate, not a medical measurement. Results with limited coverage or
-              elevated corrections remain in your history but are not used for trend comparisons.
-            </p>
-          </section>
-          <FrequencySpectrum
-            v-if="currentAnalysis.frequencyDomain.available"
-            :spectrum="currentAnalysis.frequencyDomain.value.spectrum"
-            :lf-peak="currentAnalysis.frequencyDomain.value.lfPeak"
-            :hf-peak="currentAnalysis.frequencyDomain.value.hfPeak"
-          />
-          <PoincarePlot v-if="currentAnalysis.poincare.available" :rr-intervals="currentAnalysis.raw.rrIntervals" />
-          <div
-            v-else
-            data-testid="poincare-unavailable"
-            class="rounded-xl border border-clay/25 bg-clay/8 p-3 text-sm text-secondary"
-            role="status"
-          >
-            <div class="font-medium text-sand">Poincaré plot unavailable</div>
-            <div class="mt-1 text-xs">
-              {{ poincareUnavailableMessage(currentAnalysis.poincare.reason) }}
+              <template v-if="debugControlsEnabled">
+                <button class="w-full text-center text-xs text-muted" @click="showDebug = !showDebug">
+                  {{ showDebug ? 'Hide' : 'Show' }} Debug
+                </button>
+                <div
+                  v-if="showDebug"
+                  class="max-h-32 space-y-px overflow-y-auto rounded-lg border border-line-subtle bg-black/50 p-2 font-mono text-xs text-muted"
+                >
+                  <div v-for="(line, i) in debugLog" :key="i">{{ line }}</div>
+                </div>
+              </template>
             </div>
           </div>
-
-          <div class="card-solid !p-4">
-            <label for="measurement-notes" class="text-sm font-medium text-secondary block mb-2">Notes</label>
-            <textarea
-              id="measurement-notes"
-              v-model="measurementNotes"
-              rows="2"
-              class="form-input resize-none w-full"
-              placeholder="Add notes..."
-            />
-          </div>
-
-          <p v-if="measurementSaveError" class="text-sm text-danger" role="alert">{{ measurementSaveError }}</p>
-          <p v-if="leaveHint" data-testid="leave-hint" class="text-sm text-sand" role="status">{{ leaveHint }}</p>
-          <div class="flex gap-3">
-            <button
-              @click="saveResults"
-              class="flex-1 btn-primary py-3 rounded-xl font-semibold"
-              :disabled="isSavingMeasurement"
-            >
-              Save
-            </button>
-            <button
-              @click="discardResults"
-              class="flex-1 btn-secondary py-3 rounded-xl font-semibold"
-              :disabled="isSavingMeasurement"
-            >
-              Discard
+          <div class="task-actions">
+            <p v-if="leaveHint" data-testid="leave-hint" role="status">{{ leaveHint }}</p>
+            <button :class="selectedProtocol ? 'btn-secondary' : 'btn-primary'" @click="stopMeasurement">
+              Stop Measurement
             </button>
           </div>
-        </div>
+        </template>
+
+        <template v-else-if="currentAnalysis">
+          <div class="task-body">
+            <div class="mx-auto max-w-3xl space-y-4 py-5">
+              <header>
+                <h2
+                  id="pulse-measurement-dialog-title"
+                  ref="measurementPhaseHeadingRef"
+                  data-testid="measurement-phase-heading"
+                  class="flow-heading"
+                  tabindex="-1"
+                  aria-live="polite"
+                >
+                  Pulse Variability Results
+                </h2>
+                <p data-testid="result-context" class="mt-1 text-sm text-muted">{{ resultContext }}</p>
+              </header>
+              <HrvMetricsDashboard :analysis="currentAnalysis" />
+
+              <section
+                v-if="currentEligibility"
+                data-testid="measurement-quality"
+                class="chart-card"
+                aria-labelledby="measurement-quality-title"
+              >
+                <h3 id="measurement-quality-title">Measurement quality</h3>
+                <ul
+                  v-if="qualityWarnings.length > 0"
+                  class="mt-3 space-y-2 rounded-xl border border-clay/25 bg-clay/8 p-3 text-sm text-sand"
+                >
+                  <li v-for="warning in qualityWarnings" :key="warning">{{ warning }}</li>
+                </ul>
+                <MetricRows class="mt-3" :rows="qualityRows" />
+                <p class="mt-3 text-sm text-muted">
+                  This is a phone-derived wellness estimate, not a medical measurement. Results with limited coverage or
+                  elevated corrections remain in your history but are not used for trend comparisons.
+                </p>
+              </section>
+
+              <div>
+                <label for="measurement-notes" class="form-label">Notes</label>
+                <textarea
+                  id="measurement-notes"
+                  v-model="measurementNotes"
+                  rows="2"
+                  class="form-input resize-none"
+                  placeholder="Time of day, how you felt, anything that might matter later"
+                />
+              </div>
+            </div>
+          </div>
+          <div class="task-actions">
+            <p v-if="measurementSaveError" class="!text-danger" role="alert">{{ measurementSaveError }}</p>
+            <p v-if="leaveHint" data-testid="leave-hint" role="status">{{ leaveHint }}</p>
+            <template v-if="isConfirmingDelete">
+              <p id="delete-result-question">Delete this result? This can't be undone.</p>
+              <button ref="keepResultRef" class="btn-secondary" @click="isConfirmingDelete = false">Keep</button>
+              <button
+                class="btn-danger"
+                aria-describedby="delete-result-question"
+                :disabled="isSavingMeasurement"
+                @click="deleteOpenedResult"
+              >
+                Delete
+              </button>
+            </template>
+            <template v-else-if="openedMeasurement">
+              <button class="btn-secondary" :disabled="isSavingMeasurement" @click="confirmDelete">Delete</button>
+              <button class="btn-primary" :disabled="isSavingMeasurement" @click="closeOpenedResult">Done</button>
+            </template>
+            <template v-else>
+              <button class="btn-secondary" :disabled="isSavingMeasurement" @click="closeResults">Discard</button>
+              <button class="btn-primary" :disabled="isSavingMeasurement" @click="saveResults">Save</button>
+            </template>
+          </div>
+        </template>
       </div>
     </Teleport>
 
-    <!-- Section B: Resonance Frequency Assessment -->
-    <div class="space-y-3">
-      <h2 class="text-lg font-bold text-primary">Estimated Breathing Response</h2>
-
-      <!-- Latest assessment summary -->
-      <div v-if="latestAssessment" class="rounded-xl p-3 bg-surface-inset border border-line-subtle">
-        <div class="flex items-center justify-between">
-          <div>
-            <div class="text-xs text-secondary">Suggested practice rate</div>
-            <div class="text-lg font-bold text-sage">{{ latestAssessment.selectedRate.toFixed(1) }} BPM</div>
-          </div>
-          <div class="text-xs text-muted">{{ formatDate(latestAssessment.completedAt) }}</div>
-        </div>
-      </div>
-
-      <p
-        v-if="assessmentNotice"
-        data-testid="assessment-notice"
-        class="rounded-lg border border-sage/25 bg-sage/10 p-2 text-sm text-sage"
-        role="status"
-      >
+    <section class="chart-card" aria-labelledby="breathing-response-title">
+      <h3 id="breathing-response-title">Estimated Breathing Response</h3>
+      <p class="chart-summary">Five breathing trials to suggest a practice rate. Takes about 25 minutes.</p>
+      <dl v-if="latestAssessment" class="mt-3">
+        <dt class="text-sm text-muted">Suggested practice rate</dt>
+        <dd class="text-2xl font-semibold text-primary">
+          {{ latestAssessment.selectedRate }}
+          <span class="text-base font-normal text-secondary">breaths/min</span>
+          <span class="ml-2 text-sm font-normal text-muted">{{ formatDate(latestAssessment.completedAt) }}</span>
+        </dd>
+      </dl>
+      <p v-if="assessmentNotice" data-testid="assessment-notice" class="mt-3 text-sm text-sage" role="status">
         {{ assessmentNotice }}
       </p>
-      <button
-        @click="startAssessment"
-        class="flex items-center gap-3 w-full p-3 rounded-xl text-left transition-colors bg-surface-inset hover:bg-surface-raised border border-line-subtle hover:border-sage/30 active:scale-[0.98]"
-      >
-        <svg
-          aria-hidden="true"
-          class="w-5 h-5 shrink-0 text-sage"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM12 12h.01" />
-        </svg>
-        <div class="min-w-0 flex-1">
-          <div class="font-semibold text-primary text-sm">Estimate My Breathing Response</div>
-          <div class="text-xs text-secondary">5 breathing trials to suggest a practice rate</div>
-        </div>
-        <span class="flex shrink-0 items-center gap-2 text-xs text-secondary">
-          ~25 min
-          <span aria-hidden="true" class="text-xl leading-none text-sage">›</span>
-        </span>
+      <button type="button" class="btn-secondary mt-4 self-start" @click="startAssessment">
+        Estimate My Breathing Response
       </button>
-    </div>
+    </section>
 
-    <!-- ═══ FULLSCREEN RF ASSESSMENT MODAL ═══ -->
     <Teleport to="body">
       <div
         v-if="showAssessment"
         ref="assessmentDialogRef"
         role="dialog"
         aria-modal="true"
-        aria-labelledby="resonance-assessment-dialog-title"
+        aria-label="Estimated Breathing Response"
+        data-testid="assessment-dialog"
         tabindex="-1"
-        class="fixed inset-0 z-50 bg-surface-page overflow-y-auto safe-area-top safe-area-bottom safe-area-x"
+        class="task-dialog"
       >
-        <h2 id="resonance-assessment-dialog-title" class="sr-only">Resonance frequency assessment</h2>
         <ResonanceAssessment
           ref="assessmentRef"
           :sound-enabled="true"
@@ -594,44 +403,50 @@
       </div>
     </Teleport>
 
-    <!-- Section C: Trends and Insights -->
-    <div class="space-y-3">
-      <h2 class="text-xl font-bold text-primary" :class="{ 'sr-only': !measurements.length }">Trends</h2>
+    <section class="space-y-4">
+      <h2 class="section-title" :class="{ 'sr-only': !measurements.length }">Trends</h2>
+      <LabInsights v-if="measurements.length" :measurements="measurements" />
       <HrvTrends :measurements="measurements">
         <template #empty-action>
-          <button class="btn-primary mt-4" @click="showPrepScreen(quickCheckProtocol)">Start Quick Check</button>
+          <button class="btn-primary mt-4 self-start" @click="showPrepScreen(quickCheckProtocol)">
+            Start Quick Check
+          </button>
         </template>
       </HrvTrends>
-    </div>
+    </section>
 
-    <div v-if="measurements.length || latestAssessment" class="space-y-3">
-      <h2 class="text-xl font-bold text-primary">Insights</h2>
-      <LabInsights
-        :measurements="measurements"
-        :latest-assessment="latestAssessment"
-        :show-empty-guidance="measurements.length > 0"
-      />
-    </div>
-
-    <!-- Section D: Recent Results -->
-    <div v-if="recentMeasurements.length" class="space-y-3">
-      <h2 class="text-xl font-bold text-primary">Recent Results</h2>
-
-      <div
-        v-for="m in recentMeasurements"
-        :key="m.id"
-        class="flex justify-between items-center p-3 rounded-xl bg-surface-inset"
-      >
-        <div>
-          <div class="text-sm font-medium text-primary">{{ formatType(m.type) }}</div>
-          <div class="text-xs text-muted">{{ formatDate(m.completedAt) }}</div>
-        </div>
-        <div class="text-right">
-          <div class="text-sm text-primary">Pulse {{ m.analysis.timeDomain.meanHR.toFixed(0) }} BPM</div>
-          <div class="text-xs text-muted">RMSSD {{ m.analysis.timeDomain.rmssd.toFixed(1) }}ms</div>
-        </div>
+    <section v-if="measurements.length" class="space-y-4">
+      <h2 ref="resultsHeadingRef" class="section-title" tabindex="-1">Recent Results</h2>
+      <div class="chart-card !py-1">
+        <button
+          v-for="measurement in shownMeasurements"
+          :key="measurement.id"
+          type="button"
+          class="choice-row"
+          data-testid="saved-result"
+          @click="openResult(measurement)"
+        >
+          <span>
+            <b>{{ measurementTypeNames[measurement.type] }}</b>
+            <span>{{ formatDate(measurement.completedAt) }}</span>
+          </span>
+          <span class="text-right tabular-nums">
+            {{ Math.round(measurement.analysis.timeDomain.meanHR) }} BPM<br />
+            RMSSD {{ measurement.analysis.timeDomain.rmssd.toFixed(1) }} ms
+          </span>
+          <FlowIcon name="chevron-right" />
+        </button>
       </div>
-    </div>
+      <button
+        v-if="shownMeasurements.length < measurements.length"
+        type="button"
+        class="btn-secondary"
+        @click="showsAllResults = true"
+      >
+        Show all {{ measurements.length }} results
+      </button>
+    </section>
+
     <p class="text-sm text-muted">
       Pulse estimates are for general wellness and personal trend tracking — not for medical diagnosis.
     </p>
@@ -639,13 +454,14 @@
 </template>
 
 <script setup lang="ts">
+import { computed, nextTick, ref, watch, onMounted, onUnmounted } from 'vue';
+import FlowIcon from './FlowIcon.vue';
 import { chartColors } from './charts/chartColors';
-import { computed, ref, watch, onMounted, onUnmounted } from 'vue';
+import { drawDot, drawLabel, drawLine, drawWash, prepareCanvas, type Point } from './charts/canvas';
 import HrTachogram from './hrv/HrTachogram.vue';
 import SignalQualityIndicator from './hrv/SignalQualityIndicator.vue';
 import HrvMetricsDashboard from './hrv/HrvMetricsDashboard.vue';
-import FrequencySpectrum from './hrv/FrequencySpectrum.vue';
-import PoincarePlot from './hrv/PoincarePlot.vue';
+import MetricRows from './hrv/MetricRows.vue';
 import ResonanceAssessment from './ResonanceAssessment.vue';
 import HrvTrends from './HrvTrends.vue';
 import LabInsights from './LabInsights.vue';
@@ -658,62 +474,57 @@ import { sensorFusionService } from '../services/sensorFusion';
 import { MeasurementSession, type MeasurementStartOutcome } from '../services/measurementSession';
 import { requestSensorPermissions, getPermissionDeniedMessage } from '../services/permissionService';
 import { BreathingConfigSchema, analyzeHRV, finalizeMeasurement, MAX_PLAUSIBLE_IBI_MS } from '@breath-in-flow/shared';
+import { oneSensorNotice, pulseSensors, type PulseSensor } from '../constants/pulseSensors';
 import { LAST_CONFIG_STORAGE_KEY } from '../constants/storageKeys';
 import { useStorage } from '../composables/useStorage';
 import { useHrvStorage, type HrvMeasurement } from '../composables/useHrvStorage';
 import { useAppLifecycle } from '../composables/useAppLifecycle';
 import { useModalIsolation } from '../composables/useModalIsolation';
+import { measurementTypeNames } from '../utils/measurementTrends';
 import type {
   AssessmentResult,
   BreathingConfig,
+  EligibilityWarning,
   HeartRateEstimate,
   HRVAnalysis,
   IBISample,
   MeasurementProtocol,
   MeasurementEligibility,
-  PoincareUnavailableReason,
   SampleProvenance,
 } from '@breath-in-flow/shared';
 
 interface Protocol {
-  id: string;
+  id: 'quick-check' | 'full-analysis' | 'morning-readiness';
   name: string;
   duration: number;
   description: string;
-  iconPath: string;
+  icon: string;
 }
 
 const quickCheckProtocol: Protocol = {
   id: 'quick-check',
   name: 'Quick Check',
   duration: 120,
-  description: 'Short pulse-variability trend with time-domain metrics when enough clean beats are detected',
-  iconPath: 'M13 3 5 14h6l-1 7 9-11h-6l1-7Z',
+  description: 'Your pulse and how much it varies',
+  icon: 'timer',
 };
 
 const protocols: Protocol[] = [
   quickCheckProtocol,
   {
-    id: 'full-analysis',
-    name: 'Full Analysis',
-    duration: 300,
-    description: 'Five-minute protocol for time, frequency, and Poincar\u00E9 metrics when the signal supports them',
-    iconPath: 'M8 3h8m-7 0v7l-5 8a2 2 0 0 0 2 3h12a2 2 0 0 0 2-3l-5-8V3m-8 12h10',
-  },
-  {
     id: 'morning-readiness',
     name: 'Morning Readiness',
     duration: 180,
-    description: 'Repeatable three-minute pulse-variability baseline for personal trend tracking',
-    iconPath:
-      'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19m0-14-1.4 1.4M6.4 17.6 5 19',
+    description: 'The same check each morning, to follow your own trend',
+    icon: 'sunrise',
   },
-];
-
-const sensorOptions = [
-  { value: 'camera' as const, label: 'Camera', badge: 'Recommended' },
-  { value: 'accelerometer' as const, label: 'Chest' },
-  { value: 'dual' as const, label: 'Both' },
+  {
+    id: 'full-analysis',
+    name: 'Full Analysis',
+    duration: 300,
+    description: 'Adds frequency bands and a Poincaré plot',
+    icon: 'chart-spline',
+  },
 ];
 
 const hrvStorage = useHrvStorage();
@@ -733,14 +544,14 @@ function startAssessment() {
 }
 
 // State
-const mode = ref<'guided' | 'freeform'>('guided');
 const isMeasuring = ref(false);
 const showResults = ref(false);
 const showAssessment = ref(false);
 const currentAnalysis = ref<HRVAnalysis | null>(null);
 const sensorQuality = ref(0);
 const elapsedSeconds = ref(0);
-const selectedSensor = ref<'camera' | 'accelerometer' | 'dual'>('camera');
+const selectedSensor = ref<PulseSensor>('camera');
+const activeSensor = computed(() => pulseSensors.find((sensor) => sensor.value === selectedSensor.value)!);
 const selectedProtocol = ref<Protocol | null>(null);
 const showPrep = ref(false);
 const prepDialogRef = ref<HTMLElement | null>(null);
@@ -755,6 +566,11 @@ const selectedCameraId = ref('');
 const useTorch = ref(true);
 const customDuration = ref(120); // seconds, adjustable in prep screen
 const collectedIBIs = ref<IBISample[]>([]);
+/** The saved result on screen. A new, unsaved result leaves this empty. */
+const openedMeasurement = ref<HrvMeasurement | null>(null);
+const isConfirmingDelete = ref(false);
+const keepResultRef = ref<HTMLElement | null>(null);
+const resultsHeadingRef = ref<HTMLElement | null>(null);
 const measurementNotes = ref('');
 const measurementSaveError = ref('');
 const isSavingMeasurement = ref(false);
@@ -763,7 +579,8 @@ const currentEligibility = ref<MeasurementEligibility | null>(null);
 const currentSampleProvenance = ref<SampleProvenance[]>([]);
 const currentAcquisitionSources = ref<Array<'ppg' | 'scg'>>([]);
 const measurements = ref<HrvMeasurement[]>([]);
-const recentMeasurements = computed(() => measurements.value.slice(0, 5));
+const showsAllResults = ref(false);
+const shownMeasurements = computed(() => (showsAllResults.value ? measurements.value : measurements.value.slice(0, 5)));
 const latestAssessment = ref<AssessmentResult | null>(null);
 interface HrDataPoint {
   /** Seconds since the capture started. */
@@ -776,7 +593,8 @@ interface HrDataPoint {
 const hrDataPoints = ref<HrDataPoint[]>([]);
 // Every sensor stamps its samples on the performance.now() timeline.
 let captureStartedAt = 0;
-const rawSignalData = ref<Array<{ time: number; value: number }>>([]);
+// Drawn from an animation loop, so changes don't need to reach the template.
+let rawSignal: { time: number; value: number }[] = [];
 const debugLog = ref<string[]>([]);
 const showDebug = ref(false);
 const debugControlsEnabled = import.meta.env.DEV && import.meta.env.MODE !== 'test';
@@ -785,6 +603,11 @@ const SETTLING_SECONDS = 5;
 const ENDING_SECONDS = 3;
 const CAPTURE_PADDING_SECONDS = SETTLING_SECONDS + ENDING_SECONDS;
 const minimumProtocolDuration = computed(() => prepProtocol.value?.duration ?? 30);
+const maximumProtocolDuration = computed(() => (prepProtocol.value?.id === 'full-analysis' ? 600 : 300));
+const durationFilled = computed(() => {
+  const shortest = minimumProtocolDuration.value;
+  return ((customDuration.value - shortest) / (maximumProtocolDuration.value - shortest)) * 100;
+});
 const captureDurationSeconds = computed(() =>
   prepProtocol.value !== null || (isMeasuring.value && selectedProtocol.value !== null)
     ? customDuration.value + CAPTURE_PADDING_SECONDS
@@ -800,10 +623,21 @@ useModalIsolation(prepDialogRef, showPrep, { onEscape: cancelPendingStart });
 useModalIsolation(measurementDialogRef, measurementDialogOpen, {
   focusKey: measurementPhaseKey,
   initialFocus: () => measurementPhaseHeadingRef.value,
-  onBack: explainHowToLeave,
+  onEscape: leaveOpenedResult,
+  onBack: () => (openedMeasurement.value ? leaveOpenedResult() : explainHowToLeave()),
 });
 useModalIsolation(assessmentDialogRef, showAssessment, {
   onBack: () => assessmentRef.value?.requestCancel(),
+});
+
+// Closing the dialog returns to the button that opened it, which can leave the reason
+// for a stopped reading off screen.
+const recoveryRef = ref<HTMLElement | null>(null);
+const needsRecovery = computed(() => showRecoveryActions.value && !showPrep.value && !measurementDialogOpen.value);
+watch(needsRecovery, async (needed) => {
+  if (!needed) return;
+  await nextTick();
+  recoveryRef.value?.querySelector('button')?.focus();
 });
 
 // Back is easy to press by accident while holding the phone still, so it points to
@@ -829,7 +663,7 @@ const signalGuidance = computed(() => {
   return 'Pulse detected — keep still';
 });
 
-const RAW_SIGNAL_MAX_POINTS = 200; // ~6-7 seconds at 30fps
+const RAW_SIGNAL_MS = 7_000;
 const DEBUG_LOG_MAX = 100;
 
 function addDebugLine(msg: string) {
@@ -894,15 +728,8 @@ async function startSensor(protocol: MeasurementProtocol): Promise<MeasurementSt
         sensorFusionService.addPPGSample(sample);
       },
       onHeartRateEstimate: recordHeartRateEstimate,
-      onRawSignal: (value: number, timestamp: number) => {
-        rawSignalData.value.push({ time: timestamp, value });
-        if (rawSignalData.value.length > RAW_SIGNAL_MAX_POINTS) {
-          rawSignalData.value.splice(0, rawSignalData.value.length - RAW_SIGNAL_MAX_POINTS);
-        }
-      },
-      onQualityChange: (q: number) => {
-        sensorQuality.value = Math.max(sensorQuality.value, q);
-      },
+      onRawSignal: addRawSignal,
+      onQualityChange: (q: number) => sensorFusionService.setSourceQuality('ppg', q),
       onError: (error: Error) => {
         measurementSession?.reportSensorError(error);
         addDebugLine(`CAMERA ERROR: ${error.message}`);
@@ -913,9 +740,7 @@ async function startSensor(protocol: MeasurementProtocol): Promise<MeasurementSt
         sensorFusionService.addSCGSample(sample);
       },
       onHeartRateEstimate: recordHeartRateEstimate,
-      onQualityChange: (q: number) => {
-        sensorQuality.value = Math.max(sensorQuality.value, q);
-      },
+      onQualityChange: (q: number) => sensorFusionService.setSourceQuality('scg', q),
       onError: (error: Error) => {
         measurementSession?.reportSensorError(error);
         addDebugLine(`MOTION ERROR: ${error.message}`);
@@ -945,12 +770,7 @@ async function startSensor(protocol: MeasurementProtocol): Promise<MeasurementSt
         );
       },
       onHeartRateEstimate: recordHeartRateEstimate,
-      onRawSignal: (value: number, timestamp: number) => {
-        rawSignalData.value.push({ time: timestamp, value });
-        if (rawSignalData.value.length > RAW_SIGNAL_MAX_POINTS) {
-          rawSignalData.value.splice(0, rawSignalData.value.length - RAW_SIGNAL_MAX_POINTS);
-        }
-      },
+      onRawSignal: addRawSignal,
       onQualityChange: (q: number) => {
         sensorQuality.value = q;
         addDebugLine(`Quality: ${(q * 100).toFixed(0)}%`);
@@ -1008,132 +828,53 @@ function recordHeartRateEstimate(estimate: HeartRateEstimate) {
   addHrDataPoint(estimate.timestamp, { hr: estimate.bpm, quality: estimate.quality, isBeat: false });
 }
 
+function addRawSignal(value: number, timestamp: number) {
+  rawSignal.push({ time: timestamp, value });
+  while (rawSignal[0].time < timestamp - RAW_SIGNAL_MS) rawSignal.shift();
+}
+
 // Raw signal canvas
 const rawSignalCanvas = ref<HTMLCanvasElement | null>(null);
 let rawSignalAnimId: number | null = null;
 
 function drawRawSignal() {
-  const canvas = rawSignalCanvas.value;
-  if (!canvas) return;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-
-  const data = rawSignalData.value;
-  const w = canvas.clientWidth;
-  const h = canvas.clientHeight;
-  canvas.width = w * (window.devicePixelRatio || 1);
-  canvas.height = h * (window.devicePixelRatio || 1);
-  ctx.scale(window.devicePixelRatio || 1, window.devicePixelRatio || 1);
-
-  ctx.clearRect(0, 0, w, h);
-
-  if (data.length < 2) {
-    ctx.fillStyle = chartColors.muted;
-    ctx.font = '11px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('Waiting for sensor data...', w / 2, h / 2);
+  const surface = prepareCanvas(rawSignalCanvas.value);
+  if (!surface) return;
+  const { ctx, width, height } = surface;
+  if (rawSignal.length < 3) {
+    drawLabel(ctx, 'Waiting for the sensor', [width / 2, height / 2]);
     return;
   }
 
-  const VISIBLE_SECONDS = 8; // Enough for ~8-10 heartbeats
-  const latestTime = data[data.length - 1].time;
-  const cutoffTime = latestTime - VISIBLE_SECONDS * 1000;
-  let startIdx = data.length - 1;
-  while (startIdx > 0 && data[startIdx - 1].time >= cutoffTime) startIdx--;
-  const visible = data.slice(startIdx);
-  if (visible.length < 3) return;
+  // A 5-point moving average hides the sensor's own noise.
+  const smoothed = rawSignal.map((_, index) => {
+    const near = rawSignal.slice(Math.max(0, index - 2), index + 3);
+    return near.reduce((sum, sample) => sum + sample.value, 0) / near.length;
+  });
+  // Scaled around the middle half of the values, so one movement can't flatten the pulse.
+  const sorted = [...smoothed].sort((a, b) => a - b);
+  const quantile = (share: number) => sorted[Math.floor(sorted.length * share)];
+  const middle = quantile(0.5);
+  const reach = 1.5 * (quantile(0.75) - quantile(0.25) || 0.01);
 
-  // Apply 5-point moving average for smoother display
-  const smoothed: number[] = [];
-  const SMOOTH_W = 5;
-  for (let i = 0; i < visible.length; i++) {
-    let sum = 0,
-      count = 0;
-    for (
-      let j = Math.max(0, i - Math.floor(SMOOTH_W / 2));
-      j <= Math.min(visible.length - 1, i + Math.floor(SMOOTH_W / 2));
-      j++
-    ) {
-      sum += visible[j].value;
-      count++;
-    }
-    smoothed.push(sum / count);
-  }
-
-  // IQR-based scale — very robust against movement spikes
-  const sortedSmooth = [...smoothed].sort((a, b) => a - b);
-  const q1 = sortedSmooth[Math.floor(sortedSmooth.length * 0.25)] ?? 0;
-  const q3 = sortedSmooth[Math.floor(sortedSmooth.length * 0.75)] ?? 0;
-  const iqr = q3 - q1 || 0.01;
-  // Show 2x IQR around the median for tight, stable scaling
-  const med = sortedSmooth[Math.floor(sortedSmooth.length * 0.5)] ?? 0;
-  const minV = med - iqr * 1.5;
-  const maxV = med + iqr * 1.5;
-  const range = maxV - minV || 0.01;
-
-  const firstTime = visible[0].time;
-  const toX = (timestamp: number) => ((timestamp - firstTime) / (latestTime - firstTime || 1)) * w;
-  const toY = (v: number) => {
-    const clamped = Math.max(minV, Math.min(maxV, v));
-    return h - ((clamped - minV) / range) * h;
+  const from = rawSignal[0].time;
+  const to = rawSignal[rawSignal.length - 1].time;
+  const x = (time: number) => ((time - from) / (to - from || 1)) * width;
+  const y = (value: number) => {
+    const offset = Math.max(-1, Math.min(1, (value - middle) / reach));
+    return 20 + (1 - offset) * 0.5 * (height - 28);
   };
+  const points = smoothed.map((value, index): Point => [x(rawSignal[index].time), y(value)]);
+  drawWash(ctx, points, height);
+  drawLine(ctx, points);
 
-  // Gradient fill under curve
-  const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
-  bgGrad.addColorStop(0, `${chartColors.sage}0f`);
-  bgGrad.addColorStop(1, 'transparent');
-  ctx.beginPath();
-  ctx.moveTo(0, h);
-  for (let i = 0; i < smoothed.length; i++) {
-    ctx.lineTo(toX(visible[i].time), toY(smoothed[i]));
+  // Newest first, so the loop ends with the oldest beat still on screen.
+  for (let i = hrDataPoints.value.length - 1; i >= 0; i--) {
+    const { time, isBeat } = hrDataPoints.value[i];
+    const beatTime = captureStartedAt + time * 1_000;
+    if (beatTime < from) break;
+    if (isBeat && beatTime <= to) drawDot(ctx, [x(beatTime), 10], chartColors.clay, 3);
   }
-  ctx.lineTo(w, h);
-  ctx.closePath();
-  ctx.fillStyle = bgGrad;
-  ctx.fill();
-
-  // Draw smoothed signal line
-  ctx.beginPath();
-  ctx.strokeStyle = chartColors.sage;
-  ctx.lineWidth = 1.5;
-  for (let i = 0; i < smoothed.length; i++) {
-    const x = toX(visible[i].time);
-    if (i === 0) ctx.moveTo(x, toY(smoothed[i]));
-    else ctx.lineTo(x, toY(smoothed[i]));
-  }
-  ctx.stroke();
-
-  if (hrDataPoints.value.length > 0) {
-    // Mark each detected beat above the waveform
-    ctx.fillStyle = `${chartColors.sand}b3`;
-    for (const beat of hrDataPoints.value) {
-      const beatTime = captureStartedAt + beat.time * 1_000;
-      if (!beat.isBeat || beatTime < firstTime || beatTime > latestTime) continue;
-      ctx.beginPath();
-      ctx.arc(toX(beatTime), 6, 3, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Show live BPM in top-right
-    const lastBeat = hrDataPoints.value[hrDataPoints.value.length - 1];
-    if (lastBeat) {
-      ctx.fillStyle = chartColors.sand;
-      ctx.font = 'bold 12px sans-serif';
-      ctx.textAlign = 'right';
-      ctx.fillText(`${lastBeat.hr.toFixed(0)} BPM`, w - 4, 14);
-    }
-  }
-
-  // Subtle center line
-  const centerY = h / 2;
-  ctx.beginPath();
-  ctx.strokeStyle = chartColors.lineSubtle;
-  ctx.lineWidth = 0.5;
-  ctx.setLineDash([3, 3]);
-  ctx.moveTo(0, centerY);
-  ctx.lineTo(w, centerY);
-  ctx.stroke();
-  ctx.setLineDash([]);
 }
 
 // Redraw raw signal at ~15fps when measuring
@@ -1246,7 +987,7 @@ async function startCapture(protocol: Protocol | null, generation: number) {
   selectedProtocol.value = protocol;
   collectedIBIs.value = [];
   hrDataPoints.value = [];
-  rawSignalData.value = [];
+  rawSignal = [];
   debugLog.value = [];
   isMeasuring.value = false;
   showResults.value = false;
@@ -1254,6 +995,7 @@ async function startCapture(protocol: Protocol | null, generation: number) {
   sensorQuality.value = 0;
   measurementNotes.value = '';
   measurementSaveError.value = '';
+  openedMeasurement.value = null;
   measurementStartTime.value = new Date();
   currentEligibility.value = null;
   currentSampleProvenance.value = [];
@@ -1271,9 +1013,7 @@ async function startCapture(protocol: Protocol | null, generation: number) {
   }
   if (outcome.degradedSources?.length) {
     addDebugLine(`Continuing without ${outcome.degradedSources.join(' and ')}`);
-    measurementNotice.value = `One sensor is unavailable. Continuing with ${
-      outcome.degradedSources.includes('scg') ? 'the camera' : 'the chest sensor'
-    } only.`;
+    measurementNotice.value = oneSensorNotice(outcome.degradedSources);
   }
   captureStartedAt = performance.now();
   isMeasuring.value = true;
@@ -1341,7 +1081,7 @@ function interruptMeasurement() {
   currentSampleProvenance.value = [];
   currentAcquisitionSources.value = [];
   hrDataPoints.value = [];
-  rawSignalData.value = [];
+  rawSignal = [];
   sensorQuality.value = 0;
   measurementNotice.value = null;
   permissionError.value = MEASUREMENT_INTERRUPTION_MESSAGE;
@@ -1383,66 +1123,139 @@ function measurementEligibilityMessage(reasons: string[]): string {
   return 'There were not enough clean detected beats for a reliable result. Reposition the sensor and try again.';
 }
 
-function eligibilityWarningMessage(warning: MeasurementEligibility['warnings'][number]): string {
-  if (warning === 'elevated-artifacts') {
-    return 'More beats than usual needed correction, so this reading is not used for trend comparisons.';
-  }
-  if (warning === 'limited-coverage') {
-    return 'The sensor covered less than 95% of the recording, so this reading is not used for trend comparisons.';
-  }
-  return 'SDNN from a short recording is shown only as a short-recording estimate.';
-}
+// Every short recording carries an SDNN warning as well. The SDNN row covers that one.
+const qualityWarningMessages: Partial<Record<EligibilityWarning, string>> = {
+  'elevated-artifacts': 'More beats than usual needed correction, so this reading is not used for trend comparisons.',
+  'limited-coverage':
+    'The sensor covered less than 95% of the recording, so this reading is not used for trend comparisons.',
+};
+const qualityWarnings = computed(() =>
+  (currentEligibility.value?.warnings ?? []).flatMap((warning) => qualityWarningMessages[warning] ?? [])
+);
 
-function poincareUnavailableMessage(reason: PoincareUnavailableReason): string {
-  if (reason === 'protocol-not-supported') {
-    return 'This protocol does not include a Poincaré plot.';
+const qualityRows = computed(() => {
+  const quality = currentEligibility.value;
+  if (!quality) return [];
+  const { coveragePercentage, maximumGapSeconds } = quality;
+  return [
+    {
+      label: 'Time covered',
+      value: coveragePercentage === undefined ? 'Not recorded' : `${coveragePercentage.toFixed(0)}%`,
+    },
+    {
+      label: 'Longest sample gap',
+      value: maximumGapSeconds === undefined ? 'Not recorded' : `${maximumGapSeconds.toFixed(1)} s`,
+    },
+    { label: 'Corrected beats', value: `${quality.artifactPercentage.toFixed(1)}%` },
+    { label: 'Average signal quality', value: `${(quality.meanQuality * 100).toFixed(0)}%` },
+  ];
+});
+
+const resultContext = computed(() => {
+  const saved = openedMeasurement.value;
+  const seconds = saved?.durationSeconds ?? currentEligibility.value?.observedDurationSeconds ?? elapsedSeconds.value;
+  return [
+    measurementTypeNames[saved?.type ?? selectedProtocol.value?.id ?? 'freeform'],
+    formatDate(saved?.completedAt ?? new Date()),
+    formatTimer(Math.round(seconds)),
+  ].join(' · ');
+});
+
+async function storeResult(measurement: HrvMeasurement): Promise<boolean> {
+  isSavingMeasurement.value = true;
+  measurementSaveError.value = '';
+  try {
+    await hrvStorage.saveMeasurement(measurement);
+    return true;
+  } catch {
+    measurementSaveError.value = 'Your measurement could not be saved. Please try again.';
+    return false;
+  } finally {
+    isSavingMeasurement.value = false;
   }
-  if (reason === 'insufficient-data' || reason === 'insufficient-beats') {
-    return 'More clean pulse intervals are needed before this plot can be calculated.';
-  }
-  if (reason === 'low-signal-quality' || reason === 'too-many-artifacts') {
-    return 'Signal quality was not stable enough for a Poincaré plot. Stay still and try again.';
-  }
-  return 'This recording did not provide a valid interval series for a Poincaré plot.';
 }
 
 async function saveResults() {
   if (!currentAnalysis.value || isSavingMeasurement.value) return;
+  const isSaved = await storeResult({
+    id: crypto.randomUUID(),
+    type: selectedProtocol.value?.id ?? 'freeform',
+    startedAt: measurementStartTime.value,
+    completedAt: new Date(),
+    durationSeconds: currentEligibility.value?.observedDurationSeconds ?? elapsedSeconds.value,
+    sensorMode: selectedSensor.value,
+    acquisitionSources: currentAcquisitionSources.value.length > 0 ? [...currentAcquisitionSources.value] : undefined,
+    analysis: currentAnalysis.value,
+    algorithmVersion: 3,
+    eligibility: currentEligibility.value ?? undefined,
+    sampleProvenance: {
+      sources: [...new Set(currentSampleProvenance.value.map((item) => item.source))],
+      detectionMethods: [...new Set(currentSampleProvenance.value.map((item) => item.method))],
+    },
+    notes: measurementNotes.value || undefined,
+  });
+  if (!isSaved) return;
+  closeResults();
+  await loadRecentResults();
+}
+
+function closeResults() {
+  measurementSaveError.value = '';
+  isConfirmingDelete.value = false;
+  openedMeasurement.value = null;
+  showResults.value = false;
+  currentAnalysis.value = null;
+}
+
+function openResult(measurement: HrvMeasurement) {
+  openedMeasurement.value = measurement;
+  currentAnalysis.value = measurement.analysis;
+  currentEligibility.value = measurement.eligibility ?? null;
+  measurementNotes.value = measurement.notes ?? '';
+  measurementSaveError.value = '';
+  showResults.value = true;
+}
+
+async function closeOpenedResult() {
+  const measurement = openedMeasurement.value;
+  if (!measurement || isSavingMeasurement.value) return;
+  const notes = measurementNotes.value || undefined;
+  if (notes !== measurement.notes) {
+    if (!(await storeResult({ ...measurement, notes }))) return;
+    await loadRecentResults();
+  }
+  closeResults();
+}
+
+/** Back and Escape step out of a saved result. A new one has to be saved or discarded. */
+function leaveOpenedResult() {
+  if (isConfirmingDelete.value) isConfirmingDelete.value = false;
+  else void closeOpenedResult();
+}
+
+async function confirmDelete() {
+  isConfirmingDelete.value = true;
+  await nextTick();
+  keepResultRef.value?.focus();
+}
+
+async function deleteOpenedResult() {
+  if (!openedMeasurement.value || isSavingMeasurement.value) return;
   isSavingMeasurement.value = true;
   measurementSaveError.value = '';
   try {
-    await hrvStorage.saveMeasurement({
-      id: crypto.randomUUID(),
-      type: (selectedProtocol.value?.id as 'quick-check' | 'full-analysis' | 'morning-readiness') ?? 'freeform',
-      startedAt: measurementStartTime.value,
-      completedAt: new Date(),
-      durationSeconds: currentEligibility.value?.observedDurationSeconds ?? elapsedSeconds.value,
-      sensorMode: selectedSensor.value,
-      acquisitionSources: currentAcquisitionSources.value.length > 0 ? [...currentAcquisitionSources.value] : undefined,
-      analysis: currentAnalysis.value,
-      algorithmVersion: 3,
-      eligibility: currentEligibility.value ?? undefined,
-      sampleProvenance: {
-        sources: [...new Set(currentSampleProvenance.value.map((item) => item.source))],
-        detectionMethods: [...new Set(currentSampleProvenance.value.map((item) => item.method))],
-      },
-      notes: measurementNotes.value || undefined,
-    });
+    await hrvStorage.deleteMeasurement(openedMeasurement.value.id);
   } catch {
-    measurementSaveError.value = 'Your measurement could not be saved. Please try again.';
+    isConfirmingDelete.value = false;
+    measurementSaveError.value = 'This result could not be deleted. Please try again.';
     return;
   } finally {
     isSavingMeasurement.value = false;
   }
-  showResults.value = false;
-  currentAnalysis.value = null;
+  closeResults();
   await loadRecentResults();
-}
-
-function discardResults() {
-  measurementSaveError.value = '';
-  showResults.value = false;
-  currentAnalysis.value = null;
+  await nextTick();
+  resultsHeadingRef.value?.focus();
 }
 
 // An assessment is saved before its practice preset, so leaving after a failed
@@ -1455,7 +1268,7 @@ function closeAssessment() {
 const assessmentNotice = ref('');
 function onAssessmentComplete(preset: BreathingConfig) {
   closeAssessment();
-  assessmentNotice.value = `Assessment saved. “${preset.name}” is ready in Presets.`;
+  assessmentNotice.value = `Assessment saved. “${preset.name}” is ready in Routines.`;
 }
 
 // Data loading
@@ -1492,17 +1305,6 @@ function formatTimer(seconds: number): string {
 function formatDate(date: Date): string {
   if (!(date instanceof Date) || isNaN(date.getTime())) return '';
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-}
-
-function formatType(type: string): string {
-  const names: Record<string, string> = {
-    'quick-check': 'Quick Check',
-    'full-analysis': 'Full Analysis',
-    'morning-readiness': 'Morning Readiness',
-    freeform: 'Freeform',
-    'assessment-trial': 'Assessment Trial',
-  };
-  return names[type] ?? type;
 }
 
 // Lifecycle

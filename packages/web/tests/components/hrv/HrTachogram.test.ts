@@ -1,147 +1,67 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount } from '@vue/test-utils';
 import HrTachogram from '@/components/hrv/HrTachogram.vue';
 
-// Mock requestAnimationFrame / cancelAnimationFrame
-beforeEach(() => {
-  vi.stubGlobal('requestAnimationFrame', (_cb: FrameRequestCallback) => {
-    // Don't actually call cb to avoid infinite loop in tests
-    return 1;
-  });
-  vi.stubGlobal('cancelAnimationFrame', vi.fn());
-});
-
 describe('HrTachogram', () => {
-  it('mounts without errors with empty data', () => {
-    const wrapper = mount(HrTachogram, {
-      props: { hrData: [] },
-    });
-    expect(wrapper.exists()).toBe(true);
-  });
+  const frames = new Map<number, FrameRequestCallback>();
+  let lastFrame = 0;
+  const drawFrame = () => {
+    const due = [...frames.values()];
+    frames.clear();
+    due.forEach((frame) => frame(0));
+  };
 
-  it('renders a canvas element', () => {
-    const wrapper = mount(HrTachogram, {
-      props: { hrData: [] },
+  beforeEach(() => {
+    frames.clear();
+    vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => {
+      frames.set(++lastFrame, frame);
+      return lastFrame;
     });
-    expect(wrapper.find('canvas').exists()).toBe(true);
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
   });
+  afterEach(() => vi.unstubAllGlobals());
 
-  it('accepts hrData prop with data points', () => {
-    const hrData = [
-      { time: 0, hr: 60, quality: 0.9 },
-      { time: 1, hr: 62, quality: 0.8 },
-      { time: 2, hr: 58, quality: 0.95 },
-    ];
-    const wrapper = mount(HrTachogram, {
-      props: { hrData },
-    });
-    expect(wrapper.exists()).toBe(true);
-  });
-
-  it('applies default duration of 60 seconds', () => {
-    const wrapper = mount(HrTachogram, {
-      props: { hrData: [] },
-    });
-    // Default duration prop should be 60
-    expect(wrapper.props('duration') ?? 60).toBe(60);
-  });
-
-  it('accepts custom duration prop', () => {
-    const wrapper = mount(HrTachogram, {
-      props: { hrData: [], duration: 30 },
-    });
-    expect(wrapper.props('duration')).toBe(30);
-  });
-
-  it('accepts breathing phases overlay props', () => {
-    const wrapper = mount(HrTachogram, {
-      props: {
-        hrData: [{ time: 0, hr: 65, quality: 0.8 }],
-        showBreathingOverlay: true,
-        breathingPhases: [{ start: 0, end: 5, type: 'inhale' }],
-      },
-    });
-    expect(wrapper.exists()).toBe(true);
-  });
-
-  it('accepts custom height prop', () => {
-    const wrapper = mount(HrTachogram, {
-      props: { hrData: [], height: 300 },
-    });
-    expect(wrapper.props('height')).toBe(300);
-  });
-
-  it('handles large datasets without crashing', () => {
-    const hrData = Array.from({ length: 300 }, (_, i) => ({
-      time: i,
-      hr: 60 + Math.sin(i * 0.1) * 10,
-      quality: 0.9,
-    }));
-    const wrapper = mount(HrTachogram, {
-      props: { hrData },
-    });
-    expect(wrapper.exists()).toBe(true);
-  });
-
-  it('handles poor quality data points', () => {
-    const hrData = [
-      { time: 0, hr: 60, quality: 0.1 },
-      { time: 1, hr: 62, quality: 0.3 },
-      { time: 2, hr: 65, quality: 0.8 },
-    ];
-    const wrapper = mount(HrTachogram, {
-      props: { hrData },
-    });
-    expect(wrapper.exists()).toBe(true);
-  });
+  const beats = (count: number, quality = 0.9) =>
+    Array.from({ length: count }, (_, i) => ({ time: 100 + i, hr: 60 + (i % 3), quality }));
 
   it('scales to the visible window so one early outlier cannot flatten the rest', () => {
-    const frames: FrameRequestCallback[] = [];
-    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
-    const steady = Array.from({ length: 30 }, (_, i) => ({
-      time: 100 + i,
-      hr: 60 + (i % 3),
-      quality: 0.9,
-    }));
     const wrapper = mount(HrTachogram, {
-      props: { hrData: [{ time: 2, hr: 150, quality: 0.2 }, ...steady], duration: 20 },
+      props: { hrData: [{ time: 2, hr: 150, quality: 0.2 }, ...beats(30)], duration: 20 },
     });
     const fillText = vi.mocked(wrapper.get('canvas').element.getContext('2d')!.fillText);
     fillText.mockClear();
+    drawFrame();
 
-    frames.forEach((frame) => frame(0));
     const bpmLabels = fillText.mock.calls.map(([text]) => Number(text)).filter(Number.isFinite);
     expect(bpmLabels).toContain(60);
     expect(Math.max(...bpmLabels)).toBeLessThan(75);
+    expect(wrapper.get('[data-testid="current-pulse"]').text()).toBe('62 BPM');
   });
 
-  it('coalesces redraws instead of running a continuous animation loop', async () => {
-    const callbacks: FrameRequestCallback[] = [];
-    const requestAnimationFrameMock = vi.fn((cb: FrameRequestCallback) => {
-      callbacks.push(cb);
-      return callbacks.length;
-    });
-    vi.stubGlobal('requestAnimationFrame', requestAnimationFrameMock);
-    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  it('dots the line where the signal was weak and explains why', async () => {
+    const wrapper = mount(HrTachogram, { props: { hrData: beats(5) } });
+    const ctx = wrapper.get('canvas').element.getContext('2d')!;
+    const dashes = () =>
+      vi.mocked(ctx.setLineDash).mock.calls.filter(([dash]) => [...dash].length > 0);
+    vi.mocked(ctx.setLineDash).mockClear();
+    drawFrame();
+    expect(dashes()).toHaveLength(0);
+    expect(wrapper.text()).not.toContain('weak');
 
-    const wrapper = mount(HrTachogram, {
-      props: {
-        hrData: [{ time: 0, hr: 60, quality: 0.9 }],
-      },
-    });
+    await wrapper.setProps({ hrData: [...beats(5), { time: 105, hr: 61, quality: 0.1 }] });
+    drawFrame();
+    expect(dashes()).toHaveLength(1);
+    expect(wrapper.text()).toContain('Dotted where the signal was weak.');
+  });
 
-    expect(requestAnimationFrameMock).toHaveBeenCalledTimes(1);
-    callbacks.shift()?.(0);
-    expect(requestAnimationFrameMock).toHaveBeenCalledTimes(1);
+  it('redraws once per frame instead of running a continuous animation loop', async () => {
+    const wrapper = mount(HrTachogram, { props: { hrData: [] } });
+    expect(wrapper.find('[data-testid="current-pulse"]').exists()).toBe(false);
+    drawFrame();
+    expect(frames.size).toBe(0);
 
-    await wrapper.setProps({
-      hrData: [
-        { time: 0, hr: 60, quality: 0.9 },
-        { time: 1, hr: 62, quality: 0.9 },
-      ],
-    });
-
-    expect(requestAnimationFrameMock).toHaveBeenCalledTimes(2);
-    wrapper.unmount();
+    await wrapper.setProps({ hrData: beats(2) });
+    await wrapper.setProps({ hrData: beats(3) });
+    expect(frames.size).toBe(1);
   });
 });

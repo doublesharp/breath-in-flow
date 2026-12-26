@@ -112,13 +112,25 @@ function makeMeasurement(
   };
 }
 
+const frequencyEligibility = {
+  ...makeMeasurement().eligibility!,
+  availableMetrics: [
+    'average-pulse',
+    'rmssd',
+    'pnn50',
+    'sdnn',
+    'frequency-domain',
+    'poincare',
+  ] as NonNullable<HrvMeasurement['eligibility']>['availableMetrics'],
+};
+
 describe('HrvTrends', () => {
-  it('labels phone measurements as average pulse rate rather than resting heart rate', () => {
+  it('labels phone measurements as average pulse rather than resting heart rate', () => {
     const wrapper = mount(HrvTrends, {
       props: { measurements: [makeMeasurement()] },
     });
 
-    expect(wrapper.text()).toContain('Average Pulse Rate');
+    expect(wrapper.text()).toContain('Average pulse');
     expect(wrapper.text()).not.toContain('Resting Heart Rate');
   });
 
@@ -129,7 +141,7 @@ describe('HrvTrends', () => {
     expect(wrapper.get('[data-testid="trends-empty"]').text()).toContain('2-minute Quick Check');
     expect(wrapper.text()).toContain('Repeat it under similar conditions');
     expect(wrapper.findAll('canvas')).toHaveLength(0);
-    expect(wrapper.find('[data-testid="range-btn-7d"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="range-btn-7"]').exists()).toBe(false);
 
     await wrapper.setProps({ measurements: [makeMeasurement()] });
     await flushPromises();
@@ -140,42 +152,37 @@ describe('HrvTrends', () => {
     expect(context?.fillText).toHaveBeenCalled();
   });
 
-  it('renders with sample measurement data', () => {
-    const measurements = [
-      makeMeasurement({ daysAgo: 5 }),
-      makeMeasurement({ daysAgo: 3 }),
-      makeMeasurement({ daysAgo: 1 }),
-    ];
-    const wrapper = mount(HrvTrends, {
-      props: { measurements },
-    });
-    expect(wrapper.exists()).toBe(true);
-  });
-
-  it('renders time range buttons', () => {
+  it('offers four ranges and marks the one in use', () => {
     const wrapper = mount(HrvTrends, {
       props: { measurements: [makeMeasurement()] },
     });
-    const selector = wrapper.find('[data-testid="time-range-selector"]');
-    expect(selector.exists()).toBe(true);
-
-    const buttons = selector.findAll('button');
-    expect(buttons.length).toBe(4);
-    expect(buttons[0].text()).toBe('7d');
-    expect(buttons[1].text()).toBe('30d');
-    expect(buttons[2].text()).toBe('90d');
-    expect(buttons[3].text()).toBe('All');
+    const buttons = wrapper.get('[data-testid="time-range-selector"]').findAll('button');
+    expect(buttons.map((button) => button.text())).toEqual(['7 days', '30 days', '90 days', 'All']);
+    expect(buttons.map((button) => button.attributes('aria-pressed'))).toEqual([
+      'false',
+      'true',
+      'false',
+      'false',
+    ]);
   });
 
-  it('creates canvas elements for each chart type', () => {
-    const measurements = [makeMeasurement({ daysAgo: 2 }), makeMeasurement({ daysAgo: 1 })];
-    const wrapper = mount(HrvTrends, {
-      props: { measurements },
-    });
+  it('adds a chart only once there is a reading for it', async () => {
+    const chartIds = () =>
+      wrapper
+        .findAll('[data-testid$="-chart-container"]')
+        .map((chart) => chart.attributes('data-testid')!.replace('-chart-container', ''));
+    const quickCheck = makeMeasurement({ daysAgo: 1 });
+    const wrapper = mount(HrvTrends, { props: { measurements: [quickCheck] } });
+    expect(chartIds()).toEqual(['rmssd', 'hr']);
 
-    expect(wrapper.find('[data-testid="rmssd-canvas"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="lf-power-canvas"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="hr-canvas"]').exists()).toBe(true);
+    await wrapper.setProps({
+      measurements: [
+        quickCheck,
+        makeMeasurement({ type: 'full-analysis', daysAgo: 2, eligibility: frequencyEligibility }),
+        makeMeasurement({ type: 'morning-readiness', daysAgo: 3 }),
+      ],
+    });
+    expect(chartIds()).toEqual(['rmssd', 'hr', 'readiness', 'lf-power']);
   });
 
   it('provides screen-reader-accessible date, value, and metric data for every trend canvas', () => {
@@ -184,23 +191,13 @@ describe('HrvTrends', () => {
       type: 'full-analysis',
       startedAt: new Date('2026-07-18T11:55:00.000Z'),
       completedAt: new Date('2026-07-18T12:00:00.000Z'),
-      eligibility: {
-        ...makeMeasurement().eligibility!,
-        availableMetrics: [
-          'average-pulse',
-          'rmssd',
-          'pnn50',
-          'sdnn',
-          'frequency-domain',
-          'poincare',
-        ],
-      },
+      eligibility: frequencyEligibility,
     });
     const morningReadiness = makeMeasurement({
       id: 'morning-readiness',
       type: 'morning-readiness',
-      startedAt: new Date('2026-07-19T11:55:00.000Z'),
-      completedAt: new Date('2026-07-19T12:00:00.000Z'),
+      startedAt: new Date('2026-07-17T11:55:00.000Z'),
+      completedAt: new Date('2026-07-17T12:00:00.000Z'),
     });
     const wrapper = mount(HrvTrends, {
       props: { measurements: [fullAnalysis, morningReadiness], days: 0 },
@@ -211,28 +208,28 @@ describe('HrvTrends', () => {
         canvasTestId: 'rmssd-canvas',
         tableId: 'rmssd-trend-data',
         metric: 'RMSSD (ms)',
-        date: '2026-07-19',
+        date: '2026-07-18',
         value: '35 ms',
       },
       {
         canvasTestId: 'lf-power-canvas',
         tableId: 'lf-power-trend-data',
-        metric: 'Normalized LF power (%)',
+        metric: 'LF share (%)',
         date: '2026-07-18',
-        value: '60.0%',
+        value: '60.0 %',
       },
       {
         canvasTestId: 'hr-canvas',
         tableId: 'hr-trend-data',
-        metric: 'Average pulse rate (BPM)',
-        date: '2026-07-19',
+        metric: 'Average pulse (BPM)',
+        date: '2026-07-18',
         value: '67 BPM',
       },
       {
         canvasTestId: 'readiness-canvas',
         tableId: 'readiness-trend-data',
-        metric: 'Morning protocol RMSSD (ms)',
-        date: '2026-07-19',
+        metric: 'Morning Readiness RMSSD (ms)',
+        date: '2026-07-17',
         value: '35 ms',
       },
     ];
@@ -317,7 +314,7 @@ describe('HrvTrends', () => {
       .get<HTMLCanvasElement>('[data-testid="rmssd-canvas"]')
       .element.getContext('2d')!;
     const calls = vi.mocked(context.fillText).mock.calls.filter(([text]) => text.includes('/'));
-    // The mocked context is shared by all three charts, which draw the same dates.
+    // The mocked context is shared by both charts, which draw the same dates.
     const positions = [...new Set(calls.map(([, x]) => Math.round(x)))];
     expect(positions.length).toBeGreaterThan(2);
     for (let i = 1; i < positions.length; i++) {
@@ -344,48 +341,97 @@ describe('HrvTrends', () => {
     });
     await flushPromises();
     const charts = wrapper.findAll('[data-testid$="chart-container"]');
-    expect(charts).toHaveLength(3);
+    expect(charts).toHaveLength(2);
     for (const chart of charts) {
-      expect(chart.text().match(/No data in selected range/g)).toHaveLength(1);
+      expect(chart.text().match(/No readings in this range/g)).toHaveLength(1);
     }
     const context = wrapper.get('canvas').element.getContext('2d');
-    expect(context?.clearRect).toHaveBeenCalled();
     expect(context?.fillText).not.toHaveBeenCalled();
   });
 
-  it('switching time range filters data', async () => {
-    const measurements = [makeMeasurement({ daysAgo: 5 }), makeMeasurement({ daysAgo: 60 })];
-    const wrapper = mount(HrvTrends, {
-      props: { measurements },
-    });
+  it('counts only the readings in the chosen range', async () => {
+    const measurements = [
+      makeMeasurement({ daysAgo: 5 }),
+      makeMeasurement({ daysAgo: 20 }),
+      makeMeasurement({ daysAgo: 60 }),
+    ];
+    const wrapper = mount(HrvTrends, { props: { measurements } });
+    const count = () => wrapper.get('[data-testid="rmssd-comparable-count"]').text();
+    expect(count()).toBe('2 Quick Check readings');
 
-    // Click "7d" button
-    const sevenDayBtn = wrapper.find('[data-testid="range-btn-7d"]');
-    await sevenDayBtn.trigger('click');
-
-    // In 7d view, 60-day-old measurement is filtered out
-    // The charts should still render without crashing
-    expect(wrapper.exists()).toBe(true);
+    await wrapper.get('[data-testid="range-btn-7"]').trigger('click');
+    expect(count()).toBe('1 Quick Check reading');
+    await wrapper.get('[data-testid="range-btn-0"]').trigger('click');
+    expect(count()).toBe('3 Quick Check readings');
   });
 
-  it('shows morning readiness chart when morning-readiness measurements exist', () => {
-    const measurements = [
+  it('shows the reading under the finger, and keeps it up after the finger lifts', async () => {
+    const reading = (daysAgo: number, rmssd: number) => {
+      const measurement = makeMeasurement({ daysAgo });
+      measurement.analysis.timeDomain.rmssd = rmssd;
+      return measurement;
+    };
+    const wrapper = mount(HrvTrends, {
+      props: { measurements: [reading(1, 52), reading(6, 41), reading(3, 47)] },
+    });
+    await flushPromises();
+    const chart = wrapper.get('[data-testid="rmssd-chart-container"]');
+    const readout = () => wrapper.get('[data-testid="rmssd-readout"]').text();
+    expect(readout()).toBe('52 ms');
+    expect(chart.text()).toContain('Latest');
+
+    // happy-dom takes no pointer position, so set it on the event.
+    const point = (type: string, offsetX: number, pointerType: string) => {
+      const event = new Event(type);
+      Object.assign(event, { offsetX, pointerType });
+      chart.get('canvas').element.dispatchEvent(event);
+      return wrapper.vm.$nextTick();
+    };
+    await point('pointerdown', 40, 'touch');
+    expect(readout()).toBe('41 ms');
+    expect(chart.text()).not.toContain('Latest');
+    await point('pointerleave', 0, 'touch');
+    expect(readout()).toBe('41 ms');
+
+    await point('pointermove', 5_000, 'mouse');
+    expect(readout()).toBe('52 ms');
+    await point('pointermove', 40, 'mouse');
+    await point('pointerleave', 0, 'mouse');
+    expect(readout()).toBe('52 ms');
+    expect(chart.text()).toContain('Latest');
+
+    await point('pointerdown', 40, 'touch');
+    await wrapper.get('[data-testid="range-btn-90"]').trigger('click');
+    expect(readout()).toBe('52 ms');
+  });
+
+  it('adds an average line and its legend after seven readings', async () => {
+    const measurements = Array.from({ length: 6 }, (_, day) => makeMeasurement({ daysAgo: day }));
+    const wrapper = mount(HrvTrends, { props: { measurements } });
+    const chart = wrapper.get('[data-testid="rmssd-chart-container"]');
+    expect(chart.text()).not.toContain('Average of the last');
+
+    await wrapper.setProps({ measurements: [...measurements, makeMeasurement({ daysAgo: 6 })] });
+    expect(chart.text()).toContain('Average of the last 7 readings');
+  });
+
+  it('gives morning readings their own chart unless the first chart already shows them', async () => {
+    const morning = [
+      makeMeasurement({ type: 'morning-readiness', daysAgo: 3 }),
       makeMeasurement({ type: 'morning-readiness', daysAgo: 2 }),
-      makeMeasurement({ type: 'morning-readiness', daysAgo: 1 }),
     ];
     const wrapper = mount(HrvTrends, {
-      props: { measurements },
+      props: { measurements: [...morning, makeMeasurement({ daysAgo: 1 })] },
     });
-    expect(wrapper.find('[data-testid="readiness-chart-container"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="readiness-canvas"]').exists()).toBe(true);
-  });
+    expect(wrapper.get('[data-testid="readiness-comparable-count"]').text()).toBe(
+      '2 Morning Readiness readings'
+    );
 
-  it('does not show morning readiness chart with no morning-readiness measurements', () => {
-    const measurements = [makeMeasurement({ daysAgo: 1 })];
-    const wrapper = mount(HrvTrends, {
-      props: { measurements },
-    });
+    await wrapper.setProps({ measurements: morning });
     expect(wrapper.find('[data-testid="readiness-chart-container"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="rmssd-comparable-count"]').text()).toBe(
+      '2 Morning Readiness readings'
+    );
   });
 
   it('uses within-person comparison guidance without generic targets or recovery claims', () => {
@@ -406,17 +452,6 @@ describe('HrvTrends', () => {
   });
 
   it('keeps independent LF and morning series when a newer quick check exists', () => {
-    const frequencyEligibility = {
-      ...makeMeasurement().eligibility!,
-      availableMetrics: [
-        'average-pulse',
-        'rmssd',
-        'pnn50',
-        'sdnn',
-        'frequency-domain',
-        'poincare',
-      ] as NonNullable<HrvMeasurement['eligibility']>['availableMetrics'],
-    };
     const measurements = [
       makeMeasurement({ type: 'full-analysis', daysAgo: 5, eligibility: frequencyEligibility }),
       makeMeasurement({ type: 'full-analysis', daysAgo: 4, eligibility: frequencyEligibility }),
@@ -427,25 +462,18 @@ describe('HrvTrends', () => {
 
     const wrapper = mount(HrvTrends, { props: { measurements, days: 0 } });
 
-    expect(wrapper.get('[data-testid="lf-comparable-count"]').text()).toContain('2 comparable');
-    expect(wrapper.get('[data-testid="morning-comparable-count"]').text()).toContain(
-      '2 comparable'
+    expect(wrapper.get('[data-testid="rmssd-comparable-count"]').text()).toBe(
+      '1 Quick Check reading'
     );
-    expect(wrapper.find('[data-testid="readiness-chart-container"]').exists()).toBe(true);
+    expect(wrapper.get('[data-testid="lf-power-comparable-count"]').text()).toBe(
+      '2 Full Analysis readings'
+    );
+    expect(wrapper.get('[data-testid="readiness-comparable-count"]').text()).toBe(
+      '2 Morning Readiness readings'
+    );
   });
 
-  it('isolates RMSSD and Normalized LF by algorithmVersion while keeping average pulse continuous', () => {
-    const frequencyEligibility = {
-      ...makeMeasurement().eligibility!,
-      availableMetrics: [
-        'average-pulse',
-        'rmssd',
-        'pnn50',
-        'sdnn',
-        'frequency-domain',
-        'poincare',
-      ] as NonNullable<HrvMeasurement['eligibility']>['availableMetrics'],
-    };
+  it('isolates RMSSD and LF share by algorithmVersion while keeping average pulse continuous', () => {
     const measurements = [
       makeMeasurement({
         id: 'v2-older',
@@ -472,15 +500,11 @@ describe('HrvTrends', () => {
 
     const wrapper = mount(HrvTrends, { props: { measurements, days: 30 } });
 
-    expect(wrapper.get('[data-testid="rmssd-chart-container"]').text()).toContain(
-      '1 comparable readings'
-    );
-    expect(wrapper.get('[data-testid="lf-comparable-count"]').text()).toContain(
-      '1 comparable readings'
-    );
-    expect(wrapper.get('[data-testid="hr-chart-container"]').text()).toContain(
-      '3 comparable readings'
-    );
+    const count = (chart: string) =>
+      wrapper.get(`[data-testid="${chart}-comparable-count"]`).text();
+    expect(count('rmssd')).toBe('1 Full Analysis reading');
+    expect(count('lf-power')).toBe('1 Full Analysis reading');
+    expect(count('hr')).toBe('3 Full Analysis readings');
     expect(wrapper.get('[data-testid="comparison-guidance"]').text()).toBe(
       'Compare readings collected with the same protocol, duration, sensor, and conditions.'
     );
@@ -500,10 +524,10 @@ describe('HrvTrends', () => {
     const wrapper = mount(HrvTrends, { props: { measurements, days: 30 } });
     expect(wrapper.find('[data-testid="algorithm-version-notice"]').exists()).toBe(true);
 
-    await wrapper.get('[data-testid="range-btn-7d"]').trigger('click');
+    await wrapper.get('[data-testid="range-btn-7"]').trigger('click');
     expect(wrapper.find('[data-testid="algorithm-version-notice"]').exists()).toBe(false);
 
-    await wrapper.get('[data-testid="range-btn-All"]').trigger('click');
+    await wrapper.get('[data-testid="range-btn-0"]').trigger('click');
     expect(wrapper.find('[data-testid="algorithm-version-notice"]').exists()).toBe(true);
   });
 
@@ -531,8 +555,8 @@ describe('HrvTrends', () => {
 
     const wrapper = mount(HrvTrends, { props: { measurements, days: 30 } });
 
-    expect(wrapper.get('[data-testid="morning-comparable-count"]').text()).toContain(
-      '1 comparable readings'
+    expect(wrapper.get('[data-testid="readiness-comparable-count"]').text()).toBe(
+      '1 Morning Readiness reading'
     );
     expect(wrapper.find('[data-testid="algorithm-version-notice"]').exists()).toBe(true);
   });

@@ -1,6 +1,7 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import HelpSystem from '../../src/components/HelpSystem.vue';
+import { pulseSensors } from '../../src/constants/pulseSensors';
 
 enableAutoUnmount(afterEach);
 
@@ -114,7 +115,13 @@ describe('HelpSystem.vue', () => {
     await wrapper.vm.$nextTick();
 
     expect(document.body.textContent?.toLowerCase()).toContain('pulse variability');
-    expect(document.body.textContent).toContain('Chest Motion');
+    const sensorCard = Array.from(document.body.querySelectorAll('.help-card')).find((card) =>
+      card.textContent?.includes('Sensor choices')
+    )!;
+    // Help uses the names people see on the Pulse tab.
+    expect(
+      Array.from(sensorCard.querySelectorAll('strong')).map((name) => name.textContent)
+    ).toEqual(pulseSensors.map(({ label }) => `${label}:`));
     expect(document.body.textContent).toContain('pulse-rate variability (PRV)');
     expect(document.body.textContent).not.toMatch(/\b(?:experimental|beta)\b/i);
     expect(document.body.textContent).toContain('five minutes');

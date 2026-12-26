@@ -1,301 +1,74 @@
 import { describe, it, expect } from 'vitest';
 import { mount } from '@vue/test-utils';
 import HrvMetricsDashboard from '@/components/hrv/HrvMetricsDashboard.vue';
-import type { HRVAnalysis } from '@breath-in-flow/shared';
-
-const sampleAnalysis: HRVAnalysis = {
-  timeDomain: {
-    meanRR: 1141,
-    sdnn: 76.05,
-    rmssd: 127.38,
-    pnn50: 80,
-    meanHR: 53,
-    minHR: 48,
-    maxHR: 67,
-    hrRange: 19,
-  },
-  frequencyDomain: {
-    available: true,
-    value: {
-      lfPowerNorm: 7.66,
-      hfPowerNorm: 92.34,
-      lfHfRatio: 0.083,
-      lfPeak: 0.148,
-      hfPeak: 0.332,
-      spectrum: [
-        { frequency: 0.05, power: 1.25 },
-        { frequency: 0.148, power: 7.66 },
-        { frequency: 0.332, power: 92.34 },
-      ],
-    },
-  },
-  poincare: { available: true, value: { points: [] } },
-  resonance: {
-    available: true,
-    value: {
-      peakToTroughAmplitude: 19.2,
-      waveformSmoothness: 0.82,
-      phaseSynchrony: 0.75,
-      lfPeakCount: 1,
-      lfPeakAmplitude: 7.66,
-    },
-  },
-  quality: {
-    totalSamples: 240,
-    artifactsDetected: 3,
-    artifactPercentage: 1.25,
-    meanSignalQuality: 0.92,
-  },
-  raw: {
-    rrIntervals: [850, 870, 830, 860, 880, 820],
-    timestamps: [0, 850, 1720, 2550, 3410, 4290],
-    instantaneousHR: [70.6, 69.0, 72.3, 69.8, 68.2, 73.2],
-  },
-};
+import type {
+  FrequencyDomainUnavailableReason,
+  HRVAnalysis,
+  PoincareUnavailableReason,
+} from '@breath-in-flow/shared';
+import { sampleAnalysis } from './fixtures';
 
 describe('HrvMetricsDashboard', () => {
-  it('mounts without errors when analysis is null', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: null },
-    });
-    expect(wrapper.exists()).toBe(true);
-  });
+  const show = (changes: Partial<HRVAnalysis> = {}) =>
+    mount(HrvMetricsDashboard, { props: { analysis: { ...sampleAnalysis, ...changes } } });
 
-  it('shows empty state when analysis is null', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: null },
-    });
-    expect(wrapper.text()).toContain('No pulse variability analysis data');
+  it('shows every time-domain result with its unit', () => {
+    const wrapper = show();
+    const value = (label: string) => wrapper.get(`[data-label="${label}"] dd`).text();
+    expect(value('Average pulse')).toBe('53 BPM');
+    expect(value('RMSSD')).toBe('127.4 ms');
+    expect(value('Pulse range')).toBe('48–67 BPM');
+    expect(value('SDNN')).toBe('76.0 ms');
+    expect(value('pNN50')).toBe('80.0%');
+    expect(value('Mean interval')).toBe('1141 ms');
+    expect(wrapper.text()).toContain('change from beat to beat');
     expect(wrapper.text()).not.toContain('HRV');
   });
 
-  it('renders with analysis data', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: sampleAnalysis },
+  it('shows the share of each frequency band without absolute power', () => {
+    const wrapper = show();
+    const bands = wrapper.get('[data-testid="frequency-section"]');
+    expect(bands.get('[data-label="LF share"] dd').text()).toBe('7.7%');
+    expect(bands.get('[data-label="HF share"] dd').text()).toBe('92.3%');
+    expect(bands.get('[data-label="LF/HF ratio"] dd').text()).toBe('0.08');
+    expect(bands.text()).not.toContain('ms²');
+    expect(wrapper.find('[data-testid="poincare-section"] canvas').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="short-protocol-note"]').exists()).toBe(false);
+  });
+
+  it('says what Full Analysis adds instead of listing results a short reading never has', () => {
+    const wrapper = show({
+      frequencyDomain: { available: false, reason: 'protocol-not-supported' },
+      poincare: { available: false, reason: 'protocol-not-supported' },
     });
-    expect(wrapper.exists()).toBe(true);
+    expect(wrapper.get('[data-testid="short-protocol-note"]').text()).toContain('Full Analysis');
+    expect(wrapper.find('[data-testid="frequency-section"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="poincare-section"]').exists()).toBe(false);
   });
 
-  it('displays Pulse Rate section header', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: sampleAnalysis },
-    });
-    expect(wrapper.text()).toContain('Pulse Rate');
+  it.each<[FrequencyDomainUnavailableReason, string]>([
+    ['no-variability', 'enough beat-to-beat variation'],
+    ['invalid-series', 'valid continuous series'],
+    ['insufficient-beats', 'More clean detected beats'],
+    ['too-many-artifacts', 'Signal quality was not stable enough'],
+    ['insufficient-data', 'A longer clean recording'],
+  ])('explains frequency results missing because of %s', (reason, message) => {
+    const section = show({ frequencyDomain: { available: false, reason } }).get(
+      '[data-testid="frequency-section"]'
+    );
+    expect(section.text()).toContain(message);
+    expect(section.find('canvas').exists()).toBe(false);
   });
 
-  it('uses pulse-variability-accurate copy for time-domain metrics', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: sampleAnalysis },
-    });
-    expect(wrapper.text()).toContain('Pulse Variability Metrics');
-    expect(wrapper.text()).not.toContain('Time-Domain HRV');
-  });
-
-  it('displays Frequency-Domain section header', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: sampleAnalysis },
-    });
-    expect(wrapper.text()).toContain('Frequency-Domain');
-  });
-
-  it('labels resonance values as an estimated breathing response', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: sampleAnalysis },
-    });
-    expect(wrapper.text()).toContain('Estimated Breathing Response');
-  });
-
-  it('displays MIN PULSE card', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: sampleAnalysis },
-    });
-    expect(wrapper.text()).toContain('MIN PULSE');
-  });
-
-  it('displays MAX PULSE card', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: sampleAnalysis },
-    });
-    expect(wrapper.text()).toContain('MAX PULSE');
-  });
-
-  it('displays AVG PULSE card', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: sampleAnalysis },
-    });
-    expect(wrapper.text()).toContain('AVG PULSE');
-  });
-
-  it('displays RMSSD card', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: sampleAnalysis },
-    });
-    expect(wrapper.text()).toContain('RMSSD');
-  });
-
-  it('displays SDNN card', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: sampleAnalysis },
-    });
-    expect(wrapper.text()).toContain('SDNN');
-  });
-
-  it('displays pNN50 card', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: sampleAnalysis },
-    });
-    expect(wrapper.text()).toContain('pNN50');
-  });
-
-  it('displays MEAN RR card', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: sampleAnalysis },
-    });
-    expect(wrapper.text()).toContain('MEAN RR');
-  });
-
-  it('displays normalized LF power card', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: sampleAnalysis },
-    });
-    expect(wrapper.text()).toContain('LF NORM');
-  });
-
-  it('displays normalized HF power card', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: sampleAnalysis },
-    });
-    expect(wrapper.text()).toContain('HF NORM');
-  });
-
-  it('does not display absolute power cards', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: sampleAnalysis },
-    });
-    expect(wrapper.text()).not.toContain('TOTAL PWR');
-    expect(wrapper.text()).not.toContain('LF POWER');
-    expect(wrapper.text()).not.toContain('HF POWER');
-  });
-
-  it('displays LF/HF ratio card', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: sampleAnalysis },
-    });
-    expect(wrapper.text()).toContain('LF/HF');
-  });
-
-  it('displays LF PEAK card', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: sampleAnalysis },
-    });
-    expect(wrapper.text()).toContain('LF PEAK');
-  });
-
-  it('displays HF PEAK card', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: sampleAnalysis },
-    });
-    expect(wrapper.text()).toContain('HF PEAK');
-  });
-
-  it('displays AMPLITUDE card', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: sampleAnalysis },
-    });
-    expect(wrapper.text()).toContain('AMPLITUDE');
-  });
-
-  it('displays SMOOTHNESS card', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: sampleAnalysis },
-    });
-    expect(wrapper.text()).toContain('SMOOTHNESS');
-  });
-
-  it('displays PHASE SYNC card', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: sampleAnalysis },
-    });
-    expect(wrapper.text()).toContain('PHASE SYNC');
-  });
-
-  it('displays correct minHR value', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: sampleAnalysis },
-    });
-    expect(wrapper.text()).toContain('48');
-  });
-
-  it('displays correct RMSSD value', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: sampleAnalysis },
-    });
-    const rmssdCard = wrapper.find('[data-label="RMSSD"]');
-    expect(rmssdCard.find('[data-part="value"]').text()).toBe('127.4');
-    expect(rmssdCard.find('[data-part="unit"]').text()).toBe('ms');
-  });
-
-  it('accepts compact prop without crashing', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: sampleAnalysis, compact: true },
-    });
-    expect(wrapper.exists()).toBe(true);
-  });
-
-  it('compact mode still shows all sections', () => {
-    const wrapper = mount(HrvMetricsDashboard, {
-      props: { analysis: sampleAnalysis, compact: true },
-    });
-    expect(wrapper.text()).toContain('Pulse Rate');
-    expect(wrapper.text()).toContain('Estimated Breathing Response');
-  });
-
-  it('explains when frequency metrics are unavailable instead of showing zero cards', () => {
-    const analysis: HRVAnalysis = {
-      ...sampleAnalysis,
-      frequencyDomain: {
-        available: false,
-        reason: 'no-variability' as const,
-      },
-    };
-
-    const wrapper = mount(HrvMetricsDashboard, { props: { analysis } });
-
-    expect(wrapper.text()).toContain('Frequency metrics unavailable');
-    expect(wrapper.text()).toContain('enough beat-to-beat variation');
-    expect(wrapper.text()).not.toContain('LF NORM');
-    expect(wrapper.text()).not.toContain('LF PEAK');
-  });
-
-  it('explains when resonance metrics lack breathing-rate context', () => {
-    const analysis: HRVAnalysis = {
-      ...sampleAnalysis,
-      resonance: {
-        available: false,
-        reason: 'missing-breathing-rate' as const,
-      },
-    };
-
-    const wrapper = mount(HrvMetricsDashboard, { props: { analysis } });
-
-    expect(wrapper.text()).toContain('Resonance metrics unavailable');
-    expect(wrapper.text()).toContain('paced breathing rate');
-    expect(wrapper.text()).not.toContain('AMPLITUDE');
-  });
-
-  it('explains when resonance metrics lack spectral variability', () => {
-    const analysis: HRVAnalysis = {
-      ...sampleAnalysis,
-      resonance: {
-        available: false,
-        reason: 'no-variability' as const,
-      },
-    };
-
-    const wrapper = mount(HrvMetricsDashboard, { props: { analysis } });
-
-    expect(wrapper.text()).toContain('Resonance metrics unavailable');
-    expect(wrapper.text()).toContain('enough pulse-to-pulse variation');
-    expect(wrapper.text()).not.toContain('SMOOTHNESS');
+  it.each<[PoincareUnavailableReason, string]>([
+    ['insufficient-data', 'More clean pulse intervals are needed'],
+    ['low-signal-quality', 'Signal quality was not stable enough'],
+    ['sensor-error', 'did not provide a valid interval series'],
+  ])('explains a Poincaré plot missing because of %s', (reason, message) => {
+    const section = show({ poincare: { available: false, reason } }).get(
+      '[data-testid="poincare-section"]'
+    );
+    expect(section.text()).toContain(message);
+    expect(section.find('canvas').exists()).toBe(false);
   });
 });

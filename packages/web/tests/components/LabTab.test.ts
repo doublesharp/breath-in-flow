@@ -87,6 +87,7 @@ vi.mock('@/services/sensorFusion', () => ({
     setCallbacks: vi.fn(),
     addPPGSample: vi.fn(),
     addSCGSample: vi.fn(),
+    setSourceQuality: vi.fn(),
     getQuality: vi.fn(() => 0),
   },
 }));
@@ -123,6 +124,14 @@ function analysisWithPoincareUnavailable(reason: PoincareUnavailableReason): HRV
     },
   };
 }
+
+// Drawn on canvases, or covered by their own suites.
+const chartStubs = {
+  HrTachogram: true,
+  SignalQualityIndicator: true,
+  HrvMetricsDashboard: true,
+  ResonanceAssessment: true,
+};
 
 function clickBodyButton(label: string) {
   Array.from(document.body.querySelectorAll('button'))
@@ -177,29 +186,24 @@ describe('LabTab.vue', () => {
     expect(hrvStorageMock.initialize.mock.invocationCallOrder[0]).toBeLessThan(
       hrvStorageMock.getLatestAssessment.mock.invocationCallOrder[0]
     );
-    expect(wrapper.text()).toContain('5.5 BPM');
+    expect(wrapper.text()).toContain('5.5 breaths/min');
   });
 
-  it('renders guided protocols by default', () => {
-    const wrapper = shallowMount(LabTab, {
-      global: {
-        stubs: {
-          HrTachogram: true,
-          SignalQualityIndicator: true,
-          HrvMetricsDashboard: true,
-          FrequencySpectrum: true,
-          PoincarePlot: true,
-          ResonanceAssessment: true,
-        },
-      },
-    });
-
-    expect(wrapper.text()).toContain('Quick Check');
-    expect(wrapper.text()).toContain('Full Analysis');
-    expect(wrapper.text()).toContain('Morning Readiness');
-    expect(
-      wrapper.find('[data-testid="protocol-description-quick-check"]').classes()
-    ).not.toContain('truncate');
+  it('lists every reading with how long it takes', () => {
+    const wrapper = shallowMount(LabTab);
+    const readings = wrapper.findAll('[data-testid^="protocol-"].choice-row');
+    expect(readings.map((reading) => reading.get('b').text())).toEqual([
+      'Quick Check',
+      'Morning Readiness',
+      'Full Analysis',
+      'Freeform',
+    ]);
+    expect(readings.map((reading) => reading.get('span + span').text())).toEqual([
+      '2 min',
+      '3 min',
+      '5 min',
+      '1 min or more',
+    ]);
   });
 
   it('presents every supported sensor without Beta treatment', () => {
@@ -207,8 +211,8 @@ describe('LabTab.vue', () => {
     const cameraButton = wrapper.find('[data-testid="sensor-camera"]');
 
     expect(cameraButton.text()).toContain('Camera');
-    expect(cameraButton.text()).toContain('Recommended');
     expect(cameraButton.attributes('aria-pressed')).toBe('true');
+    expect(wrapper.get('[data-testid="sensor-description"]').text()).toContain('Recommended');
     expect(wrapper.find('[data-testid="sensor-accelerometer"]').text()).toContain('Chest');
     expect(wrapper.find('[data-testid="sensor-dual"]').text()).toContain('Both');
     expect(wrapper.text()).not.toMatch(/\bBeta\b/i);
@@ -310,8 +314,7 @@ describe('LabTab.vue', () => {
     const open = wrapper
       .findAll('button')
       .find((button) => button.text().includes('Estimate My Breathing Response'))!;
-    const dialog = () =>
-      document.body.querySelector('[aria-labelledby="resonance-assessment-dialog-title"]');
+    const dialog = () => document.body.querySelector('[data-testid="assessment-dialog"]');
     const confirmation = () =>
       document.body.querySelector('[data-testid="cancel-assessment-dialog"]');
     const back = async () => {
@@ -328,9 +331,7 @@ describe('LabTab.vue', () => {
     await open.trigger('click');
     await flushPromises();
     const assessment = wrapper.getComponent(ResonanceAssessment);
-    (
-      assessment.vm as unknown as { setPhaseForTesting: (phase: string) => void }
-    ).setPhaseForTesting('SCORING');
+    (assessment.vm as unknown as { phase: string }).phase = 'SCORING';
     await flushPromises();
     await back();
     expect(confirmation()).not.toBeNull();
@@ -340,7 +341,7 @@ describe('LabTab.vue', () => {
 
     await back();
     hrvStorageMock.getLatestAssessment.mockClear();
-    clickBodyButton('Confirm Cancel');
+    clickBodyButton('End Assessment');
     await flushPromises();
     expect(dialog()).toBeNull();
     expect(document.activeElement).toBe(open.element);
@@ -484,7 +485,7 @@ describe('LabTab.vue', () => {
     const range = document.body.querySelector(
       '[data-testid="measurement-duration"]'
     ) as HTMLInputElement;
-    expect(range.getAttribute('aria-label')).toBe('Analyzed duration');
+    expect(document.body.querySelector(`label[for="${range.id}"]`)?.textContent).toBe('Length');
     expect(range.min).toBe('120');
     expect(range.value).toBe('120');
     expect(range.getAttribute('aria-valuetext')).toBe('2 minutes');
@@ -539,7 +540,9 @@ describe('LabTab.vue', () => {
       '[data-testid="measurement-duration"]'
     ) as HTMLInputElement;
     expect(range.value).toBe('300');
-    expect(document.body.textContent).toContain('Analyzes 5:00 after 5:08–5:12 of sensor capture');
+    expect(document.getElementById(range.getAttribute('aria-describedby')!)?.textContent).toContain(
+      'Takes about 5:08 in all'
+    );
 
     const startButton = Array.from(document.body.querySelectorAll('button')).find(
       (button) => button.textContent?.trim() === 'Start'
@@ -714,7 +717,7 @@ describe('LabTab.vue', () => {
     expect(points[2].hr).toBe(74);
     // Beats sit at 1.8, 2.6 and 3.4 s of a 5 s signal. The estimate is not a beat.
     const markers = new Set(arc.mock.calls.map(([x]) => Math.round(x)));
-    expect([...markers]).toEqual([144, 208, 272]);
+    expect([...markers].sort((a, b) => a - b)).toEqual([144, 208, 272]);
   });
 
   it('caps Full Analysis overrun when a final beat stalls before the eligible window', async () => {
@@ -770,34 +773,6 @@ describe('LabTab.vue', () => {
     wrapper.unmount();
   });
 
-  it.each([
-    ['Quick Check', 'protocol-not-supported' as const, 'does not include a Poincaré plot'],
-    ['resonance trial', 'protocol-not-supported' as const, 'does not include a Poincaré plot'],
-    ['short recording', 'insufficient-data' as const, 'More clean pulse intervals are needed'],
-  ])(
-    'renders a reason-specific unavailable Poincaré state for %s',
-    async (_case, reason, message) => {
-      const wrapper = mount(LabTab, {
-        attachTo: document.body,
-        global: { stubs: { PoincarePlot: true } },
-      });
-      const vm = wrapper.vm as unknown as {
-        showResults: boolean;
-        currentAnalysis: HRVAnalysis;
-      };
-      vm.currentAnalysis = analysisWithPoincareUnavailable(reason);
-      vm.showResults = true;
-      await wrapper.vm.$nextTick();
-
-      expect(document.body.querySelector('poincare-plot-stub')).toBeNull();
-      expect(
-        document.body.querySelector('[data-testid="poincare-unavailable"]')?.textContent
-      ).toContain(message);
-
-      wrapper.unmount();
-    }
-  );
-
   it('keeps development diagnostics out of normal test and production UI', async () => {
     const wrapper = mount(LabTab, { attachTo: document.body });
     (wrapper.vm as unknown as { isMeasuring: boolean }).isMeasuring = true;
@@ -815,16 +790,17 @@ describe('LabTab.vue', () => {
     };
     vm.permissionError = 'No detected pulse was received.';
     vm.showRecoveryActions = true;
-    await wrapper.vm.$nextTick();
+    await flushPromises();
 
-    expect(wrapper.text()).toContain('No detected pulse was received.');
-    expect(wrapper.text()).toContain('Retry');
-    expect(wrapper.text()).toContain('Change sensor');
-    expect(wrapper.text()).toContain('Cancel');
+    const problem = wrapper.get('[data-testid="measurement-problem"]');
+    expect(problem.attributes('role')).toBe('alert');
+    expect(problem.text()).toContain('No detected pulse was received.');
+    // The reason sits above the button that started the reading, so bring it into view.
+    expect(document.activeElement?.textContent).toBe('Try again');
 
     await wrapper
       .findAll('button')
-      .find((button) => button.text() === 'Retry')!
+      .find((button) => button.text() === 'Try again')!
       .trigger('click');
     await flushPromises();
     expect(document.body.textContent).toContain('Freeform Measurement');
@@ -833,87 +809,30 @@ describe('LabTab.vue', () => {
 
     vm.showRecoveryActions = true;
     vm.permissionError = 'Try another sensor.';
-    await wrapper.vm.$nextTick();
+    await flushPromises();
     await wrapper
       .findAll('button')
       .find((button) => button.text() === 'Change sensor')!
       .trigger('click');
-    // Every mode shows the sensor picker, so a guided protocol stays selected.
-    expect((wrapper.vm as unknown as { mode: string }).mode).toBe('guided');
     expect(document.activeElement).toBe(
       wrapper.get('[data-testid="sensor-selection"] [aria-pressed="true"]').element
     );
 
     vm.showRecoveryActions = true;
     vm.permissionError = 'Dismiss this message.';
-    await wrapper.vm.$nextTick();
+    await flushPromises();
     await wrapper
       .findAll('button')
-      .find((button) => button.text() === 'Cancel')!
+      .find((button) => button.text() === 'Dismiss')!
       .trigger('click');
     expect(vm.showRecoveryActions).toBe(false);
     expect(vm.permissionError).toBeNull();
   });
 
-  it('shows mode toggle (Guided / Freeform)', () => {
-    const wrapper = shallowMount(LabTab, {
-      global: {
-        stubs: {
-          HrTachogram: true,
-          SignalQualityIndicator: true,
-          HrvMetricsDashboard: true,
-          FrequencySpectrum: true,
-          PoincarePlot: true,
-          ResonanceAssessment: true,
-        },
-      },
-    });
-
-    const buttons = wrapper.findAll('button');
-    const guidedBtn = buttons.find((b) => b.text() === 'Guided');
-    const freeformBtn = buttons.find((b) => b.text() === 'Freeform');
-
-    expect(guidedBtn).toBeTruthy();
-    expect(freeformBtn).toBeTruthy();
-  });
-
-  it('shows sensor selection in freeform mode', async () => {
-    const wrapper = shallowMount(LabTab, {
-      global: {
-        stubs: {
-          HrTachogram: true,
-          SignalQualityIndicator: true,
-          HrvMetricsDashboard: true,
-          FrequencySpectrum: true,
-          PoincarePlot: true,
-          ResonanceAssessment: true,
-        },
-      },
-    });
-
-    // Switch to freeform mode
-    const buttons = wrapper.findAll('button');
-    const freeformBtn = buttons.find((b) => b.text() === 'Freeform');
-    await freeformBtn!.trigger('click');
-
-    expect(wrapper.find('[data-testid="sensor-selection"]').exists()).toBe(true);
-    expect(wrapper.text()).toContain('Camera');
-    expect(wrapper.text()).toContain('Chest');
-    expect(wrapper.text()).toContain('Both');
-    expect(wrapper.text()).not.toMatch(/\bBeta\b/i);
-  });
-
   it('shows the estimated breathing-response assessment action', () => {
     const wrapper = shallowMount(LabTab, {
       global: {
-        stubs: {
-          HrTachogram: true,
-          SignalQualityIndicator: true,
-          HrvMetricsDashboard: true,
-          FrequencySpectrum: true,
-          PoincarePlot: true,
-          ResonanceAssessment: true,
-        },
+        stubs: chartStubs,
       },
     });
 
@@ -993,7 +912,121 @@ describe('LabTab.vue', () => {
     expect(wrapper.text()).toContain('Recent Results');
   });
 
-  it('keeps the assessment insight even before any standalone measurements', async () => {
+  describe('with saved results', () => {
+    const saved = Array.from({ length: 7 }, (_, index) => ({
+      id: `measurement-${index}`,
+      type: 'quick-check',
+      startedAt: new Date(2026, 6, 20 - index, 7, 58),
+      completedAt: new Date(2026, 6, 20 - index, 8),
+      durationSeconds: 120,
+      sensorMode: 'camera',
+      analysis: analysisWithPoincareUnavailable('protocol-not-supported'),
+      notes: index === 0 ? 'After coffee' : undefined,
+    })) as HrvMeasurement[];
+    const dialog = () =>
+      document.body.querySelector<HTMLElement>('[data-testid="measurement-dialog"]');
+    const writeNotes = (text: string) => {
+      const notes = dialog()!.querySelector('textarea')!;
+      notes.value = text;
+      notes.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+
+    async function openFirstResult() {
+      hrvStorageMock.getMeasurements.mockResolvedValue(saved);
+      const wrapper = mount(LabTab, {
+        attachTo: document.body,
+        global: { stubs: { ...chartStubs, HrvTrends: true, LabInsights: true } },
+      });
+      await flushPromises();
+      const row = wrapper.get<HTMLElement>('[data-testid="saved-result"]');
+      row.element.focus();
+      await row.trigger('click');
+      await flushPromises();
+      return { wrapper, row };
+    }
+
+    it('lists the newest five until asked for the rest', async () => {
+      const { wrapper } = await openFirstResult();
+      expect(wrapper.findAll('[data-testid="saved-result"]')).toHaveLength(5);
+      const all = wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Show all 7 results')!;
+      await all.trigger('click');
+      expect(wrapper.findAll('[data-testid="saved-result"]')).toHaveLength(7);
+      expect(all.element.isConnected).toBe(false);
+    });
+
+    it('reopens a result with its notes and leaves it unchanged on Escape', async () => {
+      const { row } = await openFirstResult();
+      expect(dialog()!.querySelector('[data-testid="result-context"]')?.textContent).toMatch(
+        /^Quick Check · .*2026.* · 2:00$/
+      );
+      expect(dialog()!.querySelector('textarea')!.value).toBe('After coffee');
+      expect(dialog()!.textContent).not.toContain('Discard');
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await flushPromises();
+      expect(dialog()).toBeNull();
+      expect(hrvStorageMock.saveMeasurement).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(row.element);
+    });
+
+    it('saves edited notes on the way out and stays open when they cannot be saved', async () => {
+      await openFirstResult();
+      writeNotes('After tea');
+      hrvStorageMock.saveMeasurement.mockRejectedValueOnce(new Error('IndexedDB unavailable'));
+      expect(goBackInModal()).toBe(true);
+      await flushPromises();
+      expect(dialog()!.querySelector('[role="alert"]')?.textContent).toContain(
+        'could not be saved'
+      );
+      expect(dialog()!.querySelector('textarea')!.value).toBe('After tea');
+
+      clickBodyButton('Done');
+      await flushPromises();
+      expect(dialog()).toBeNull();
+      expect(hrvStorageMock.saveMeasurement).toHaveBeenLastCalledWith({
+        ...saved[0],
+        notes: 'After tea',
+      });
+      expect(hrvStorageMock.getMeasurements).toHaveBeenCalledTimes(2);
+    });
+
+    it('deletes a result only after confirmation', async () => {
+      const { wrapper } = await openFirstResult();
+      clickBodyButton('Delete');
+      await flushPromises();
+      expect(dialog()!.textContent).toContain("This can't be undone.");
+      expect(document.activeElement?.textContent).toBe('Keep');
+
+      // Back only withdraws the question.
+      expect(goBackInModal()).toBe(true);
+      await flushPromises();
+      expect(dialog()!.textContent).not.toContain("This can't be undone.");
+      expect(hrvStorageMock.deleteMeasurement).not.toHaveBeenCalled();
+
+      clickBodyButton('Delete');
+      await flushPromises();
+      hrvStorageMock.deleteMeasurement.mockRejectedValueOnce(new Error('IndexedDB unavailable'));
+      clickBodyButton('Delete');
+      await flushPromises();
+      expect(dialog()!.querySelector('[role="alert"]')?.textContent).toContain(
+        'could not be deleted'
+      );
+
+      clickBodyButton('Delete');
+      await flushPromises();
+      hrvStorageMock.getMeasurements.mockResolvedValue(saved.slice(1));
+      clickBodyButton('Delete');
+      await flushPromises();
+      expect(hrvStorageMock.deleteMeasurement).toHaveBeenLastCalledWith('measurement-0');
+      expect(dialog()).toBeNull();
+      expect(wrapper.findComponent(HrvTrends).props('measurements')).toHaveLength(6);
+      expect(document.activeElement?.textContent).toBe('Recent Results');
+    });
+  });
+
+  it('shows the suggested rate even before any standalone measurements', async () => {
     hrvStorageMock.getLatestAssessment.mockResolvedValueOnce({
       id: crypto.randomUUID(),
       trials: [],
@@ -1006,11 +1039,11 @@ describe('LabTab.vue', () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain('Suggested practice rate');
-    expect(wrapper.findComponent(LabInsights).props('showEmptyGuidance')).toBe(false);
+    expect(wrapper.findComponent(LabInsights).exists()).toBe(false);
     expect(wrapper.text()).not.toContain('Recent Results');
   });
 
-  it('names the new preset and shows the new rate after an assessment is saved', async () => {
+  it('names the new routine and shows the new rate after an assessment is saved', async () => {
     const wrapper = mount(LabTab, {
       attachTo: document.body,
       global: { stubs: { ResonanceAssessment: true } },
@@ -1030,11 +1063,11 @@ describe('LabTab.vue', () => {
     });
     wrapper
       .getComponent(ResonanceAssessment)
-      .vm.$emit('complete', { name: 'My Resonance Frequency — 5.5 BPM' });
+      .vm.$emit('complete', { name: 'My Resonance Frequency — 5.5 breaths/min' });
     await flushPromises();
 
     expect(wrapper.get('[data-testid="assessment-notice"]').text()).toContain(
-      '“My Resonance Frequency — 5.5 BPM” is ready in Presets'
+      '“My Resonance Frequency — 5.5 breaths/min” is ready in Routines'
     );
     expect(wrapper.text()).toContain('Suggested practice rate');
 
@@ -1046,26 +1079,12 @@ describe('LabTab.vue', () => {
     const wrapper = mount(LabTab, {
       attachTo: document.body,
       global: {
-        stubs: {
-          HrTachogram: true,
-          SignalQualityIndicator: true,
-          HrvMetricsDashboard: true,
-          FrequencySpectrum: true,
-          PoincarePlot: true,
-          ResonanceAssessment: true,
-        },
+        stubs: chartStubs,
       },
     });
 
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Freeform')!
-      .trigger('click');
     await wrapper.get('[data-testid="sensor-dual"]').trigger('click');
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Start Measurement')!
-      .trigger('click');
+    await wrapper.get('[data-testid="protocol-freeform"]').trigger('click');
     await flushPromises();
     const startButton = Array.from(document.body.querySelectorAll('button')).find(
       (button) => button.textContent?.trim() === 'Start'
@@ -1078,6 +1097,7 @@ describe('LabTab.vue', () => {
     const ppgCallbacks = ppgStart.mock.calls.at(-1)![0] as {
       callbacks: {
         onIBI: (sample: { timestamp: number; interval: number; quality: number }) => void;
+        onQualityChange: (quality: number) => void;
       };
     };
     const fusionCallbacks = vi.mocked(sensorFusionService.setCallbacks).mock.calls.at(-1)![0];
@@ -1103,6 +1123,15 @@ describe('LabTab.vue', () => {
     await wrapper.vm.$nextTick();
     expect(document.body.querySelector('hr-tachogram-stub')).not.toBeNull();
 
+    // Each sensor reports its own signal, so losing both shows instead of the last good value.
+    const scgCallbacks = vi.mocked(scgService.setCallbacks).mock.calls.at(-1)![0];
+    ppgCallbacks.callbacks.onQualityChange(0.2);
+    scgCallbacks.onQualityChange?.(0.1);
+    expect(vi.mocked(sensorFusionService.setSourceQuality).mock.calls).toEqual([
+      ['ppg', 0.2],
+      ['scg', 0.1],
+    ]);
+
     wrapper.unmount();
   });
 
@@ -1114,23 +1143,14 @@ describe('LabTab.vue', () => {
     });
     const wrapper = mount(LabTab, { attachTo: document.body });
 
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Freeform')!
-      .trigger('click');
     await wrapper.get('[data-testid="sensor-dual"]').trigger('click');
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Start Measurement')!
-      .trigger('click');
+    await wrapper.get('[data-testid="protocol-freeform"]').trigger('click');
     await flushPromises();
     Array.from(document.body.querySelectorAll('button'))
       .find((button) => button.textContent?.trim() === 'Start')!
       .click();
     await flushPromises();
 
-    expect(wrapper.text()).toContain('camera only');
-    // The page is behind the capture, so the capture has to say it too.
     expect(
       document.body.querySelector('[data-testid="measurement-dialog"]')?.textContent
     ).toContain('camera only');
@@ -1178,26 +1198,12 @@ describe('LabTab.vue', () => {
     const wrapper = mount(LabTab, {
       attachTo: document.body,
       global: {
-        stubs: {
-          HrTachogram: true,
-          SignalQualityIndicator: true,
-          HrvMetricsDashboard: true,
-          FrequencySpectrum: true,
-          PoincarePlot: true,
-          ResonanceAssessment: true,
-        },
+        stubs: chartStubs,
       },
     });
 
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Freeform')!
-      .trigger('click');
     await wrapper.get('[data-testid="sensor-accelerometer"]').trigger('click');
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Start Measurement')!
-      .trigger('click');
+    await wrapper.get('[data-testid="protocol-freeform"]').trigger('click');
     await flushPromises();
     Array.from(document.body.querySelectorAll('button'))
       .find((button) => button.textContent?.trim() === 'Start')!
@@ -1247,26 +1253,12 @@ describe('LabTab.vue', () => {
     const wrapper = mount(LabTab, {
       attachTo: document.body,
       global: {
-        stubs: {
-          HrTachogram: true,
-          SignalQualityIndicator: true,
-          HrvMetricsDashboard: true,
-          FrequencySpectrum: true,
-          PoincarePlot: true,
-          ResonanceAssessment: true,
-        },
+        stubs: chartStubs,
       },
     });
 
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Freeform')!
-      .trigger('click');
     await wrapper.get('[data-testid="sensor-camera"]').trigger('click');
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Start Measurement')!
-      .trigger('click');
+    await wrapper.get('[data-testid="protocol-freeform"]').trigger('click');
     await flushPromises();
     const startButton = Array.from(document.body.querySelectorAll('button')).find(
       (button) => button.textContent?.trim() === 'Start'
@@ -1290,25 +1282,11 @@ describe('LabTab.vue', () => {
     const wrapper = mount(LabTab, {
       attachTo: document.body,
       global: {
-        stubs: {
-          HrTachogram: true,
-          SignalQualityIndicator: true,
-          HrvMetricsDashboard: true,
-          FrequencySpectrum: true,
-          PoincarePlot: true,
-          ResonanceAssessment: true,
-        },
+        stubs: chartStubs,
       },
     });
 
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Freeform')!
-      .trigger('click');
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Start Measurement')!
-      .trigger('click');
+    await wrapper.get('[data-testid="protocol-freeform"]').trigger('click');
     await flushPromises();
     Array.from(document.body.querySelectorAll('button'))
       .find((button) => button.textContent?.trim() === 'Start')!
@@ -1334,7 +1312,7 @@ describe('LabTab.vue', () => {
     expect(vm.showResults).toBe(false);
     expect(vm.showRecoveryActions).toBe(true);
     expect(vm.permissionError).toContain('interrupted');
-    expect(wrapper.text()).toContain('Retry');
+    expect(wrapper.text()).toContain('Try again');
 
     wrapper.unmount();
   });
@@ -1349,25 +1327,11 @@ describe('LabTab.vue', () => {
     const wrapper = mount(LabTab, {
       attachTo: document.body,
       global: {
-        stubs: {
-          HrTachogram: true,
-          SignalQualityIndicator: true,
-          HrvMetricsDashboard: true,
-          FrequencySpectrum: true,
-          PoincarePlot: true,
-          ResonanceAssessment: true,
-        },
+        stubs: chartStubs,
       },
     });
 
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Freeform')!
-      .trigger('click');
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Start Measurement')!
-      .trigger('click');
+    await wrapper.get('[data-testid="protocol-freeform"]').trigger('click');
     await flushPromises();
     const startButton = Array.from(document.body.querySelectorAll('button')).find(
       (button) => button.textContent?.trim() === 'Start'
@@ -1423,25 +1387,11 @@ describe('LabTab.vue', () => {
     const wrapper = mount(LabTab, {
       attachTo: document.body,
       global: {
-        stubs: {
-          HrTachogram: true,
-          SignalQualityIndicator: true,
-          HrvMetricsDashboard: true,
-          FrequencySpectrum: true,
-          PoincarePlot: true,
-          ResonanceAssessment: true,
-        },
+        stubs: chartStubs,
       },
     });
 
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Freeform')!
-      .trigger('click');
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Start Measurement')!
-      .trigger('click');
+    await wrapper.get('[data-testid="protocol-freeform"]').trigger('click');
     await flushPromises();
     const startButton = Array.from(document.body.querySelectorAll('button')).find(
       (button) => button.textContent?.trim() === 'Start'
@@ -1478,25 +1428,11 @@ describe('LabTab.vue', () => {
     const wrapper = mount(LabTab, {
       attachTo: document.body,
       global: {
-        stubs: {
-          HrTachogram: true,
-          SignalQualityIndicator: true,
-          HrvMetricsDashboard: true,
-          FrequencySpectrum: true,
-          PoincarePlot: true,
-          ResonanceAssessment: true,
-        },
+        stubs: chartStubs,
       },
     });
 
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Freeform')!
-      .trigger('click');
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Start Measurement')!
-      .trigger('click');
+    await wrapper.get('[data-testid="protocol-freeform"]').trigger('click');
     await flushPromises();
 
     const prepActions = document.body.querySelector('[data-testid="prep-actions"]')!;
@@ -1542,25 +1478,11 @@ describe('LabTab.vue', () => {
     const wrapper = mount(LabTab, {
       attachTo: document.body,
       global: {
-        stubs: {
-          HrTachogram: true,
-          SignalQualityIndicator: true,
-          HrvMetricsDashboard: true,
-          FrequencySpectrum: true,
-          PoincarePlot: true,
-          ResonanceAssessment: true,
-        },
+        stubs: chartStubs,
       },
     });
 
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Freeform')!
-      .trigger('click');
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Start Measurement')!
-      .trigger('click');
+    await wrapper.get('[data-testid="protocol-freeform"]').trigger('click');
     await flushPromises();
     Array.from(document.body.querySelectorAll('button'))
       .find((button) => button.textContent?.trim() === 'Start')!
@@ -1585,10 +1507,7 @@ describe('LabTab.vue', () => {
     // Cancellation releases resources even while start() is still unresolved.
     expect(ppgService.stop).toHaveBeenCalledOnce();
 
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Start Measurement')!
-      .trigger('click');
+    await wrapper.get('[data-testid="protocol-freeform"]').trigger('click');
     await flushPromises();
     const reopenedStart = Array.from(document.body.querySelectorAll('button')).find(
       (button) => button.textContent?.trim() === 'Start'
@@ -1614,9 +1533,7 @@ describe('LabTab.vue', () => {
       formatDuration: (seconds: number) => string;
       formatTimer: (seconds: number) => string;
       formatDate: (date: Date) => string;
-      formatType: (type: string) => string;
       measurementEligibilityMessage: (reasons: string[]) => string;
-      poincareUnavailableMessage: (reason: PoincareUnavailableReason) => string;
     };
 
     expect(vm.formatDuration(60)).toBe('1 minute');
@@ -1624,19 +1541,11 @@ describe('LabTab.vue', () => {
     expect(vm.formatTimer(65)).toBe('1:05');
     expect(vm.formatDate(new Date('invalid'))).toBe('');
     expect(vm.formatDate(new Date(2026, 6, 20))).not.toBe('');
-    expect(vm.formatType('quick-check')).toBe('Quick Check');
-    expect(vm.formatType('custom-protocol')).toBe('custom-protocol');
     expect(vm.measurementEligibilityMessage(['low-signal-quality'])).toContain(
       'Signal quality was too low'
     );
     expect(vm.measurementEligibilityMessage(['insufficient-beats'])).toContain(
       'not enough clean detected beats'
-    );
-    expect(vm.poincareUnavailableMessage('low-signal-quality')).toContain(
-      'Signal quality was not stable enough'
-    );
-    expect(vm.poincareUnavailableMessage('sensor-error')).toContain(
-      'did not provide a valid interval series'
     );
   });
 });

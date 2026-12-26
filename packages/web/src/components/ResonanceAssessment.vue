@@ -1,56 +1,56 @@
 <template>
-  <div class="min-h-screen bg-surface-page">
-    <div ref="assessmentContentRef" class="max-w-3xl mx-auto p-4 sm:p-6 lg:p-8">
-      <!-- ======================== INTRO PHASE ======================== -->
-      <template v-if="phase === 'INTRO'">
-        <div class="card-solid animate-scale-in">
-          <h1
-            ref="phaseHeadingRef"
-            data-assessment-phase-heading
-            class="text-2xl sm:text-3xl font-bold text-primary mb-4"
-            tabindex="-1"
-            aria-live="polite"
-          >
-            Resonance Frequency Assessment
-          </h1>
+  <div class="flex min-h-0 flex-1 flex-col">
+    <div ref="assessmentContentRef" class="flex min-h-0 flex-1 flex-col">
+      <div class="task-body">
+        <div class="mx-auto flex min-h-full max-w-xl flex-col gap-6 py-6">
+          <!-- ======================== INTRO PHASE ======================== -->
+          <template v-if="phase === 'INTRO'">
+            <header>
+              <h2
+                ref="phaseHeadingRef"
+                data-assessment-phase-heading
+                class="flow-heading"
+                tabindex="-1"
+                aria-live="polite"
+              >
+                Estimated Breathing Response
+              </h2>
+              <p class="mt-2 text-secondary">
+                Five breathing trials, from 6.5 down to 4.5 breaths/min, to suggest a practice rate. Each lasts about 2
+                minutes, with 2 minutes of rest in between. Allow about 25 minutes.
+              </p>
+            </header>
 
-          <!-- Safety Notice -->
-          <div class="mb-6 rounded-xl border border-clay/25 bg-clay/10 p-4">
-            <p class="text-sm text-secondary leading-relaxed">
+            <p class="rounded-xl border border-clay/25 bg-clay/10 p-4 text-sm leading-relaxed text-primary">
               Breathe through your nose. Keep breathing comfortable and shallow — do not breathe deeply. If you feel
               faint, dizzy, or your heart beats too hard, take shallower, smoother breaths.
             </p>
-          </div>
 
-          <div v-if="timerConfig.ttsEnabled || timerConfig.soundEnabled" class="mb-6 flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              data-testid="assessment-audio-check"
-              class="btn-secondary min-h-11"
-              :disabled="isAssessmentStartPending"
-              @click="previewAssessmentAudio"
-            >
-              Test audio
-            </button>
-            <p class="text-sm text-muted">Make sure you can hear the cue before positioning your phone.</p>
-          </div>
-
-          <!-- Protocol Summary -->
-          <div class="mb-6">
-            <h3 class="font-semibold text-primary mb-2">Protocol</h3>
-            <p class="text-sm text-muted leading-relaxed">
-              5 breathing trials from 6.5 to 4.5 BPM, approximately 2 minutes each, with 2-minute rest periods between
-              trials.
-            </p>
-          </div>
-
-          <!-- Warmup Configuration -->
-          <div class="mb-6 space-y-4">
-            <h3 class="font-semibold text-primary">Warmup Settings</h3>
+            <div>
+              <p id="pulse-sensor-label" class="form-label">Pulse sensor</p>
+              <div
+                class="duration-strip !mt-0"
+                data-testid="sensor-selection"
+                role="group"
+                aria-labelledby="pulse-sensor-label"
+              >
+                <button
+                  v-for="mode in sensorModes"
+                  :key="mode.value"
+                  type="button"
+                  :data-testid="`assessment-sensor-${mode.value}`"
+                  :aria-pressed="selectedSensorMode === mode.value"
+                  @click="selectedSensorMode = mode.value"
+                >
+                  {{ mode.label }}
+                </button>
+              </div>
+              <p data-testid="sensor-description" class="mt-2 text-sm text-muted">{{ activeSensor.description }}</p>
+            </div>
 
             <div class="grid grid-cols-2 gap-4">
               <div>
-                <label for="warmup-duration" class="form-label">Warmup Duration</label>
+                <label for="warmup-duration" class="form-label">Warm-up</label>
                 <select
                   id="warmup-duration"
                   v-model.number="assessmentConfig.warmupDurationSeconds"
@@ -61,430 +61,360 @@
                   <option :value="180">3 min</option>
                 </select>
               </div>
-
               <div>
-                <label for="warmup-rate" class="form-label">Warmup Rate</label>
+                <label for="warmup-rate" class="form-label">Warm-up rate</label>
                 <select id="warmup-rate" v-model.number="assessmentConfig.warmupRate" class="form-select">
-                  <option :value="5.5">5.5 BPM</option>
-                  <option :value="6.0">6.0 BPM</option>
+                  <option :value="5.5">5.5 breaths/min</option>
+                  <option :value="6.0">6 breaths/min</option>
                 </select>
               </div>
             </div>
-          </div>
 
-          <!-- Sensor Selection -->
-          <div class="mb-6 space-y-3" data-testid="sensor-selection" role="group" aria-labelledby="pulse-timing-label">
-            <p id="pulse-timing-label" class="text-sm font-medium text-secondary">Pulse Timing Measurement</p>
-            <div class="grid grid-cols-1 gap-2">
+            <div v-if="timerConfig.ttsEnabled || timerConfig.soundEnabled" class="flex items-center gap-4">
               <button
-                v-for="mode in sensorModes"
-                :key="mode.value"
-                @click="selectedSensorMode = mode.value"
-                :aria-pressed="selectedSensorMode === mode.value"
-                :class="[
-                  'p-3 rounded-lg border text-left transition-all',
-                  selectedSensorMode === mode.value ? 'border-sage bg-sage/10' : 'border-line-subtle bg-surface-inset',
-                ]"
+                type="button"
+                data-testid="assessment-audio-check"
+                class="btn-secondary shrink-0"
+                :disabled="isAssessmentStartPending"
+                @click="previewAssessmentAudio"
               >
-                <div class="font-medium text-primary">{{ mode.label }}</div>
-                <div class="text-xs text-muted mt-1">{{ mode.description }}</div>
+                Test audio
               </button>
+              <p class="text-sm text-muted">Make sure you can hear the cue before positioning your phone.</p>
             </div>
-          </div>
 
-          <div
-            v-if="sensorStatusMessage"
-            class="mb-4 rounded-xl border border-clay/25 bg-clay/8 p-3 text-sm text-sand"
-            role="status"
-          >
-            {{ sensorStatusMessage }}
-          </div>
-          <!-- Action Buttons -->
-          <div class="flex flex-col sm:flex-row gap-3 pt-4 border-t border-line-subtle">
-            <button data-testid="cancel-btn" @click="requestCancel" class="btn-secondary">Back</button>
-            <button
-              data-testid="start-btn"
-              @click="startAssessment"
-              :disabled="isAssessmentStartPending"
-              :aria-busy="isAssessmentStartPending"
-              class="btn-success btn-action flex-1 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              Start Assessment
-            </button>
-          </div>
-        </div>
-      </template>
-
-      <!-- ======================== WARMUP / TRIAL_BREATHING PHASES ======================== -->
-      <template v-if="phase === 'WARMUP' || phase === 'TRIAL_BREATHING'">
-        <div class="card-solid animate-scale-in">
-          <!-- Phase Header -->
-          <h2
-            ref="phaseHeadingRef"
-            data-assessment-phase-heading
-            class="text-xl sm:text-2xl font-bold text-primary text-center mb-4"
-            tabindex="-1"
-            aria-live="polite"
-          >
-            {{ phaseHeaderText }}
-          </h2>
-          <div
-            v-if="sensorStatusMessage && phase === 'TRIAL_BREATHING'"
-            class="mb-4 rounded-xl border border-clay/25 bg-clay/8 p-3 text-center text-sm text-sand"
-            role="status"
-          >
-            {{ sensorStatusMessage }}
-          </div>
-          <div
-            v-if="isFinishingTrialData && phase === 'TRIAL_BREATHING'"
-            data-testid="finishing-trial-data"
-            class="mb-4 rounded-xl border border-sage/25 bg-sage/8 p-3 text-center text-sm text-sage"
-            role="status"
-            aria-live="polite"
-          >
-            Finishing clean data collection while pacing continues…
-          </div>
-
-          <!-- Sensor-active trial view (replaces BreathingVisualizer) -->
-          <div
-            v-if="selectedSensorMode !== 'none' && phase === 'TRIAL_BREATHING'"
-            class="flex flex-col items-center gap-6 py-8"
-          >
-            <SignalQualityIndicator
-              :quality="sensorQuality"
-              :sensor-type="selectedSensorMode === 'camera' ? 'ppg' : 'scg'"
-            />
-            <div class="text-sm text-secondary text-center">
-              {{ sensorInstructions }}
-            </div>
-            <div class="text-sm text-muted">Follow the audio breathing cues</div>
-            <div
-              data-testid="sensor-breathing-phase"
+            <p
+              v-if="sensorStatusMessage"
+              class="rounded-xl border border-clay/25 bg-clay/8 p-3 text-sm text-sand"
               role="status"
-              aria-atomic="true"
-              class="text-xl font-semibold text-primary"
             >
-              {{ timer.isRunning.value ? timer.phaseInfo.value.label : 'Getting ready' }}
-            </div>
-            <div class="text-2xl font-mono text-primary">{{ formatTime(timer.currentTime.value) }}</div>
-          </div>
-
-          <!-- Breathing Visualizer (default / warmup / no sensor) -->
-          <div v-else data-testid="breathing-visualizer">
-            <BreathingVisualizer
-              :phase="timer.phase.value"
-              :current-time="timer.currentTime.value"
-              :total-time="timer.totalPhaseTime.value"
-              :scale="timer.breathingScale.value"
-              :is-running="timer.isRunning.value"
-              :config="timerConfig"
-            />
-          </div>
-
-          <!-- Breathing Pattern Display -->
-          <div class="mt-4 text-center">
-            <div
-              class="inline-flex items-center gap-2 px-4 py-2 bg-surface-inset rounded-xl text-secondary text-sm sm:text-base"
-            >
-              <span class="text-sage font-semibold">{{ timerConfig.inhaleTime }}s</span>
-              <span class="text-muted">&rarr;</span>
-              <span class="text-sand font-semibold">{{ timerConfig.exhaleTime }}s</span>
-              <span class="text-muted ml-2">&times;</span>
-              <span class="text-primary font-semibold">{{ timerConfig.repetitions }} reps</span>
-            </div>
-          </div>
-
-          <!-- Controls -->
-          <div class="mt-6 flex flex-col sm:flex-row justify-center gap-3">
-            <button
-              v-if="canPause"
-              @click="togglePause"
-              :class="isPaused ? 'btn-primary' : 'btn-warning'"
-              class="btn-action"
-            >
-              {{ isPaused ? 'Resume' : 'Pause' }}
-            </button>
-            <button data-testid="cancel-btn" @click="requestCancel" class="btn-danger">Cancel</button>
-          </div>
-        </div>
-      </template>
-
-      <!-- ======================== TRIAL_REST PHASE ======================== -->
-      <template v-if="phase === 'TRIAL_REST'">
-        <div class="card-solid animate-scale-in text-center">
-          <h2
-            ref="phaseHeadingRef"
-            data-assessment-phase-heading
-            class="text-2xl sm:text-3xl font-bold text-primary mb-4"
-            tabindex="-1"
-            aria-live="polite"
-          >
-            Rest Quietly
-          </h2>
-
-          <p class="text-5xl font-mono font-bold text-sand mb-4 tabular-nums">
-            {{ formatTime(restTimeRemaining) }}
-          </p>
-
-          <p class="text-muted mb-6">Next trial: {{ trials[currentTrialIndex + 1]?.rate }} BPM</p>
-
-          <p
-            v-if="sensorStatusMessage"
-            class="mb-6 rounded-xl border border-clay/25 bg-clay/8 p-3 text-sm text-sand"
-            role="status"
-          >
-            {{ sensorStatusMessage }}
-          </p>
-
-          <!-- Controls -->
-          <div class="flex flex-col sm:flex-row justify-center gap-3">
-            <button @click="togglePause" :class="isPaused ? 'btn-primary' : 'btn-warning'" class="btn-action">
-              {{ isPaused ? 'Resume' : 'Pause' }}
-            </button>
-            <button data-testid="cancel-btn" @click="requestCancel" class="btn-danger">Cancel</button>
-          </div>
-        </div>
-      </template>
-
-      <!-- ======================== SCORING PHASE ======================== -->
-      <template v-if="phase === 'SCORING'">
-        <div class="animate-scale-in space-y-6">
-          <div class="card-solid">
-            <h2
-              ref="phaseHeadingRef"
-              data-assessment-phase-heading
-              class="text-2xl sm:text-3xl font-bold text-primary mb-2"
-              tabindex="-1"
-              aria-live="polite"
-            >
-              Rate Your Trials
-            </h2>
-            <p class="text-sm text-muted leading-relaxed">
-              If you used a heart rate monitor, rate the following based on what you observed. Skip these if you didn't
-              use one.
+              {{ sensorStatusMessage }}
             </p>
-          </div>
+          </template>
 
-          <!-- Trial Cards -->
-          <div v-for="(trial, index) in trials" :key="trial.rate" data-testid="trial-card" class="card-solid">
-            <h3 class="text-lg font-bold text-primary mb-4">{{ trial.rate }} BPM</h3>
+          <!-- ======================== WARMUP / TRIALS / REST ======================== -->
+          <template v-else-if="isPacedPhase">
+            <ol class="flex gap-1.5" aria-hidden="true">
+              <li
+                v-for="(trial, index) in trials"
+                :key="trial.rate"
+                class="h-1 flex-1 rounded-full"
+                :class="
+                  index < finishedTrials
+                    ? 'bg-sage'
+                    : phase === 'TRIAL_BREATHING' && index === currentTrialIndex
+                      ? 'bg-sage/45'
+                      : 'bg-line-strong'
+                "
+              />
+            </ol>
+            <header class="text-center">
+              <h2
+                ref="phaseHeadingRef"
+                data-assessment-phase-heading
+                class="flow-heading"
+                tabindex="-1"
+                aria-live="polite"
+              >
+                {{ phaseHeaderText }}
+              </h2>
+              <p class="mt-1 text-secondary">{{ phaseDetailText }}</p>
+            </header>
+            <p
+              v-if="sensorStatusMessage && phase !== 'WARMUP'"
+              class="rounded-xl border border-clay/25 bg-clay/8 p-3 text-center text-sm text-sand"
+              role="status"
+            >
+              {{ sensorStatusMessage }}
+            </p>
 
-            <!-- HRV Chart (when sensor data available) -->
-            <div v-if="trialAnalyses[index]" class="mb-4">
-              <div v-if="expandedTrialHrv[index] && resonanceValueAt(index)">
-                <HrOscillation
-                  :hr-data="getHrDataForTrial(index)"
-                  :breathing-rate-b-p-m="trial.rate"
-                  :trial-duration-seconds="trial.repetitions * (trial.inhaleTime + trial.exhaleTime)"
-                  :peak-to-trough-amplitude="resonanceValueAt(index)!.peakToTroughAmplitude"
-                  :waveform-smoothness="resonanceValueAt(index)!.waveformSmoothness"
-                  :height="150"
-                />
-                <div class="mt-2 grid grid-cols-3 gap-2 text-center">
-                  <div class="bg-surface-inset rounded-lg p-2">
-                    <div class="text-xs text-muted">LF Peak Share</div>
-                    <div class="text-sm font-semibold text-sand">
-                      {{ resonanceValueAt(index)!.lfPeakAmplitude.toFixed(1) }}%
-                    </div>
-                  </div>
-                  <div class="bg-surface-inset rounded-lg p-2">
-                    <div class="text-xs text-muted">Amplitude</div>
-                    <div class="text-sm font-semibold text-sand">
-                      {{ resonanceValueAt(index)!.peakToTroughAmplitude.toFixed(1) }} BPM
-                    </div>
-                  </div>
-                  <div class="bg-surface-inset rounded-lg p-2">
-                    <div class="text-xs text-muted">Smoothness</div>
-                    <div class="text-sm font-semibold text-clay">
-                      {{ resonanceValueAt(index)!.waveformSmoothness.toFixed(2) }}
-                    </div>
-                  </div>
+            <p
+              v-if="phase === 'TRIAL_REST'"
+              class="my-auto text-center text-7xl font-extralight text-primary tabular-nums"
+            >
+              {{ formatTime(restTimeRemaining) }}
+            </p>
+
+            <!-- The phone is under a fingertip or on the chest here, so the words are large and the sound leads. -->
+            <div
+              v-else-if="selectedSensorMode !== 'none' && phase === 'TRIAL_BREATHING'"
+              class="my-auto flex flex-col items-center gap-8 text-center"
+            >
+              <div>
+                <p data-testid="sensor-breathing-phase" role="status" aria-atomic="true" class="flow-heading !text-5xl">
+                  {{ timer.isRunning.value ? timer.phaseInfo.value.label : 'Getting ready' }}
+                </p>
+                <p
+                  class="mt-3 text-7xl font-extralight text-primary tabular-nums"
+                  :class="{ invisible: !timer.isRunning.value }"
+                >
+                  {{ formatTime(timer.currentTime.value) }}
+                </p>
+              </div>
+              <SignalQualityIndicator
+                :quality="sensorQuality"
+                :sensor-type="selectedSensorMode === 'accelerometer' ? 'scg' : 'ppg'"
+              />
+              <p class="max-w-xs text-secondary">Follow the audio breathing cues. {{ activeSensor.reminder }}</p>
+              <p
+                v-if="isFinishingTrialData"
+                data-testid="finishing-trial-data"
+                class="text-sm text-sage"
+                role="status"
+                aria-live="polite"
+              >
+                Almost done. Keep breathing with the cues.
+              </p>
+            </div>
+
+            <div v-else data-testid="breathing-visualizer" class="my-auto [--guide-size:min(100vw,50dvh,34rem)]">
+              <BreathingVisualizer
+                :phase="timer.phase.value"
+                :current-time="timer.currentTime.value"
+                :total-time="timer.totalPhaseTime.value"
+                :scale="timer.breathingScale.value"
+                :is-running="timer.isRunning.value"
+                :config="timerConfig"
+              />
+            </div>
+          </template>
+
+          <!-- ======================== SCORING PHASE ======================== -->
+          <template v-else-if="phase === 'SCORING'">
+            <header>
+              <h2
+                ref="phaseHeadingRef"
+                data-assessment-phase-heading
+                class="flow-heading"
+                tabindex="-1"
+                aria-live="polite"
+              >
+                Rate Your Trials
+              </h2>
+              <p class="mt-2 text-secondary">Rate how comfortable each pace felt. Everything else is optional.</p>
+            </header>
+
+            <section
+              v-for="(trial, index) in trials"
+              :key="trial.rate"
+              data-testid="trial-card"
+              class="chart-card gap-5"
+              :aria-labelledby="`trial-${index}-title`"
+            >
+              <div class="flex flex-wrap items-baseline justify-between gap-x-4">
+                <h3 :id="`trial-${index}-title`">{{ trial.rate }} breaths/min</h3>
+                <p class="text-sm text-muted">{{ describeRhythm(trial) }}</p>
+              </div>
+              <p
+                v-if="!trialAnalyses[index] && selectedSensorMode !== 'none'"
+                class="rounded-xl bg-clay/8 p-3 text-sm text-sand"
+              >
+                This trial did not produce enough clean beats to score for you. Rate it by how it felt.
+              </p>
+
+              <div data-testid="comfort-rating">
+                <p :id="`trial-${index}-comfort`" class="form-label">Comfort</p>
+                <div
+                  class="duration-strip !mt-0"
+                  role="group"
+                  :aria-labelledby="`trial-${index}-comfort`"
+                  :aria-describedby="`trial-${index}-comfort-scale`"
+                >
+                  <button
+                    v-for="rating in 5"
+                    :key="rating"
+                    type="button"
+                    :aria-pressed="trial.comfortRating === rating"
+                    @click="trial.comfortRating = rating"
+                  >
+                    {{ rating }}
+                  </button>
+                </div>
+                <p
+                  :id="`trial-${index}-comfort-scale`"
+                  class="mt-1.5 flex justify-between gap-4 px-3 text-xs text-muted"
+                >
+                  <span>1 is uncomfortable</span> <span>5 is very comfortable</span>
+                </p>
+              </div>
+
+              <div>
+                <p :id="`trial-${index}-symptoms`" class="form-label">Symptoms</p>
+                <div class="flex flex-wrap gap-2" role="group" :aria-labelledby="`trial-${index}-symptoms`">
+                  <button
+                    v-for="symptom in symptomOptions"
+                    :key="symptom.value"
+                    type="button"
+                    class="choice-chip"
+                    :aria-pressed="trial.symptoms.includes(symptom.value)"
+                    @click="toggleSymptom(index, symptom.value)"
+                  >
+                    {{ symptom.label }}
+                  </button>
                 </div>
               </div>
-              <div v-else-if="expandedTrialHrv[index]" class="rounded-lg bg-clay/8 p-3 text-xs text-sand">
-                Automatic breathing-response metrics were unavailable for this trial.
-              </div>
+
               <button
-                @click="expandedTrialHrv[index] = !expandedTrialHrv[index]"
-                class="mt-2 text-xs text-sage hover:text-primary transition-colors"
+                type="button"
+                class="-my-2 flex items-center justify-between gap-3 text-left text-sm text-secondary"
+                data-testid="trial-details-toggle"
+                :aria-expanded="openDetails[index]"
+                :aria-controls="`trial-${index}-details`"
+                @click="openDetails[index] = !openDetails[index]"
               >
-                {{ expandedTrialHrv[index] ? 'Hide pulse variability data' : 'Show pulse variability data' }}
+                Pulse response and notes
+                <FlowIcon
+                  name="chevron-down"
+                  class="transition-transform"
+                  :class="{ 'rotate-180': openDetails[index] }"
+                />
+              </button>
+              <div v-if="openDetails[index]" :id="`trial-${index}-details`" class="space-y-5">
+                <template v-if="trialAnalyses[index]">
+                  <div v-if="resonanceValueAt(index)">
+                    <HrOscillation
+                      :hr-data="getHrDataForTrial(index)"
+                      :inhale-seconds="trial.inhaleTime"
+                      :exhale-seconds="trial.exhaleTime"
+                    />
+                    <MetricRows class="mt-3" :rows="responseRows(resonanceValueAt(index)!)" />
+                  </div>
+                  <p v-else class="rounded-xl bg-clay/8 p-3 text-sm text-sand">
+                    Automatic breathing-response metrics were unavailable for this trial.
+                  </p>
+                </template>
+
+                <div>
+                  <p :id="`trial-${index}-amplitude`" class="form-label">Pulse swing with each breath</p>
+                  <div class="duration-strip !mt-0" role="group" :aria-labelledby="`trial-${index}-amplitude`">
+                    <button
+                      v-for="opt in hrAmplitudeOptions"
+                      :key="opt.value"
+                      type="button"
+                      :aria-pressed="trial.hrAmplitude === opt.value"
+                      @click="trial.hrAmplitude = trial.hrAmplitude === opt.value ? undefined : opt.value"
+                    >
+                      {{ opt.label }}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <p :id="`trial-${index}-smoothness`" class="form-label">Shape of the pulse wave</p>
+                  <div class="duration-strip !mt-0" role="group" :aria-labelledby="`trial-${index}-smoothness`">
+                    <button
+                      v-for="opt in smoothnessOptions"
+                      :key="opt.value"
+                      type="button"
+                      :aria-pressed="trial.waveformSmoothness === opt.value"
+                      @click="trial.waveformSmoothness = trial.waveformSmoothness === opt.value ? undefined : opt.value"
+                    >
+                      {{ opt.label }}
+                    </button>
+                  </div>
+                </div>
+                <p class="!mt-2 text-sm text-muted">
+                  {{
+                    selectedSensorMode === 'none'
+                      ? 'Fill these in if you watched a heart rate monitor.'
+                      : 'Filled in for you from trials with enough clean beats.'
+                  }}
+                </p>
+
+                <div>
+                  <label :for="`trial-${index}-notes`" class="form-label">Notes</label>
+                  <textarea
+                    :id="`trial-${index}-notes`"
+                    v-model="trial.notes"
+                    rows="2"
+                    :maxlength="MAX_TRIAL_NOTES_LENGTH"
+                    class="form-input resize-none"
+                    placeholder="Anything you noticed"
+                  ></textarea>
+                </div>
+              </div>
+            </section>
+          </template>
+
+          <!-- ======================== RESULT PHASE ======================== -->
+          <template v-else>
+            <header class="text-center">
+              <h2
+                ref="phaseHeadingRef"
+                data-assessment-phase-heading
+                class="flow-heading"
+                tabindex="-1"
+                aria-live="polite"
+              >
+                Suggested Rate
+              </h2>
+              <p data-testid="selected-rate" class="mt-4 text-5xl font-semibold tracking-tight text-primary">
+                {{ selectedRate
+                }}<span class="text-xl font-normal tracking-normal text-secondary">&nbsp;breaths/min</span>
+              </p>
+              <p class="mt-1 text-secondary">{{ describeRhythm(selectedTrial) }}</p>
+            </header>
+
+            <div class="chart-card !py-1" role="group" aria-label="Practice rate">
+              <button
+                v-for="(trial, index) in trials"
+                :key="trial.rate"
+                type="button"
+                class="choice-row"
+                :disabled="isSavingResult"
+                :aria-pressed="selectedRate === trial.rate"
+                @click="selectedRate = trial.rate"
+              >
+                <FlowIcon name="check" :class="{ invisible: selectedRate !== trial.rate }" />
+                <span>
+                  <b>{{ trial.rate }} breaths/min</b>
+                </span>
+                <span class="tabular-nums">Score {{ trialScores[index] }}</span>
               </button>
             </div>
-            <p v-else-if="selectedSensorMode !== 'none'" class="mb-4 rounded-lg bg-clay/8 p-3 text-xs text-sand">
-              This trial did not produce enough clean beats for automatic scoring. Rate it by how it felt.
+
+            <p class="text-sm text-secondary">
+              Scores combine comfort, symptoms, and pulse response. If two rates score close together, practice with
+              each and keep the one that feels easier.
             </p>
-
-            <!-- Comfort Rating -->
-            <div data-testid="comfort-rating" class="mb-4">
-              <p :id="`trial-${index}-comfort`" class="form-label">Comfort (1 = uncomfortable, 5 = very comfortable)</p>
-              <div class="flex flex-wrap gap-2" role="group" :aria-labelledby="`trial-${index}-comfort`">
-                <button
-                  v-for="rating in 5"
-                  :key="rating"
-                  @click="trial.comfortRating = rating"
-                  :aria-pressed="trial.comfortRating === rating"
-                  :class="[
-                    'w-10 h-10 rounded-xl font-bold text-sm transition-all duration-200',
-                    trial.comfortRating === rating
-                      ? 'bg-sage text-surface-page'
-                      : 'bg-surface-inset text-muted hover:bg-surface-raised border border-line-subtle',
-                  ]"
-                >
-                  {{ rating }}
-                </button>
-              </div>
-            </div>
-
-            <!-- Symptoms -->
-            <div class="mb-4">
-              <p :id="`trial-${index}-symptoms`" class="form-label">Symptoms</p>
-              <div class="flex flex-wrap gap-2" role="group" :aria-labelledby="`trial-${index}-symptoms`">
-                <button
-                  v-for="symptom in symptomOptions"
-                  :key="symptom.value"
-                  @click="toggleSymptom(index, symptom.value)"
-                  :aria-pressed="trial.symptoms.includes(symptom.value)"
-                  :class="[
-                    'px-3 py-1.5 rounded-xl text-sm font-medium transition-all duration-200',
-                    trial.symptoms.includes(symptom.value)
-                      ? 'bg-terracotta/12 text-danger border border-terracotta/40'
-                      : 'bg-surface-inset text-muted hover:bg-surface-raised border border-line-subtle',
-                  ]"
-                >
-                  {{ symptom.label }}
-                </button>
-              </div>
-            </div>
-
-            <!-- HR Amplitude (optional) -->
-            <div class="mb-4">
-              <p :id="`trial-${index}-amplitude`" class="form-label">HR Amplitude (optional)</p>
-              <div class="flex flex-wrap gap-2" role="group" :aria-labelledby="`trial-${index}-amplitude`">
-                <button
-                  v-for="opt in hrAmplitudeOptions"
-                  :key="opt.value"
-                  @click="trial.hrAmplitude = trial.hrAmplitude === opt.value ? undefined : opt.value"
-                  :aria-pressed="trial.hrAmplitude === opt.value"
-                  :class="[
-                    'px-3 py-1.5 rounded-xl text-sm font-medium transition-all duration-200',
-                    trial.hrAmplitude === opt.value
-                      ? 'bg-sage/15 text-sage border border-sage/40'
-                      : 'bg-surface-inset text-muted hover:bg-surface-raised border border-line-subtle',
-                  ]"
-                >
-                  {{ opt.label }}
-                </button>
-              </div>
-            </div>
-
-            <!-- Waveform Smoothness (optional) -->
-            <div class="mb-4">
-              <p :id="`trial-${index}-smoothness`" class="form-label">Waveform Smoothness (optional)</p>
-              <div class="flex flex-wrap gap-2" role="group" :aria-labelledby="`trial-${index}-smoothness`">
-                <button
-                  v-for="opt in smoothnessOptions"
-                  :key="opt.value"
-                  @click="trial.waveformSmoothness = trial.waveformSmoothness === opt.value ? undefined : opt.value"
-                  :aria-pressed="trial.waveformSmoothness === opt.value"
-                  :class="[
-                    'px-3 py-1.5 rounded-xl text-sm font-medium transition-all duration-200',
-                    trial.waveformSmoothness === opt.value
-                      ? 'bg-sand/15 text-sand border border-sand/40'
-                      : 'bg-surface-inset text-muted hover:bg-surface-raised border border-line-subtle',
-                  ]"
-                >
-                  {{ opt.label }}
-                </button>
-              </div>
-            </div>
-
-            <!-- Notes -->
-            <div>
-              <label :for="`trial-${index}-notes`" class="form-label">Notes (optional)</label>
-              <textarea
-                :id="`trial-${index}-notes`"
-                v-model="trial.notes"
-                rows="2"
-                :maxlength="MAX_TRIAL_NOTES_LENGTH"
-                class="form-input resize-none"
-                placeholder="Any observations for this trial..."
-              ></textarea>
-            </div>
-          </div>
-
-          <!-- Calculate Button -->
-          <div class="text-center pb-4">
-            <div class="flex flex-col sm:flex-row justify-center gap-3">
-              <button @click="calculateResult" :disabled="!allTrialsRated" class="btn-success btn-action">
-                Calculate Result
-              </button>
-              <button data-testid="cancel-btn" @click="requestCancel" class="btn-secondary">Cancel</button>
-            </div>
-            <p v-if="!allTrialsRated" class="text-sm text-muted mt-2">Rate comfort for all 5 trials to continue</p>
-          </div>
-        </div>
-      </template>
-
-      <!-- ======================== RESULT PHASE ======================== -->
-      <template v-if="phase === 'RESULT'">
-        <div class="animate-scale-in space-y-6">
-          <div class="card-solid text-center">
-            <h2
-              ref="phaseHeadingRef"
-              data-assessment-phase-heading
-              class="text-2xl sm:text-3xl font-bold text-primary mb-2"
-              tabindex="-1"
-              aria-live="polite"
-            >
-              Suggested Rate
-            </h2>
-            <p class="text-5xl font-bold text-sage mb-1">{{ selectedRate }} BPM</p>
-            <p class="text-sm text-muted">Score: {{ trialScores.find((s) => s.rate === selectedRate)?.score ?? 0 }}</p>
-          </div>
-
-          <!-- All Trial Scores -->
-          <div class="grid grid-cols-1 sm:grid-cols-5 gap-3">
-            <button
-              v-for="ts in trialScores"
-              :key="ts.rate"
-              @click="selectedRate = ts.rate"
-              :disabled="isSavingResult"
-              :aria-pressed="selectedRate === ts.rate"
-              :class="[
-                'stat-card cursor-pointer transition-all duration-200',
-                selectedRate === ts.rate ? 'ring-2 ring-sage ring-offset-2 ring-offset-surface-page' : '',
-              ]"
-            >
-              <div class="text-lg font-bold text-primary">{{ ts.rate }} BPM</div>
-              <div class="text-sm text-muted">Score: {{ ts.score }}</div>
+            <button type="button" class="btn-ghost self-center" :disabled="isSavingResult" @click="phase = 'SCORING'">
+              Edit ratings
             </button>
-          </div>
-
-          <!-- Guidance -->
-          <div class="card-solid">
-            <p class="text-sm text-muted leading-relaxed">
-              If two rates scored similarly, confirm by comparing adjacent &plusmn;0.5 BPM rates.
-            </p>
-          </div>
-
-          <!-- Save Button -->
-          <div class="text-center pb-4">
-            <p v-if="resultSaveError" class="mb-3 text-sm text-danger" role="alert">
-              {{ resultSaveError }}
-            </p>
-            <div class="flex flex-col sm:flex-row justify-center gap-3">
-              <button @click="saveResult" class="btn-success btn-action" :disabled="isSavingResult">
-                Save &amp; Create Preset
-              </button>
-              <button @click="phase = 'SCORING'" class="btn-secondary" :disabled="isSavingResult">Edit ratings</button>
-              <button data-testid="cancel-btn" @click="requestCancel" class="btn-secondary" :disabled="isSavingResult">
-                Cancel
-              </button>
-            </div>
-          </div>
+          </template>
         </div>
-      </template>
+      </div>
+
+      <div class="task-actions">
+        <p v-if="phase === 'SCORING' && !allTrialsRated">Rate comfort for all 5 trials to continue</p>
+        <p v-if="phase === 'RESULT' && resultSaveError" class="!text-danger" role="alert">{{ resultSaveError }}</p>
+        <button data-testid="cancel-btn" class="btn-secondary" :disabled="isSavingResult" @click="requestCancel">
+          Cancel
+        </button>
+        <button
+          v-if="phase === 'INTRO'"
+          data-testid="start-btn"
+          class="btn-primary"
+          :disabled="isAssessmentStartPending"
+          :aria-busy="isAssessmentStartPending"
+          @click="startAssessment"
+        >
+          Start Assessment
+        </button>
+        <button v-else-if="isPacedPhase && canPause" class="btn-primary" @click="togglePause">
+          {{ isPaused ? 'Resume' : 'Pause' }}
+        </button>
+        <button
+          v-else-if="phase === 'SCORING'"
+          class="btn-primary"
+          :disabled="!allTrialsRated"
+          @click="calculateResult"
+        >
+          Calculate Result
+        </button>
+        <button v-else-if="phase === 'RESULT'" class="btn-primary" :disabled="isSavingResult" @click="saveResult">
+          Save as Routine
+        </button>
+      </div>
     </div>
 
     <!-- ======================== CANCEL CONFIRMATION MODAL ======================== -->
@@ -500,17 +430,17 @@
         class="flow-confirm flow-paper animate-scale-in"
       >
         <FlowIcon name="activity" class="confirm-icon text-danger" />
-        <h3 id="cancel-assessment-title" class="text-xl font-bold text-primary mb-2">Cancel assessment?</h3>
-        <p id="cancel-assessment-description" class="text-secondary mb-6">
+        <h3 id="cancel-assessment-title" class="mb-2">End the assessment?</h3>
+        <p id="cancel-assessment-description" class="text-secondary">
           {{
             savedAssessment
-              ? 'Your assessment is saved, but it has no practice preset yet.'
-              : 'All progress will be lost.'
+              ? 'Your assessment is saved, but it has no practice routine yet.'
+              : 'Your progress so far will be lost.'
           }}
         </p>
         <div class="flow-actions">
-          <button ref="cancelSafeActionRef" @click="showCancelConfirm = false" class="btn-secondary">Go Back</button>
-          <button @click="confirmCancel" class="btn-danger">Confirm Cancel</button>
+          <button ref="cancelSafeActionRef" class="btn-secondary" @click="showCancelConfirm = false">Keep Going</button>
+          <button class="btn-danger" @click="confirmCancel">End Assessment</button>
         </div>
       </div>
     </div>
@@ -543,6 +473,7 @@ import FlowIcon from './FlowIcon.vue';
 import { ref, reactive, computed, nextTick, onMounted, onUnmounted, shallowRef, watch } from 'vue';
 import BreathingVisualizer from './BreathingVisualizer.vue';
 import HrOscillation from './hrv/HrOscillation.vue';
+import MetricRows from './hrv/MetricRows.vue';
 import SignalQualityIndicator from './hrv/SignalQualityIndicator.vue';
 import { useBreathingTimer } from '../composables/useBreathingTimer';
 import { useHrvStorage } from '../composables/useHrvStorage';
@@ -570,6 +501,7 @@ import {
   type HeartRateEstimate,
   type SoundTheme,
 } from '@breath-in-flow/shared';
+import { oneSensorNotice, pulseSensors, type PulseSensor } from '../constants/pulseSensors';
 import { ppgService } from '../services/ppgService';
 import { scgService } from '../services/scgService';
 import { sensorFusionService } from '../services/sensorFusion';
@@ -599,42 +531,30 @@ const emit = defineEmits<{
 // ======================== Types ========================
 
 type AssessmentPhase = 'INTRO' | 'WARMUP' | 'TRIAL_BREATHING' | 'TRIAL_REST' | 'SCORING' | 'RESULT';
-type SensorMode = 'none' | 'camera' | 'accelerometer' | 'dual';
+type SensorMode = PulseSensor | 'none';
 
 // ======================== Sensor Mode ========================
 
 const selectedSensorMode = ref<SensorMode>('camera');
 
 const sensorModes = [
-  {
-    value: 'camera' as const,
-    label: 'Camera Pulse (Recommended)',
-    description: 'Finger over the rear camera for automatic pulse-variability scoring',
-  },
+  ...pulseSensors,
   {
     value: 'none' as const,
-    label: 'Manual Scoring',
-    description: 'Use comfort ratings alone or compare with a validated external heart monitor',
-  },
-  {
-    value: 'dual' as const,
-    label: 'Camera + Chest',
-    description: 'Keep your finger on the camera and the phone steady on your chest so both signals remain clean',
-  },
-  {
-    value: 'accelerometer' as const,
-    label: 'Chest Motion',
-    description: 'Place the phone flat on your chest and remain still during motion-based pulse timing',
+    label: 'None',
+    description: 'Rate each trial by how it feels, or by what your own heart rate monitor shows.',
+    reminder: '',
   },
 ];
+const activeSensor = computed(() => sensorModes.find((mode) => mode.value === selectedSensorMode.value)!);
 
 // ======================== Scoring UI Options ========================
 
 const symptomOptions: { value: AssessmentSymptom; label: string }[] = [
-  { value: 'airHunger', label: 'Air Hunger' },
-  { value: 'dizziness', label: 'Dizziness' },
-  { value: 'chestEffort', label: 'Chest Effort' },
-  { value: 'urgeToSigh', label: 'Urge to Sigh' },
+  { value: 'airHunger', label: 'Short of breath' },
+  { value: 'dizziness', label: 'Dizzy' },
+  { value: 'chestEffort', label: 'Chest effort' },
+  { value: 'urgeToSigh', label: 'Urge to sigh' },
 ];
 
 const hrAmplitudeOptions: { value: HrAmplitude; label: string }[] = [
@@ -645,8 +565,8 @@ const hrAmplitudeOptions: { value: HrAmplitude; label: string }[] = [
 
 const smoothnessOptions: { value: WaveformSmoothness; label: string }[] = [
   { value: 'jagged', label: 'Jagged' },
-  { value: 'somewhatSmooth', label: 'Somewhat Smooth' },
-  { value: 'verySmooth', label: 'Very Smooth' },
+  { value: 'somewhatSmooth', label: 'Fairly smooth' },
+  { value: 'verySmooth', label: 'Very smooth' },
 ];
 
 // ======================== Assessment State ========================
@@ -757,44 +677,43 @@ const RESONANCE_CAPTURE_HARD_CAP_SECONDS =
   RESONANCE_ENDING_SECONDS +
   (2 * MAX_PLAUSIBLE_IBI_MS) / 1_000;
 
-// Expanded HRV panels in SCORING phase
-const expandedTrialHrv = reactive<boolean[]>([false, false, false, false, false]);
+// When each trial's first paced breath began, on the clock that times the beats.
+const pacingStartedAt: number[] = [];
+
+// Trials with their pulse response and notes open while scoring
+const openDetails = reactive<boolean[]>([false, false, false, false, false]);
 
 // ======================== Computed ========================
 
 const currentTrial = computed(() => trials.value[currentTrialIndex.value]);
 
 const isBreathingPhase = computed(() => phase.value === 'WARMUP' || phase.value === 'TRIAL_BREATHING');
+const isPacedPhase = computed(() => isBreathingPhase.value || phase.value === 'TRIAL_REST');
 const canPause = computed(() => phase.value !== 'TRIAL_BREATHING' || selectedSensorMode.value === 'none');
 
+const finishedTrials = computed(() => currentTrialIndex.value + (phase.value === 'TRIAL_REST' ? 1 : 0));
+
+function describeRhythm({ inhaleTime, exhaleTime }: { inhaleTime: number; exhaleTime: number }): string {
+  return `${inhaleTime} s in, ${exhaleTime} s out`;
+}
+
 const phaseHeaderText = computed(() => {
-  if (phase.value === 'WARMUP') return `Warmup \u2014 ${assessmentConfig.warmupRate} BPM`;
-  if (phase.value === 'TRIAL_BREATHING')
-    return `Trial ${currentTrialIndex.value + 1}/5 \u2014 ${currentTrial.value.rate} BPM`;
-  return '';
+  if (phase.value === 'WARMUP') return 'Warm-up';
+  if (phase.value === 'TRIAL_REST') return 'Rest Quietly';
+  return `Trial ${currentTrialIndex.value + 1} of ${trials.value.length}`;
+});
+const phaseDetailText = computed(() => {
+  if (phase.value === 'TRIAL_REST') {
+    const next = currentTrialIndex.value + 1;
+    return `Next: trial ${next + 1} of ${trials.value.length}, at ${trials.value[next]?.rate} breaths/min`;
+  }
+  const rate = phase.value === 'WARMUP' ? assessmentConfig.warmupRate : currentTrial.value.rate;
+  return `${rate} breaths/min · ${describeRhythm(timerConfig)}`;
 });
 
 const allTrialsRated = computed(() => trials.value.every((t) => t.comfortRating != null));
 
-const trialScores = computed(() =>
-  trials.value.map((t) => ({
-    rate: t.rate,
-    score: scoreTrial(t),
-  }))
-);
-
-const sensorInstructions = computed(() => {
-  switch (selectedSensorMode.value) {
-    case 'dual':
-      return 'Phone flat on chest (screen down), finger covering rear camera';
-    case 'camera':
-      return 'Keep your finger covering the camera lens';
-    case 'accelerometer':
-      return 'Keep the phone flat on your chest';
-    default:
-      return '';
-  }
-});
+const trialScores = computed(() => trials.value.map(scoreTrial));
 
 // ======================== HRV Helpers ========================
 
@@ -802,12 +721,22 @@ function getHrDataForTrial(index: number) {
   const analysis = trialAnalyses.value[index];
   if (!analysis) return [];
   const { timestamps, instantaneousHR } = analysis.raw;
-  // Mapping an empty series produces no chart points.
-  const firstTimestamp = timestamps[0];
-  return timestamps.map((timestamp, index) => ({
-    time: (timestamp - firstTimestamp) / 1_000,
-    hr: instantaneousHR[index],
+  return timestamps.map((timestamp, beat) => ({
+    time: (timestamp - pacingStartedAt[index]) / 1_000,
+    hr: instantaneousHR[beat],
   }));
+}
+
+function responseRows(response: ResonanceMetrics) {
+  return [
+    { label: 'Pulse swing', hint: 'Low to high', value: `${response.peakToTroughAmplitude.toFixed(1)} BPM` },
+    { label: 'Smoothness', hint: '0 to 1', value: response.waveformSmoothness.toFixed(2) },
+    {
+      label: 'LF peak share',
+      hint: 'How much of the rhythm sits at one rate',
+      value: `${response.lfPeakAmplitude.toFixed(1)}%`,
+    },
+  ];
 }
 
 function resonanceValueAt(index: number): ResonanceMetrics | null {
@@ -844,6 +773,7 @@ async function startSensor(): Promise<MeasurementStartOutcome> {
   if (selectedSensorMode.value === 'none') return { ok: true };
 
   currentTrialIBIs.value = [];
+  sensorQuality.value = 0;
   sensorStatusMessage.value = '';
   measurementSession = new MeasurementSession({
     protocol: 'resonance-trial',
@@ -889,12 +819,12 @@ async function startSensor(): Promise<MeasurementStartOutcome> {
     const ppgCallbacks = {
       onIBI: (sample: IBISample) => sensorFusionService.addPPGSample(sample),
       onHeartRateEstimate: (estimate: HeartRateEstimate) => measurementSession?.addHeartRateEstimate(estimate),
-      onQualityChange: () => {}, // fusion handles quality
+      onQualityChange: (q: number) => sensorFusionService.setSourceQuality('ppg', q),
     };
     scgService.setCallbacks({
       onIBI: (sample) => sensorFusionService.addSCGSample(sample),
       onHeartRateEstimate: (estimate) => measurementSession?.addHeartRateEstimate(estimate),
-      onQualityChange: () => {},
+      onQualityChange: (q) => sensorFusionService.setSourceQuality('scg', q),
     });
     return measurementSession.start({
       ppg: {
@@ -959,7 +889,7 @@ function stopSensorAndAnalyze() {
     );
   } else if (sessionResult?.eligibility && !sessionResult.eligibility.eligible) {
     sensorStatusMessage.value =
-      'This trial did not produce enough clean detected beats for automatic pulse-variability scoring. Use the comfort and waveform questions to score it manually.';
+      'That trial did not produce enough clean beats to score for you. Check the sensor before the next one, and rate it by how it felt.';
   }
 }
 
@@ -1065,7 +995,7 @@ async function startTrial(index: number) {
   if (!outcome.ok) {
     sensorStatusMessage.value = `${outcome.message ?? 'The sensor could not start.'} Continue with manual scoring for this trial.`;
   } else if (outcome.degradedSources?.length) {
-    sensorStatusMessage.value = `Continuing with one sensor; ${outcome.degradedSources.join(' and ')} is unavailable.`;
+    sensorStatusMessage.value = oneSensorNotice(outcome.degradedSources);
   }
 
   clearFinishingDataTimeout();
@@ -1075,6 +1005,7 @@ async function startTrial(index: number) {
     }, RESONANCE_TRIAL_DURATION_SECONDS * 1_000);
   }
 
+  pacingStartedAt[index] = performance.now();
   timer.start();
 }
 
@@ -1198,6 +1129,7 @@ function toggleSymptom(trialIndex: number, symptom: AssessmentSymptom) {
 const storage = useStorage();
 const hrvStorage = useHrvStorage();
 const selectedRate = ref<number>(5.5);
+const selectedTrial = computed(() => trials.value.find((trial) => trial.rate === selectedRate.value)!);
 const resultSaveError = ref('');
 const isSavingResult = ref(false);
 const savedAssessment = shallowRef<AssessmentResult>();
@@ -1212,8 +1144,8 @@ async function saveResult() {
   if (isSavingResult.value) return;
   isSavingResult.value = true;
   resultSaveError.value = '';
-  const selected = trials.value.find((t) => t.rate === selectedRate.value)!;
-  const presetName = `My Resonance Frequency \u2014 ${selectedRate.value} BPM`;
+  const selected = selectedTrial.value;
+  const presetName = `My Resonance Frequency \u2014 ${selectedRate.value} breaths/min`;
   const presetInput = {
     ...DEFAULT_BREATHING_CONFIG,
     name: presetName,
@@ -1248,12 +1180,12 @@ async function saveResult() {
       savedAssessment.value = result;
     }
 
-    saveError = 'Your assessment was saved, but the practice preset could not be saved. Please try again.';
+    saveError = 'Your assessment was saved, but the practice routine could not be saved. Please try again.';
     const existing = storage.getAllConfigs().find((config) => config.name.startsWith('My Resonance Frequency'));
     const preset = existing?.id ? storage.updateConfig(existing.id, presetInput) : storage.createConfig(presetInput);
     if (!preset?.id) throw new Error('Preset unavailable after saving');
 
-    saveError = 'Your preset was saved, but it could not be linked to the assessment. Please try again.';
+    saveError = 'Your routine was saved, but it could not be linked to the assessment. Please try again.';
     await hrvStorage.saveAssessment({ ...result, createdPresetId: preset.id });
     emit('complete', preset);
   } catch {
@@ -1263,36 +1195,7 @@ async function saveResult() {
   }
 }
 
-// ======================== Testing Helper ========================
-
-function setPhaseForTesting(p: AssessmentPhase) {
-  phase.value = p;
-}
-
-function setTrialAnalysisForTesting(index: number, analysis: HRVAnalysis) {
-  trialAnalyses.value[index] = analysis;
-}
-
-function startTrialForTesting(index: number) {
-  return startTrial(index);
-}
-
-function getPhaseForTesting() {
-  return phase.value;
-}
-
-function getTrialAnalysisForTesting(index: number) {
-  return trialAnalyses.value[index];
-}
-
-defineExpose({
-  requestCancel,
-  setPhaseForTesting,
-  setTrialAnalysisForTesting,
-  startTrialForTesting,
-  getPhaseForTesting,
-  getTrialAnalysisForTesting,
-});
+defineExpose({ requestCancel });
 
 // ======================== Cleanup ========================
 

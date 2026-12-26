@@ -1,96 +1,54 @@
 <template>
-  <div class="signal-quality-indicator flex flex-col items-center gap-2">
-    <!-- Circular progress ring -->
-    <div class="relative" :style="{ width: ringSize + 'px', height: ringSize + 'px' }">
-      <svg
-        :width="ringSize"
-        :height="ringSize"
-        :viewBox="`0 0 ${ringSize} ${ringSize}`"
-        class="-rotate-90"
-        style="overflow: visible"
-      >
-        <!-- Background track -->
+  <div class="flex items-center gap-3" :class="inline ? 'flex-row-reverse text-right' : 'flex-col text-center'">
+    <div class="relative shrink-0" :class="inline ? 'size-14' : 'size-24'">
+      <svg viewBox="0 0 56 56" class="size-full -rotate-90" fill="none" stroke-width="4" aria-hidden="true">
+        <circle cx="28" cy="28" r="25" stroke="var(--line-strong)" />
         <circle
-          :cx="center"
-          :cy="center"
-          :r="radius"
-          fill="none"
-          stroke="rgba(255,255,255,0.1)"
-          :stroke-width="strokeWidth"
-        />
-        <!-- Progress arc -->
-        <circle
-          :cx="center"
-          :cy="center"
-          :r="radius"
-          fill="none"
-          :stroke="qualityColor"
-          :stroke-width="strokeWidth"
+          v-if="level > 0"
+          data-testid="signal-level"
+          cx="28"
+          cy="28"
+          r="25"
+          pathLength="1"
+          stroke="currentColor"
           stroke-linecap="round"
-          :stroke-dasharray="circumference"
-          :stroke-dashoffset="dashOffset"
-          class="quality-arc"
-          :style="{ transition: 'stroke-dashoffset 0.5s ease, stroke 0.5s ease' }"
+          stroke-dasharray="1"
+          class="transition-all duration-500"
+          :class="status.tone"
+          :stroke-dashoffset="1 - level"
         />
       </svg>
-      <!-- Center text -->
-      <div class="absolute inset-0 flex items-center justify-center">
-        <span class="font-bold tabular-nums" :style="{ color: qualityColor, fontSize: pctFontSize + 'px' }">
-          {{ pctDisplay }}%
-        </span>
-      </div>
+      <span
+        class="absolute inset-0 flex items-center justify-center font-semibold text-primary tabular-nums"
+        :class="inline ? 'text-sm' : 'text-xl'"
+      >
+        {{ Math.round(level * 100) }}%
+      </span>
     </div>
-
-    <!-- Status message -->
-    <p class="text-xs font-medium text-center" :style="{ color: qualityColor }">
-      {{ statusMessage }}
-    </p>
-    <p class="text-xs text-white/40 text-center">{{ sensorLabel }}</p>
+    <p class="text-sm text-secondary">{{ status.message }}</p>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue';
 
-const props = withDefaults(
-  defineProps<{
-    quality: number;
-    sensorType: 'ppg' | 'scg';
-    ringSize?: number;
-  }>(),
-  {
-    ringSize: 80,
+const props = defineProps<{
+  quality: number;
+  sensorType: 'ppg' | 'scg';
+  /** A small ring beside its message, for a header. */
+  inline?: boolean;
+}>();
+
+const level = computed(() => Math.min(1, Math.max(0, props.quality)));
+
+const status = computed(() => {
+  const isCamera = props.sensorType === 'ppg';
+  if (level.value >= 0.85) return { tone: 'text-sage', message: 'Excellent signal' };
+  if (level.value >= 0.7) return { tone: 'text-sage', message: 'Good signal' };
+  if (level.value >= 0.5) return { tone: 'text-clay', message: 'Fair signal' };
+  if (level.value >= 0.3) {
+    return { tone: 'text-clay', message: isCamera ? 'Adjust finger position' : 'Hold very still' };
   }
-);
-
-const strokeWidth = 7;
-const center = computed(() => props.ringSize / 2);
-const radius = computed(() => props.ringSize / 2 - strokeWidth);
-const circumference = computed(() => 2 * Math.PI * radius.value);
-const dashOffset = computed(() => circumference.value * (1 - Math.min(1, Math.max(0, props.quality))));
-
-const pctDisplay = computed(() => Math.round(Math.min(1, Math.max(0, props.quality)) * 100));
-const pctFontSize = computed(() => Math.round(props.ringSize * 0.2));
-
-const qualityColor = computed(() => {
-  const q = props.quality;
-  if (q >= 0.7) return '#4ade80'; // green
-  if (q >= 0.3) return '#f59e0b'; // amber
-  return '#ef4444'; // red
-});
-
-const statusMessage = computed(() => {
-  const q = props.quality;
-  if (q >= 0.85) return 'Excellent signal';
-  if (q >= 0.7) return 'Good signal';
-  if (q >= 0.5) return 'Fair signal';
-  if (q >= 0.3) {
-    return props.sensorType === 'ppg' ? 'Adjust finger position' : 'Hold very still';
-  }
-  return props.sensorType === 'ppg' ? 'Poor — check finger' : 'Too much motion';
-});
-
-const sensorLabel = computed(() => {
-  return props.sensorType === 'ppg' ? 'PPG Sensor' : 'SCG Sensor';
+  return { tone: 'text-terracotta', message: isCamera ? 'Poor signal. Check your finger' : 'Too much motion' };
 });
 </script>

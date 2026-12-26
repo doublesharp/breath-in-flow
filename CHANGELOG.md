@@ -13,7 +13,10 @@
 - Analytics matches the Journal's light design. Choose 4, 8, or 12 weeks or a year for both charts, read each week's count on its bar, and follow inhale and exhale holds on separate lines.
 - Weekly averages in Analytics start from your first session, and the hold chart counts only the sessions that include a hold.
 - A routine starred or a setting changed in one browser tab carries over to your other open tabs.
-- Pulse trend dates follow your device's day and month order.
+- Pulse Variability has a clearer design. Pick a sensor and a reading from one list, see the latest value above each trend, and tap a trend to read any point. Dates follow your device's day and month order.
+- Open a saved pulse result to see its full analysis, edit its notes, or delete it.
+- When a pulse reading stops early, the reason stays in view with ways to try again. With the camera and chest sensors together, the signal level now drops when both lose your pulse.
+- Estimated Breathing Response shows your progress through its five trials, and its charts shade each inhale where it happened.
 - On desktop, dropping a file on the window or following an outside link no longer replaces the app and ends your session.
 
 ## 0.2.1

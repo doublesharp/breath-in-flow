@@ -349,18 +349,24 @@
                 <div class="help-card">
                   <h4 class="help-card-title">Sensor choices</h4>
                   <ul class="help-list">
+                    <li><strong>Camera:</strong> Cover the rear lens lightly with one fingertip and stay still.</li>
                     <li>
-                      <strong>Camera Pulse:</strong> Cover the rear lens lightly with one fingertip and stay still.
+                      <strong>Chest:</strong> Rest the phone flat on your chest and stay still so movement does not mask
+                      pulse timing.
                     </li>
                     <li>
-                      <strong>Chest Motion:</strong> Rest the phone flat on your chest and stay still so movement does
-                      not mask pulse timing.
-                    </li>
-                    <li>
-                      <strong>Camera + Chest:</strong> Keep the phone steady on your chest with a fingertip over the
-                      rear lens so both signals stay clean.
+                      <strong>Both:</strong> Keep the phone steady on your chest with a fingertip over the rear lens so
+                      both signals stay clean.
                     </li>
                   </ul>
+                </div>
+
+                <div class="help-card">
+                  <h4 class="help-card-title">Trends and saved results</h4>
+                  <p class="text-secondary text-sm">
+                    Tap or drag along a trend to read any point. Under <strong>Recent Results</strong>, open a reading
+                    to see its full analysis, edit its notes, or delete it.
+                  </p>
                 </div>
 
                 <div class="help-card">

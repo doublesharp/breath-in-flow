@@ -131,8 +131,9 @@ describe('measurement trends', () => {
     ]);
     expect(insights).toHaveLength(1);
     expect(insights[0]).toMatchObject({ id: 'rmssd-comparison', direction: 'higher' });
-    expect(insights[0].message).toContain('higher than your recent comparable measurements');
-    expect(insights[0].message).toContain('same protocol, duration, sensor, and conditions');
+    expect(insights[0].message).toBe(
+      'Your latest RMSSD was higher than your recent comparable readings.'
+    );
   });
 
   it('anchors the latest insight to the newest eligible protocol, never an older cohort', () => {
