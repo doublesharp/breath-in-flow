@@ -297,6 +297,28 @@ for (const [key, expected] of [['MARKETING_VERSION', version], ['CURRENT_PROJECT
 NODE
 }
 
+test_ios_privacy_manifest_is_valid() {
+  python3 - "$SOURCE_ROOT/packages/web/ios/App/App/PrivacyInfo.xcprivacy" <<'PYTHON'
+import plistlib
+import re
+import sys
+
+with open(sys.argv[1], 'rb') as manifest_file:
+    manifest = plistlib.load(manifest_file)
+
+# App Store Connect rejects a build whose required-reason entries use any other keys.
+expected = {'NSPrivacyAccessedAPIType', 'NSPrivacyAccessedAPITypeReasons'}
+entries = manifest['NSPrivacyAccessedAPITypes']
+assert entries, 'The privacy manifest declares no required-reason APIs'
+for entry in entries:
+    assert set(entry) == expected, f'Unexpected privacy manifest keys: {sorted(entry)}'
+    assert entry['NSPrivacyAccessedAPIType'].startswith('NSPrivacyAccessedAPICategory')
+    reasons = entry['NSPrivacyAccessedAPITypeReasons']
+    assert reasons and all(re.fullmatch(r'[0-9A-F]{4}\.[0-9]', reason) for reason in reasons)
+assert manifest['NSPrivacyTracking'] is False
+PYTHON
+}
+
 case "${1:-all}" in
   version)
     test_uses_web_package_version
@@ -320,8 +342,12 @@ case "${1:-all}" in
   electron-mode)
     test_electron_mode_selects_native_build
     ;;
+  ios-privacy)
+    test_ios_privacy_manifest_is_valid
+    ;;
   all)
     test_release_versions_match
+    test_ios_privacy_manifest_is_valid
     test_uses_web_package_version
     test_missing_electron_artifact_fails
     test_present_artifacts_are_copied
