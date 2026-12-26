@@ -331,7 +331,7 @@ jobs:
 
             These are custom GitHub builds. See the [installation guide](https://github.com/doublesharp/breath-in-flow#install) for your platform.
 
-            **Android** — Preview APKs use a temporary signing key. Before switching builds, export a backup under **Help → Data** and check that the file is saved outside the app. If Android requires uninstalling the old build, that removes its local data. Restore your backup after installing.
+            **Android** — Preview APKs use a temporary signing key. Before switching builds, export a backup from **Settings**, or from **Help → Data** in version 0.2.1 and earlier, and check that the file is saved outside the app. If Android requires uninstalling the old build, that removes its local data. After installing, restore your backup from **Settings**.
 
             ---
 
