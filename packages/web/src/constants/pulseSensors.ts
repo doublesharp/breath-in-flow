@@ -1,3 +1,5 @@
+import { Capacitor } from '@capacitor/core';
+
 export type PulseSensor = 'camera' | 'accelerometer' | 'dual';
 
 /** A way to read a pulse, and what to tell the person before and during a reading. */
@@ -64,8 +66,11 @@ const computerSensors: PulseSensorOption[] = [
   },
 ];
 
-/** Phones and tablets are driven by touch, and computers by a mouse or trackpad. */
-export const isComputer = (): boolean => window.matchMedia('(pointer: fine)').matches;
+/** The installed apps know. In a browser, a mouse or trackpad means a computer, and touch a phone or tablet. */
+export function isComputer(): boolean {
+  if (Capacitor.isNativePlatform()) return false;
+  return navigator.userAgent.includes('Electron/') || window.matchMedia('(pointer: fine)').matches;
+}
 
 /** The ways this device can read a pulse. */
 export const getPulseSensors = (): PulseSensorOption[] =>

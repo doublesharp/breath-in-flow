@@ -354,7 +354,7 @@
                 tabindex="-1"
                 aria-live="polite"
               >
-                Suggested rate
+                {{ selectedRate === suggestedRate ? 'Suggested rate' : 'Your chosen rate' }}
               </h2>
               <p data-testid="selected-rate" class="mt-4 text-5xl font-semibold tracking-tight text-primary">
                 {{ selectedRate
@@ -712,7 +712,7 @@ const canPause = computed(() => phase.value !== 'TRIAL_BREATHING' || selectedSen
 const finishedTrials = computed(() => currentTrialIndex.value + (phase.value === 'TRIAL_REST' ? 1 : 0));
 
 function describeRhythm({ inhaleTime, exhaleTime }: { inhaleTime: number; exhaleTime: number }): string {
-  return `${inhaleTime} s in, ${exhaleTime} s out`;
+  return `${inhaleTime}s in · ${exhaleTime}s out`;
 }
 
 const phaseHeaderText = computed(() => {

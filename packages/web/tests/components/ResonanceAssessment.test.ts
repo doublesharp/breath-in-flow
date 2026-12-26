@@ -312,7 +312,7 @@ describe('ResonanceAssessment', () => {
     await wrapper.get('[data-testid="start-btn"]').trigger('click');
     await flushPromises();
     expect(phaseHeading(wrapper).text()).toBe('Warm-up');
-    expect(wrapper.text()).toContain('5.5 breaths/min · 4.4 s in, 6.5 s out');
+    expect(wrapper.text()).toContain('5.5 breaths/min · 4.4s in · 6.5s out');
     expect(timeLeft(wrapper).text()).toBe('1:06 left');
 
     await vi.advanceTimersByTimeAsync(67_000);
@@ -906,12 +906,6 @@ describe('ResonanceAssessment', () => {
   });
 
   describe('Result phase', () => {
-    it('shows suggested rate after calculating', async () => {
-      const wrapper = mount(ResonanceAssessment);
-      await showPhase(wrapper, 'RESULT');
-      expect(wrapper.text()).toContain('Suggested rate');
-    });
-
     // The routine an earlier assessment made, linked to it.
     function addEarlierRoutine(name = 'My Resonance Frequency — 5 breaths/min') {
       const routine = useStorage().createConfig({ ...DEFAULT_BREATHING_CONFIG, name });
@@ -1008,7 +1002,9 @@ describe('ResonanceAssessment', () => {
         '5 breaths/minComfort 1 of 5',
         '4.5 breaths/minComfort 1 of 5Best match',
       ]);
+      expect(phaseHeading(wrapper).text()).toBe('Suggested rate');
       await rates[1].trigger('click');
+      expect(phaseHeading(wrapper).text()).toBe('Your chosen rate');
       await buttonNamed(wrapper, 'Done').trigger('click');
       await flushPromises();
       expect(saveAssessment).toHaveBeenLastCalledWith({

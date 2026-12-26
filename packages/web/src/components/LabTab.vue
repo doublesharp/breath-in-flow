@@ -114,7 +114,7 @@
                 :style="{ '--filled': `${durationFilled}%` }"
               />
               <p id="measurement-duration-note" class="text-sm text-muted">
-                Takes about {{ formatTimer(captureDurationSeconds) }} in all, so the signal can settle.
+                Takes about {{ formatDuration(captureDurationSeconds) }} in all, so the signal can settle.
               </p>
             </div>
 
@@ -316,6 +316,7 @@
                   id="measurement-notes"
                   v-model="measurementNotes"
                   rows="2"
+                  :readonly="isSavingMeasurement"
                   class="form-input resize-none"
                   placeholder="Time of day, how you felt, anything that might matter later"
                 />
@@ -337,7 +338,9 @@
             <p v-if="leaveHint" data-testid="leave-hint" role="status">{{ leaveHint }}</p>
             <template v-if="isConfirmingDelete">
               <p id="delete-result-question">Delete this result? This can’t be undone.</p>
-              <button ref="keepResultRef" class="btn-secondary" @click="keepResult">Keep</button>
+              <button ref="keepResultRef" class="btn-secondary" :disabled="isSavingMeasurement" @click="keepResult">
+                Keep
+              </button>
               <button
                 class="btn-danger"
                 aria-describedby="delete-result-question"
@@ -368,7 +371,7 @@
       <h3 id="breathing-response-title">Estimated Breathing Response</h3>
       <p class="chart-summary">Five breathing trials to suggest a practice rate. Takes about 25 minutes.</p>
       <dl v-if="latestAssessment" class="mt-3">
-        <dt class="text-sm text-muted">Suggested practice rate</dt>
+        <dt class="text-sm text-muted">Your practice rate</dt>
         <dd class="text-2xl font-semibold text-primary">
           {{ latestAssessment.selectedRate }}
           <span class="text-base font-normal text-secondary">breaths/min</span>
@@ -485,6 +488,7 @@ import { useHrvStorage, type HrvMeasurement } from '../composables/useHrvStorage
 import { useAppLifecycle } from '../composables/useAppLifecycle';
 import { useModalIsolation } from '../composables/useModalIsolation';
 import { measurementTypeNames } from '../utils/measurementTrends';
+import { formatSeconds } from '../utils/practiceSummary';
 import type {
   AssessmentResult,
   BreathingConfig,
@@ -1163,7 +1167,7 @@ const resultContext = computed(() => {
   return [
     measurementTypeNames[saved?.type ?? selectedProtocol.value?.id ?? 'freeform'],
     formatDate(saved?.completedAt ?? new Date()),
-    formatTimer(Math.round(seconds)),
+    formatSeconds(Math.round(seconds)),
   ].join(' · ');
 });
 
@@ -1207,12 +1211,15 @@ async function saveResults() {
   await loadRecentResults();
 }
 
-function closeResults() {
+async function closeResults() {
   measurementSaveError.value = '';
   isConfirmingDelete.value = false;
   openedMeasurement.value = null;
   showResults.value = false;
   currentAnalysis.value = null;
+  await nextTick();
+  // Focus returns to the row that opened this result, unless another window deleted it.
+  if (document.activeElement === document.body) resultsHeadingRef.value?.focus();
 }
 
 function openResult(measurement: HrvMeasurement) {
@@ -1237,14 +1244,16 @@ async function closeOpenedResult() {
       measurementSaveError.value =
         'This result was deleted or changed in another window. Copy your notes before you close it.';
     }
-    if (!isSaved || !isUpdated) return;
+    if (!isSaved) return;
     await loadRecentResults();
+    if (!isUpdated) return;
   }
-  closeResults();
+  await closeResults();
 }
 
 /** Back and Escape step out of a saved result. A new one has to be saved or discarded. */
 function leaveOpenedResult() {
+  if (isSavingMeasurement.value) return;
   if (isConfirmingDelete.value) keepResult();
   else void closeOpenedResult();
 }

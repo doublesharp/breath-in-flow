@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount, shallowMount } from '@vue/test-utils';
+import { Capacitor } from '@capacitor/core';
 import ResonanceAssessment from '@/components/ResonanceAssessment.vue';
 import { LAST_CONFIG_STORAGE_KEY } from '@/constants/storageKeys';
 import { goBackInModal } from '@/composables/useModalIsolation';
@@ -242,6 +243,21 @@ describe('LabTab.vue', () => {
     expect(wrapper.text()).toContain('Try again');
     expect(wrapper.text()).not.toContain('Change sensor');
     touchPoints.mockRestore();
+  });
+
+  it.each([
+    ['a tablet with a trackpad', { maxTouchPoints: 0 }, true, 3],
+    ['a computer with a touchscreen', { userAgent: 'Electron/45.2.1' }, false, 0],
+  ])('offers what %s can do in the installed app', (_device, facts, isNative, sensors) => {
+    const platform = [
+      vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(isNative),
+      ...Object.entries(facts).map(([fact, value]) =>
+        vi.spyOn(navigator, fact as 'userAgent', 'get').mockReturnValue(value as string)
+      ),
+    ];
+    const wrapper = shallowMount(LabTab);
+    expect(wrapper.findAll('[data-testid="sensor-selection"] button')).toHaveLength(sensors);
+    platform.forEach((spy) => spy.mockRestore());
   });
 
   it('labels and isolates the preparation dialog, then restores focus on safe Escape', async () => {
@@ -567,7 +583,7 @@ describe('LabTab.vue', () => {
     ) as HTMLInputElement;
     expect(range.value).toBe('300');
     expect(document.getElementById(range.getAttribute('aria-describedby')!)?.textContent).toContain(
-      'Takes about 5:08 in all'
+      'Takes about 5 min 8 sec in all'
     );
 
     const startButton = Array.from(document.body.querySelectorAll('button')).find(
@@ -982,7 +998,7 @@ describe('LabTab.vue', () => {
     it('reopens a result with its notes and leaves it unchanged on Escape', async () => {
       const { row } = await openFirstResult();
       expect(dialog()!.querySelector('[data-testid="result-context"]')?.textContent).toMatch(
-        /^Quick Check · .*2026.* · 2:00$/
+        /^Quick Check · .*2026.* · 2m$/
       );
       expect(dialog()!.querySelector('textarea')!.value).toBe('After coffee');
       expect(dialog()!.textContent).not.toContain('Discard');
@@ -1015,9 +1031,10 @@ describe('LabTab.vue', () => {
     });
 
     it('keeps typed notes on screen when another window deleted or changed the result', async () => {
-      await openFirstResult();
+      const { wrapper } = await openFirstResult();
       writeNotes('After tea');
       hrvStorageMock.updateMeasurementNotes.mockResolvedValue(false);
+      hrvStorageMock.getMeasurements.mockResolvedValue(saved.slice(1));
       clickBodyButton('Done');
       await flushPromises();
       expect(dialog()!.querySelector('[role="alert"]')?.textContent).toContain('in another window');
@@ -1025,6 +1042,37 @@ describe('LabTab.vue', () => {
       clickBodyButton('Close without saving');
       await flushPromises();
       expect(dialog()).toBeNull();
+      // The list no longer offers the deleted result, so focus goes to its heading.
+      expect(wrapper.findComponent(HrvTrends).props('measurements')).toHaveLength(6);
+      expect(document.activeElement?.textContent).toBe('Recent results');
+    });
+
+    it.each([
+      ['notes are saved', 'Done', hrvStorageMock.updateMeasurementNotes],
+      ['the result is deleted', 'Delete', hrvStorageMock.deleteMeasurement],
+    ])('takes no typing and stays open while %s', async (_task, button, write) => {
+      await openFirstResult();
+      writeNotes('After tea');
+      if (button === 'Delete') clickBodyButton('Delete result');
+      await flushPromises();
+      let finish!: (value: boolean) => void;
+      write.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+      write.mockClear();
+      clickBodyButton(button);
+      await flushPromises();
+
+      expect(dialog()!.querySelector('textarea')!.readOnly).toBe(true);
+      const buttons = [...dialog()!.querySelectorAll<HTMLButtonElement>('.task-actions button')];
+      expect(buttons.every(({ disabled }) => disabled)).toBe(true);
+      expect(goBackInModal()).toBe(true);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await flushPromises();
+      expect(dialog()!.textContent?.includes('This can’t be undone.')).toBe(button === 'Delete');
+
+      finish(true);
+      await flushPromises();
+      expect(dialog()).toBeNull();
+      expect(write).toHaveBeenCalledOnce();
     });
 
     it('deletes a result only after confirmation', async () => {
@@ -1032,7 +1080,7 @@ describe('LabTab.vue', () => {
       clickBodyButton('Delete result');
       await flushPromises();
       expect(dialog()!.textContent).toContain('This can’t be undone.');
-      expect(document.activeElement?.textContent).toBe('Keep');
+      expect(document.activeElement?.textContent?.trim()).toBe('Keep');
 
       // Back only withdraws the question.
       expect(goBackInModal()).toBe(true);
@@ -1058,7 +1106,7 @@ describe('LabTab.vue', () => {
     });
   });
 
-  it('shows the suggested rate even before any standalone measurements', async () => {
+  it('shows the chosen rate even before any standalone measurements', async () => {
     hrvStorageMock.getLatestAssessment.mockResolvedValueOnce({
       id: crypto.randomUUID(),
       trials: [],
@@ -1070,7 +1118,7 @@ describe('LabTab.vue', () => {
     const wrapper = shallowMount(LabTab);
     await flushPromises();
 
-    expect(wrapper.text()).toContain('Suggested practice rate');
+    expect(wrapper.text()).toContain('Your practice rate');
     expect(wrapper.findComponent(LabInsights).exists()).toBe(false);
     expect(wrapper.text()).not.toContain('Recent results');
   });
@@ -1101,7 +1149,7 @@ describe('LabTab.vue', () => {
     expect(wrapper.get('[data-testid="assessment-notice"]').text()).toContain(
       '“My Resonance Frequency — 5.5 breaths/min” is ready in Routines'
     );
-    expect(wrapper.text()).toContain('Suggested practice rate');
+    expect(wrapper.text()).toContain('Your practice rate');
 
     await open();
     expect(wrapper.find('[data-testid="assessment-notice"]').exists()).toBe(false);
