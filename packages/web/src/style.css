@@ -19,6 +19,9 @@
   --line-strong: rgba(229, 220, 197, 0.22);
   /* The edge of something to press or type in. At least 3:1 on every surface. */
   --line-control: rgba(229, 220, 197, 0.45);
+  --focus-ring: var(--accent-sage);
+  /* How much of the screen an iPhone keyboard covers. Set by utils/inputMethods.ts. */
+  --keyboard: 0px;
   --arrow-on-dark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23b5c7bb' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --arrow-on-light: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2351685d' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --select-arrow: var(--arrow-on-dark);
@@ -51,9 +54,11 @@
 
 html {
   background: var(--surface-page);
+  scroll-padding-bottom: var(--keyboard);
 }
 
 body {
+  padding-bottom: var(--keyboard);
   @apply text-white min-h-screen antialiased;
   font-family: 'Avenir Next', 'Helvetica Neue', system-ui, sans-serif;
   background: var(--surface-page);
@@ -64,6 +69,13 @@ body {
 }
 textarea {
   text-wrap: wrap;
+}
+
+/* Behind a dialog. See holdPage() in useModalIsolation.ts. */
+html[data-held] #app {
+  position: fixed;
+  inset: 0;
+  overflow: hidden auto;
 }
 
 /* Keep every native action comfortably tappable across phone layouts. */
@@ -217,12 +229,25 @@ textarea {
   outline-offset: 4px;
 }
 
-button:focus-visible,
-a:focus-visible,
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible {
-  outline: 2px solid var(--accent-sage);
+/* Leaves the label and the focus ring in view when a keyboard opens. */
+input,
+textarea {
+  scroll-margin-block: 2.25rem 0.75rem;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+}
+/* A box drawn around its input shows the ring for it. */
+:is(.selectable-row, .library-search, .file-button, .feeling-scores label):has(
+  input:focus-visible
+) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+/* Set by utils/inputMethods.ts. A field keeps its ring, to show where typing goes. */
+html[data-pointer] :is(label:has(:focus-visible), :focus-visible:not(input, select, textarea)) {
+  outline: none !important;
 }
 
 .btn-primary,
@@ -485,7 +510,7 @@ button:disabled {
   flex: 1;
   padding: 0 0.5rem 0 1rem;
   background: var(--surface-card);
-  border: 1px solid var(--line-subtle);
+  border: 1px solid var(--line-control);
   border-radius: 0.7rem;
   color: var(--text-muted);
 }
@@ -509,7 +534,7 @@ button:disabled {
   color: var(--text-muted);
 }
 .library-search input:focus-visible {
-  outline-offset: -3px;
+  outline: none;
 }
 .search-clear {
   display: flex;
@@ -786,11 +811,6 @@ button:disabled {
   margin: 0;
   opacity: 0;
   cursor: pointer;
-}
-
-.selectable-row:has(:focus-visible) {
-  outline: 2px solid var(--accent-sage);
-  outline-offset: 2px;
 }
 
 /* An on/off setting: a filled track when on, an outline when off. */

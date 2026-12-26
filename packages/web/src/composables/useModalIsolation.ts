@@ -58,7 +58,21 @@ document.addEventListener('focusin', rememberControl, true);
 const activeIsolations: ActiveIsolation[] = [];
 const isolatedElements = new Map<HTMLElement, OriginalAttributes>();
 
+/**
+ * Keeps the page still behind a dialog. Meanwhile the app scrolls in a box of its own, at the same position:
+ * nothing looks different, but neither a drag on the dialog nor an iPhone centering a field can move it.
+ */
+function holdPage(hold: boolean) {
+  const app = document.getElementById('app');
+  if (!app) return;
+  const top = hold ? window.scrollY : app.scrollTop;
+  document.documentElement.toggleAttribute('data-held', hold);
+  if (hold) app.scrollTop = top;
+  else window.scrollTo(0, top);
+}
+
 function isolate(isolation: ActiveIsolation) {
+  if (!activeIsolations.length) holdPage(true);
   activeIsolations.push(isolation);
   for (const element of isolation.background) {
     if (isolatedElements.has(element)) continue;
@@ -73,6 +87,7 @@ function isolate(isolation: ActiveIsolation) {
 
 function release(isolation: ActiveIsolation) {
   activeIsolations.splice(activeIsolations.indexOf(isolation), 1);
+  if (!activeIsolations.length) holdPage(false);
   for (const element of isolation.background) {
     if (activeIsolations.some((other) => other.background.includes(element))) continue;
     const original = isolatedElements.get(element);

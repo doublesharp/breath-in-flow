@@ -511,6 +511,7 @@
                   id="routine-name"
                   v-model="configName"
                   type="text"
+                  enterkeyhint="done"
                   :maxlength="MAX_PRESET_NAME_LENGTH"
                   class="form-input"
                 />

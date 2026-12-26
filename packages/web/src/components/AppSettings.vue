@@ -17,9 +17,7 @@
           >
             Export backup
           </button>
-          <label
-            class="btn-secondary min-h-11 cursor-pointer focus-within:outline-2 focus-within:outline-offset-4 focus-within:outline-sage"
-          >
+          <label class="btn-secondary file-button min-h-11 cursor-pointer">
             Restore backup
             <input
               data-testid="import-backup-input"

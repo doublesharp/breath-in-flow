@@ -4,8 +4,8 @@
 
 - App Store and Google Play builds update through their store and leave out the GitHub update checks and download links.
 - The Practice artwork reaches the top of the screen on iPhone with its birds clear of the app's name, and the clock and battery icons stay readable over light and dark screens. Android phones show the app's green behind their system bars.
-- Turning a phone sideways keeps text and controls clear of the camera housing, and Start practice and the buttons under it stay above the tab bar.
-- Buttons no longer look pressed after a tap turns them off on touch screens, and a button you can't use yet looks dimmed.
+- Turning a phone sideways keeps text and controls clear of the camera housing, and Start practice and the buttons under it stay above the tab bar. Turning an iPhone back no longer leaves a green strip or pushes the page down.
+- Buttons no longer look pressed after a tap turns them off on touch screens, a tap no longer leaves an outline on the next control, and a button you can't use yet looks dimmed.
 - The breathing circle opens fully as a practice ends, and the page shows your time, breaths, sets, and longest hold, with one place for notes that save themselves as you type. A practice you finish by hand between sets ends on the same page.
 - Check-ins name both ends of the comfort scale and the feeling you choose.
 - Stopping early offers to save, keep practicing, or discard in plain words, and short messages confirm a save without waiting for a tap.
@@ -14,7 +14,8 @@
 - Settings has its own button at the top for backups, your goal, reminders, privacy, and erasing your data. Every Help topic now fits on screen, with new ones for Routines and the Journal, and both screens give their text more room when you turn a phone sideways.
 - A Sound button under Start practice opens the sound and voice settings, and a crossed-out timer hides the countdown during a practice. On tablets and computers, the buttons at the top of a practice show their names.
 - Buttons and fields have clearer outlines, countdown numbers are bolder, and the words inside the breathing circle stay clear of it on every screen.
-- Searching your routines on an iPhone no longer zooms the page.
+- On iPhone, a page or dialog now ends above the keyboard, so the field you type in and the buttons under it stay in view, upright or sideways. Return closes the keyboard, number fields open a number pad, and searching no longer zooms the page.
+- A page keeps its place behind a dialog, however you scroll or drag.
 - The tab bar and dialog buttons stay fully in view on narrow Android phones once you have Morning Readiness results.
 - On iPhone, Practice fits the screen without scrolling, pages scroll behind a clean status bar, and reminder times stay clear of the button beside them.
 - Folding or unfolding a phone during a practice keeps the practice running, and a pulse reading says so when another app takes the camera in split screen.

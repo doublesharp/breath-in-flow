@@ -258,6 +258,36 @@ test('the birds in the artwork stay clear of the app name, with and without a no
   }
 });
 
+test('a page keeps its place behind a dialog', async ({ page }) => {
+  await completeOnboarding(page);
+  await page.getByRole('button', { name: 'Routines', exact: true }).click();
+  await expect(page.getByTestId('recommended-actions')).toHaveCount(0);
+  const routine = page.getByText('Coherent Breathing', { exact: true });
+  const place = async () => Math.round((await routine.boundingBox())!.y);
+  // Down, then up a little, which brings the header back.
+  for (const top of [240, 180]) {
+    await page.evaluate((to) => scrollTo(0, to), top);
+    await waitForLayout(page);
+  }
+  const before = await place();
+
+  await page.getByRole('button', { name: 'Open settings' }).click();
+  const settings = page.getByRole('dialog', { name: 'Settings' });
+  await settings.getByRole('heading', { name: 'Settings' }).hover();
+  await page.mouse.wheel(0, 120);
+  // A wheel keeps scrolling for a moment.
+  await page.waitForTimeout(500);
+  expect(await place()).toBe(before);
+
+  await settings.getByRole('button', { name: 'Close settings' }).click();
+  await expect(settings).toBeHidden();
+  await waitForLayout(page);
+  expect(await place()).toBe(before);
+  await expect(page.getByRole('button', { name: 'Open settings' })).toBeInViewport({ ratio: 1 });
+  await page.mouse.wheel(0, 60);
+  await expect.poll(place).toBe(before - 60);
+});
+
 test('preset editing and local data erasure stay usable on a narrow phone', async ({
   page,
 }, testInfo) => {

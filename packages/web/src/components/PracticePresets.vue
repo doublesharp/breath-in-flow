@@ -43,6 +43,7 @@
           ref="searchInput"
           v-model="search"
           type="search"
+          enterkeyhint="search"
           placeholder="Search routines"
           autocomplete="off"
         />

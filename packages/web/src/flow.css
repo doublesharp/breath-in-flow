@@ -25,6 +25,7 @@
   --line-subtle: #193e3426;
   --line-strong: #193e344d;
   --line-control: #193e3490;
+  --focus-ring: #b2551e;
   --select-arrow: var(--arrow-on-light);
   background: var(--paper);
   color: var(--ink);
@@ -70,7 +71,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   justify-content: center;
   padding: max(var(--gutter), env(safe-area-inset-top, 0px))
     max(var(--gutter), env(safe-area-inset-right, 0px))
-    max(var(--gutter), env(safe-area-inset-bottom, 0px))
+    max(var(--gutter) + var(--keyboard), env(safe-area-inset-bottom, 0px))
     max(var(--gutter), env(safe-area-inset-left, 0px));
   background: rgb(5 28 26 / 58%);
   backdrop-filter: blur(6px);
@@ -243,9 +244,6 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   .flow-paper .btn-ghost:hover {
     background: #23645313;
   }
-}
-.flow-paper :focus-visible {
-  outline-color: #b2551e;
 }
 .flow-paper .mobile-nav,
 .mobile-nav {
@@ -746,6 +744,8 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   color: var(--paper);
   font-family: 'Avenir Next', 'Helvetica Neue', system-ui, sans-serif;
   isolation: isolate;
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px), var(--keyboard));
+  scroll-padding-bottom: var(--keyboard);
 }
 .session-frame {
   display: flex;
@@ -1091,6 +1091,8 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
 .session-notes textarea {
   min-height: 4rem;
   background: #153434;
+  /* Leaves the Done button in view above a keyboard. */
+  scroll-margin-bottom: 5.25rem;
 }
 .session-notes [role='alert'] {
   margin-top: 0.35rem;
@@ -1459,6 +1461,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   --accent-sage: #b1c8b5;
   --line-strong: #d9ffe44d;
   --line-control: #d9ffe473;
+  --focus-ring: var(--accent-sage);
   --surface-page: #0b2929;
   --surface-inset: #163b38;
   --select-arrow: var(--arrow-on-dark);
@@ -1615,10 +1618,6 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
 .feeling-scores .chosen {
   background: var(--fir);
   color: var(--paper);
-}
-.feeling-scores label:focus-within {
-  outline: 2px solid #b56035;
-  outline-offset: 2px;
 }
 @media (hover: hover) {
   .feeling-scores label:hover {
@@ -2011,6 +2010,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   display: flex;
   flex-direction: column;
   padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: var(--keyboard);
   background: var(--surface-page);
 }
 .task-body {
@@ -2027,7 +2027,8 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   justify-content: center;
   gap: 0.65rem;
   padding: 0.85rem max(1.25rem, env(safe-area-inset-right, 0px))
-    max(0.85rem, env(safe-area-inset-bottom, 0px)) max(1.25rem, env(safe-area-inset-left, 0px));
+    max(0.85rem, env(safe-area-inset-bottom, 0px) - var(--keyboard))
+    max(1.25rem, env(safe-area-inset-left, 0px));
   border-top: 1px solid var(--line-subtle);
 }
 .task-actions > button {
@@ -2090,6 +2091,14 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   .task-dialog .task-actions > p {
     flex: 1 1 10rem;
     max-width: max-content;
+  }
+}
+
+/* Sideways, a keyboard leaves room for little more than a field, so the whole dialog scrolls. */
+@media (max-height: 500px) and (orientation: landscape) {
+  html[data-keyboard] :is(.flow-overlay > :first-child, .task-dialog) {
+    display: block;
+    overflow-y: auto;
   }
 }
 

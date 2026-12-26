@@ -421,6 +421,32 @@ describe('useModalIsolation', () => {
     );
   });
 
+  it('holds the page where it was scrolled to until the last dialog closes', async () => {
+    const app = document.body.appendChild(document.createElement('div'));
+    app.id = 'app';
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    vi.spyOn(window, 'scrollY', 'get').mockReturnValue(480);
+    const held = () => document.documentElement.hasAttribute('data-held');
+    const wrapper = mount(StackedHarness, { attachTo: document.body });
+    const vm = wrapper.vm as unknown as { first: boolean; second: boolean };
+
+    await press('stack-trigger');
+    expect(held()).toBe(true);
+    expect(app.scrollTop).toBe(480);
+    await press('stack-continue');
+    vm.first = false;
+    await nextTick();
+    expect(held()).toBe(true);
+    expect(scrollTo).not.toHaveBeenCalled();
+
+    vm.second = false;
+    await nextTick();
+    expect(held()).toBe(false);
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 480);
+    app.remove();
+    vi.restoreAllMocks();
+  });
+
   it('returns focus to the page when one dialog replaces another in the same update', async () => {
     const wrapper = mount(StackedHarness, { attachTo: document.body });
     const vm = wrapper.vm as unknown as { first: boolean; second: boolean };

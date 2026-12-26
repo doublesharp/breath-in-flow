@@ -221,6 +221,8 @@ let lastScrollY = 0;
 const SCROLL_THRESHOLD = 10;
 
 function onScroll() {
+  // The page only seems to be at its top while a dialog holds it. See useModalIsolation.
+  if (document.documentElement.hasAttribute('data-held')) return;
   const currentY = window.scrollY;
   if (currentY < 50) {
     // Always show near top of page
@@ -238,6 +240,8 @@ function onScroll() {
 // The page itself scrolls, so a new tab would otherwise open part-way down.
 function showTabFromTop() {
   window.scrollTo(0, 0);
+  // This is what scrolls while a dialog is open.
+  document.getElementById('app')?.scrollTo(0, 0);
 }
 
 onMounted(async () => {

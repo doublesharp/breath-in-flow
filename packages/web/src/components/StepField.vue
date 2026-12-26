@@ -13,6 +13,8 @@
         :min="min"
         :max="max"
         :step="fractions ? 'any' : 1"
+        :inputmode="fractions ? 'decimal' : 'numeric'"
+        enterkeyhint="done"
         :aria-describedby="hint ? `${id}-hint` : undefined"
         class="form-input"
       />

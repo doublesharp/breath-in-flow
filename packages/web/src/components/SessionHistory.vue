@@ -67,7 +67,14 @@
 
       <h3 class="flow-kicker">Sessions</h3>
       <div v-if="isFiltering || sessions.length > UNFILTERED_SESSIONS" class="journal-tools">
-        <input v-model="query" aria-label="Search journal" class="form-input" type="search" placeholder="Search" />
+        <input
+          v-model="query"
+          aria-label="Search journal"
+          class="form-input"
+          type="search"
+          enterkeyhint="search"
+          placeholder="Search"
+        />
         <select v-model="routine" class="form-select" aria-label="Filter by routine">
           <option value="">All routines</option>
           <option v-for="name in routineNames" :key="name" :value="name">{{ name }}</option>
