@@ -45,6 +45,8 @@
           </label>
         </fieldset>
 
+        <p class="mt-4 text-sm text-muted">Breath in Flow supports general wellness. It isn’t medical care.</p>
+
         <p v-if="saveError" role="alert" class="mt-4 text-sm text-danger">{{ saveError }}</p>
       </div>
 
