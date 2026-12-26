@@ -158,7 +158,7 @@ describe('LabTab.vue', () => {
     const wrapper = shallowMount(LabTab);
     const footnote = wrapper.get('p.text-muted:last-child');
     expect(footnote.text()).toBe(
-      'Pulse estimates are for general wellness and personal trend tracking — not for medical diagnosis.'
+      'Pulse estimates are for general wellness and personal trend tracking, not for medical diagnosis.'
     );
   });
 
@@ -1285,7 +1285,7 @@ describe('LabTab.vue', () => {
     await wrapper.vm.$nextTick();
 
     expect((wrapper.vm as unknown as { signalGuidance: string }).signalGuidance).toBe(
-      'Pulse detected — keep still'
+      'Pulse detected. Keep still.'
     );
     expect(document.body.querySelector('hr-tachogram-stub')).not.toBeNull();
 

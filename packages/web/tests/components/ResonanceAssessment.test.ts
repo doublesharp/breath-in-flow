@@ -696,9 +696,12 @@ describe('ResonanceAssessment', () => {
       }
       expect(calculate.attributes('disabled')).toBeUndefined();
       expect(wrapper.text()).not.toContain('Rate comfort for all 5 trials to continue');
+      const step = wrapper.get<HTMLElement>('.task-body').element;
+      step.scrollTop = 900;
       await calculate.trigger('click');
 
       expect(phaseHeading(wrapper).text()).toBe('Suggested rate');
+      expect(step.scrollTop).toBe(0);
       const rates = wrapper.get('[role="group"][aria-label="Practice rate"]').findAll('button');
       expect(rates).toHaveLength(5);
       await rates[0].trigger('click');

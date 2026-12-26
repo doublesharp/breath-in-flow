@@ -42,7 +42,7 @@
           ></textarea>
           <button
             type="button"
-            class="btn-ghost discard-action"
+            class="btn-ghost discard-action under-notes"
             :class="{ invisible: confirmingDelete }"
             @click="askToDelete"
           >

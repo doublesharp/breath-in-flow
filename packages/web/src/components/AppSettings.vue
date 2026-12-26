@@ -462,7 +462,7 @@ const feedbackStatus = ref<string | null>(null);
 const FEEDBACK_LABELS: Record<string, string> = {
   share: 'Opened the share sheet.',
   email: 'Opened your email app.',
-  clipboard: 'Copied the details to your clipboard — paste them into a message.',
+  clipboard: 'Copied the details to your clipboard. Paste them into a message.',
 };
 
 async function handleFeedback() {

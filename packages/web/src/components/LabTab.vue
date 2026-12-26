@@ -322,7 +322,7 @@
                 <button
                   v-if="openedMeasurement"
                   type="button"
-                  class="btn-ghost discard-action"
+                  class="btn-ghost discard-action under-notes"
                   :class="{ invisible: isConfirmingDelete }"
                   :disabled="isSavingMeasurement"
                   @click="confirmDelete"
@@ -451,7 +451,7 @@
     </section>
 
     <p class="text-sm text-muted">
-      Pulse estimates are for general wellness and personal trend tracking — not for medical diagnosis.
+      Pulse estimates are for general wellness and personal trend tracking, not for medical diagnosis.
     </p>
   </div>
 </template>
@@ -662,11 +662,11 @@ const signalGuidance = computed(() => {
   if (hrDataPoints.value.length === 0 && sensorQuality.value <= 0) return 'Waiting for a pulse';
   if (sensorQuality.value < 0.35) {
     return selectedSensor.value === 'accelerometer'
-      ? 'Too much movement — keep the phone still on your chest'
-      : 'Signal is weak — reposition your finger over the camera';
+      ? 'Too much movement. Keep the phone still on your chest.'
+      : 'The signal is weak. Reposition your finger over the camera.';
   }
   if (sensorQuality.value < 0.6) return 'Hold still for a steadier signal';
-  return 'Pulse detected — keep still';
+  return 'Pulse detected. Keep still.';
 });
 
 const RAW_SIGNAL_MS = 7_000;

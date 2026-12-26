@@ -129,8 +129,12 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
 .stop-actions > button {
   flex: auto;
 }
-.flow-paper .discard-action {
+.discard-action {
   color: var(--text-danger);
+}
+.discard-action.under-notes {
+  display: block;
+  margin: 0.35rem auto 0;
 }
 
 /* A confirmation that needs no answer shows over the artwork, clear of the controls, and leaves by itself. */
@@ -592,10 +596,6 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
 }
 .session-details .form-label {
   margin-top: 1rem;
-}
-.session-details .discard-action {
-  display: block;
-  margin: 0.35rem auto 0;
 }
 @media (max-width: 1023px) {
   /* The header floats over the artwork, so only the tab bar takes height from the page. */

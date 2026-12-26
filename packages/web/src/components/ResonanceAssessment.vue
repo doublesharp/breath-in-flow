@@ -1,7 +1,7 @@
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
     <div ref="assessmentContentRef" class="flex min-h-0 flex-1 flex-col">
-      <div class="task-body">
+      <div ref="stepRef" class="task-body">
         <div class="mx-auto flex min-h-full max-w-xl flex-col gap-6 py-6">
           <!-- ======================== INTRO PHASE ======================== -->
           <template v-if="phase === 'INTRO'">
@@ -22,8 +22,8 @@
             </header>
 
             <p class="rounded-xl border border-clay/25 bg-clay/10 p-4 text-sm leading-relaxed text-primary">
-              Breathe through your nose. Keep breathing comfortable and shallow — do not breathe deeply. If you feel
-              faint, dizzy, or your heart beats too hard, take shallower, smoother breaths.
+              Breathe through your nose. Keep breathing comfortable and shallow. Do not breathe deeply. If you feel
+              faint or dizzy, or your heart beats too hard, take shallower, smoother breaths.
             </p>
 
             <div>
@@ -586,12 +586,15 @@ const currentTrialIndex = ref(0);
 const isPaused = ref(false);
 const showCancelConfirm = ref(false);
 const assessmentContentRef = ref<HTMLElement | null>(null);
+const stepRef = ref<HTMLElement | null>(null);
 const phaseHeadingRef = ref<HTMLElement | null>(null);
 const cancelDialogRef = ref<HTMLElement | null>(null);
 const cancelSafeActionRef = ref<HTMLElement | null>(null);
 
 watch(phase, async () => {
   await nextTick();
+  // Every step shares this scroll area. Without this, a step opens as far down as the last one was scrolled.
+  if (stepRef.value) stepRef.value.scrollTop = 0;
   phaseHeadingRef.value?.focus();
 });
 
