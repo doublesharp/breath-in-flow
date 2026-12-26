@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - App Store and Google Play builds update through their store and leave out the GitHub update checks and download links.
 - The Practice artwork reaches the top of the screen on iPhone with its birds clear of the app's name, and the clock and battery icons stay readable over light and dark screens and behind dialogs. Android phones show the app's green behind their system bars.
