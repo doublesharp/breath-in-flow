@@ -6,8 +6,11 @@ SOURCE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BUILD_SCRIPT_SOURCE="${BUILD_SCRIPT_UNDER_TEST:-$SOURCE_ROOT/scripts/build.sh}"
 TEST_TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/breath in flow-build-test.XXXXXX")"
 
+completed=
 cleanup() {
   rm -rf "$TEST_TMP_ROOT"
+  # Bash 3.2 on macOS exits 0 after an unset variable, so a crash would look like a pass.
+  [[ -n "$completed" ]] || exit 1
 }
 trap cleanup EXIT
 
@@ -338,6 +341,13 @@ for (const [key, expected] of [['MARKETING_VERSION', version], ['CURRENT_PROJECT
 NODE
 }
 
+# A size-specific copy of the launch icon would win over the square one and look squashed.
+test_android_launch_icon_is_unique() {
+  local res="$SOURCE_ROOT/packages/web/android/app/src/main/res"
+  [[ "$(find "$res" -name 'splash*' | sort)" == "$res/drawable-nodpi/splash_icon.png" ]] ||
+    fail "Android should have one launch icon at drawable-nodpi/splash_icon.png"
+}
+
 test_ios_privacy_manifest_is_valid() {
   python3 - "$SOURCE_ROOT/packages/web/ios/App/App/PrivacyInfo.xcprivacy" <<'PYTHON'
 import plistlib
@@ -376,6 +386,7 @@ case "${1:-all}" in
     test_android_build_rejects_stale_native_assets
     test_signed_android_build
     test_signed_play_bundle
+    test_android_launch_icon_is_unique
     ;;
   workspace-order)
     test_workspace_build_orders_shared_before_web
@@ -397,6 +408,7 @@ case "${1:-all}" in
     test_android_build_rejects_stale_native_assets
     test_signed_android_build
     test_signed_play_bundle
+    test_android_launch_icon_is_unique
     test_workspace_build_orders_shared_before_web
     test_desktop_builds_prepare_shared
     test_electron_mode_selects_native_build
@@ -406,4 +418,5 @@ case "${1:-all}" in
     ;;
 esac
 
+completed=1
 printf 'PASS: build script release artifact checks\n'

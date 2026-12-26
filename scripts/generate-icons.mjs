@@ -20,7 +20,10 @@ const centeredMark = (width, height, size) =>
   `<g transform="translate(${(width - size) / 2} ${(height - size) / 2}) scale(${size / 64})">${mark}</g>`;
 const icon = svg(backdrop(64, 64) + centeredMark(64, 64, 56));
 const roundedIcon = svg(backdrop(64, 64, 14) + centeredMark(64, 64, 56));
-const foreground = svg(centeredMark(64, 64, 51.2));
+// Launchers crop this layer to a 72dp shape, so the mark stays inside the 66dp safe zone.
+const foreground = svg(centeredMark(64, 64, 42));
+// Themed icons use only the shape. Android 13 and later fill it with the wallpaper's colors.
+const monochrome = foreground.replace(/#[0-9a-f]{6}|url\(#sunrise\)/g, '#fff');
 
 function write(path, data) {
   mkdirSync(dirname(path), { recursive: true });
@@ -99,34 +102,11 @@ for (const [density, factor] of Object.entries({
     png(svg(backdrop(64, 64, 32) + centeredMark(64, 64, 56)), 48 * factor)
   );
   write(join(directory, 'ic_launcher_foreground.png'), png(foreground, 108 * factor));
-  write(join(directory, 'ic_launcher_background.png'), png(svg(backdrop(64, 64)), 108 * factor));
+  write(join(directory, 'ic_launcher_monochrome.png'), png(monochrome, 108 * factor));
 }
 
-// Preserve existing launch-screen sizes and use the same centered mark in every orientation.
-for (const entry of readdirSync(res, { withFileTypes: true })) {
-  if (!entry.isDirectory() || !entry.name.startsWith('drawable')) continue;
-  const path = join(res, entry.name, 'splash.png');
-  if (!readdirSync(join(res, entry.name)).includes('splash.png')) continue;
-  if (entry.name === 'drawable') {
-    write(path, png(svg(centeredMark(64, 64, 48)), 432));
-  } else {
-    const original = readFileSync(path);
-    const width = original.readUInt32BE(16);
-    const height = original.readUInt32BE(20);
-    write(
-      path,
-      png(
-        svg(
-          backdrop(width, height) + centeredMark(width, height, Math.min(width, height) * 0.3),
-          width,
-          height
-        ),
-        width,
-        height
-      )
-    );
-  }
-}
+// Android draws the launch icon in a square 288dp box and shows its middle two thirds.
+write(join(res, 'drawable-nodpi/splash_icon.png'), png(svg(centeredMark(64, 64, 48)), 1152));
 
 const iosAssets = join(web, 'ios/App/App/Assets.xcassets');
 write(join(iosAssets, 'AppIcon.appiconset/AppIcon-512@2x.png'), png(icon, 1024));
