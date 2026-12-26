@@ -1,5 +1,5 @@
 <template>
-  <div class="journal animate-fade-in">
+  <div class="journal">
     <Teleport to="body">
       <Transition name="modal">
         <div

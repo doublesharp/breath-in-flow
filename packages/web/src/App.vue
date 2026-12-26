@@ -294,6 +294,10 @@ provide('clearSelectedConfig', clearSelectedConfig);
     transform 0.16s ease;
 }
 
+.fade-leave-active {
+  transition-duration: 0.08s;
+}
+
 .fade-enter-from {
   opacity: 0;
   transform: translateY(4px);

@@ -210,6 +210,18 @@ describe('useModalIsolation', () => {
     expect(background.attributes('aria-hidden')).toBeUndefined();
   });
 
+  it('returns to a tapped control in browsers that leave focus on the page', async () => {
+    const wrapper = mount(Harness, { attachTo: document.body });
+    const trigger = wrapper.get<HTMLElement>('[data-testid="trigger"]');
+    await trigger.trigger('click');
+    await nextTick();
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="initial"]').element);
+
+    (wrapper.vm as unknown as { open: boolean }).open = false;
+    await nextTick();
+    expect(document.activeElement).toBe(trigger.element);
+  });
+
   it('preserves background attributes that existed before the dialog opened', async () => {
     const wrapper = mount(Harness, { attachTo: document.body });
     const background = wrapper.get('[data-testid="background"]');

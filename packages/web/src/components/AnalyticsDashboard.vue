@@ -1,5 +1,5 @@
 <template>
-  <div class="analytics animate-fade-in">
+  <div class="analytics">
     <p class="flow-kicker">All time</p>
     <h2 class="page-title">Analytics</h2>
 

@@ -39,6 +39,15 @@ function focusableElements(dialog: HTMLElement): HTMLElement[] {
   );
 }
 
+// Safari and iOS leave focus on the page when a button is clicked or tapped, so the
+// focused element alone does not say which control opened a dialog.
+let lastControl: HTMLElement | null = null;
+function rememberControl({ target }: Event) {
+  lastControl = target instanceof Element ? target.closest<HTMLElement>(FOCUSABLE_SELECTOR) : null;
+}
+document.addEventListener('click', rememberControl, true);
+document.addEventListener('focusin', rememberControl, true);
+
 // Open dialogs, oldest first. Only the newest handles keys and Back, so a nested
 // dialog cancels itself without the parent also closing.
 //
@@ -158,6 +167,7 @@ export function useModalIsolation(
   }
 
   function focusedElement(): HTMLElement | null {
+    if (lastControl?.isConnected) return lastControl;
     return document.activeElement instanceof HTMLElement ? document.activeElement : null;
   }
 
