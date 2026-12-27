@@ -2,6 +2,11 @@
 set -euo pipefail
 
 # Preview is an explicit distribution channel. Never fall back to it if signing fails.
+# A stable release must be upgradable in place. Preview signing remains
+# available for prereleases and manual test builds only.
+if [[ "${GITHUB_REF:-}" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    ANDROID_SIGNING_MODE=signed
+fi
 case "${ANDROID_SIGNING_MODE:-preview}" in
   preview)
     pnpm build:android

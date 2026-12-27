@@ -189,6 +189,17 @@ test_android_build_orders_and_versions_release_inputs() {
     fail 'Gradle did not receive package-derived Android version metadata'
 }
 
+test_stable_android_requires_signing() {
+  local fixture
+  fixture="$(create_fixture stable-signing 0.0.3 0.0.3)"
+  if PATH="$fixture/test-bin:$PATH" GITHUB_REF=refs/tags/v0.0.3 ANDROID_SIGNING_MODE=preview \
+      ANDROID_KEYSTORE_BASE64='' GITHUB_OUTPUT="$fixture/output" \
+      bash "$SOURCE_ROOT/scripts/build-github-android.sh" >"$fixture/check" 2>&1; then
+    fail 'Stable tag accepted preview signing'
+  fi
+  grep -q 'Missing Android keystore' "$fixture/check" || fail 'Missing signing credentials should stop a stable release'
+}
+
 test_signed_android_build() {
   local fixture sdk
   fixture="$(create_fixture signed-android 0.0.3 0.0.3)"
@@ -398,6 +409,7 @@ case "${1:-all}" in
   android)
     test_android_build_orders_and_versions_release_inputs
     test_android_build_rejects_stale_native_assets
+    test_stable_android_requires_signing
     test_signed_android_build
     test_signed_play_bundle
     test_android_launch_icon_is_unique
@@ -421,6 +433,7 @@ case "${1:-all}" in
     test_present_artifacts_are_copied
     test_android_build_orders_and_versions_release_inputs
     test_android_build_rejects_stale_native_assets
+    test_stable_android_requires_signing
     test_signed_android_build
     test_signed_play_bundle
     test_android_launch_icon_is_unique

@@ -129,7 +129,7 @@ public site on the latest regular release.
 
 ### Android builds for GitHub
 
-`pnpm build:android` creates a debug APK. The [release workflow](.github/workflows/release.yml) defaults to **preview** for custom GitHub builds. Preview keys can change between runs, so export a backup before replacing an installation.
+`pnpm build:android` creates a debug APK. The [release workflow](.github/workflows/release.yml) requires the release signing key for stable tags. Manual builds and prereleases default to **preview**. Preview keys can change between runs, so export a backup before replacing an installation.
 
 For compatible direct updates, keep a dedicated signing key with a recoverable private backup. The same key must sign each APK. A Google Play account is optional for GitHub distribution. To build locally, follow the [Android signing setup](docs/APP_STORE_COMPLIANCE.md) and run `pnpm build:android:release`. The build verifies the APK before copying it into `dist/android/`.
 
