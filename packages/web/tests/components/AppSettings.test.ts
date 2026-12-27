@@ -33,7 +33,8 @@ const supportMocks = vi.hoisted(() => ({
 const localNotificationsMock = vi.hoisted(() => ({
   schedule: vi.fn(),
   cancel: vi.fn(),
-  getPending: vi.fn(),
+  removeDeliveredNotificationsById: vi.fn(),
+  getAll: vi.fn(),
   checkPermissions: vi.fn(),
   requestPermissions: vi.fn(),
 }));
@@ -105,7 +106,7 @@ describe('AppSettings.vue', () => {
     clearUpdateSettings();
     resetStorageForTesting();
     usePreferences().clearGoal();
-    localNotificationsMock.getPending.mockResolvedValue({ notifications: [] });
+    localNotificationsMock.getAll.mockResolvedValue({ notifications: [] });
     localNotificationsMock.checkPermissions.mockResolvedValue({ display: 'granted' });
     localNotificationsMock.requestPermissions.mockResolvedValue({ display: 'granted' });
     localNotificationsMock.schedule.mockResolvedValue(undefined);
@@ -249,7 +250,7 @@ describe('AppSettings.vue', () => {
   it('still erases independent local data when notification cancellation fails, then clears reminders on retry', async () => {
     const native = vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
     try {
-      localNotificationsMock.getPending.mockResolvedValue({
+      localNotificationsMock.getAll.mockResolvedValue({
         notifications: [{ id: 1101, extra: { time: '08:00' } }],
       });
       localNotificationsMock.cancel
@@ -329,7 +330,7 @@ describe('AppSettings.vue', () => {
       let resolvePending!: (value: {
         notifications: Array<{ id: number; extra: { time: string } }>;
       }) => void;
-      localNotificationsMock.getPending.mockReturnValue(
+      localNotificationsMock.getAll.mockReturnValue(
         new Promise((resolve) => {
           resolvePending = resolve;
         })
@@ -338,7 +339,7 @@ describe('AppSettings.vue', () => {
       const storage = useStorage();
       storage.createSession({ ...DEFAULT_BREATHING_CONFIG, name: 'Morning' });
       const wrapper = mount(AppSettings);
-      await vi.waitFor(() => expect(localNotificationsMock.getPending).toHaveBeenCalledTimes(1));
+      await waitForUpdate(() => expect(localNotificationsMock.getAll).toHaveBeenCalledTimes(1));
 
       await wrapper.get('[data-testid="erase-all-data"]').trigger('click');
       await wrapper.get('[data-testid="confirm-erase"]').trigger('click');

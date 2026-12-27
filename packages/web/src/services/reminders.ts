@@ -42,7 +42,7 @@ export function readReminders() {
   return enqueue(async () => {
     const times: Partial<Record<ReminderId, string>> = {};
     const { LocalNotifications } = await loadNotifications();
-    const { notifications: pending } = await LocalNotifications.getPending();
+    const { notifications: pending } = await LocalNotifications.getAll({ state: 'SCHEDULED' });
     for (const id of reminderIds) {
       const item = pending.find((n) => n.id === id);
       const time = item?.extra?.time;
@@ -91,6 +91,9 @@ export async function cancelReminders(ids: readonly ReminderId[] = reminderIds) 
     const { LocalNotifications } = await loadNotifications();
     await LocalNotifications.cancel({ notifications: ids.map((id) => ({ id })) });
     notify({ type: 'canceled', ids });
+    // A delivered copy may still be visible after cancellation. Only clear
+    // this app's reminder slots, including during a complete data erase.
+    await LocalNotifications.removeDeliveredNotificationsById({ ids: [...ids] });
   });
 }
 

@@ -17,7 +17,9 @@ const plugin = vi.hoisted(() => ({
   },
   schedule: vi.fn(),
   cancel: vi.fn(),
-  getPending: vi.fn(),
+  removeDeliveredNotificationsById: vi.fn(),
+  getAll: vi.fn(),
+  getPending: vi.fn().mockResolvedValue({ notifications: [] }),
   checkPermissions: vi.fn(),
   requestPermissions: vi.fn(),
 }));
@@ -28,13 +30,14 @@ describe('practice reminders', () => {
   beforeEach(() => vi.resetAllMocks());
 
   it('only requests permission from a valid explicit save and handles denial', async () => {
-    plugin.getPending.mockResolvedValue({
+    plugin.getAll.mockResolvedValue({
       notifications: [
         { id: 1101, extra: { time: '12:15' } },
         { id: 11, extra: { time: '10:10' } },
       ],
     });
     expect(await readReminders()).toEqual({ 1101: '12:15' });
+    expect(plugin.getAll).toHaveBeenCalledWith({ state: 'SCHEDULED' });
     await expect(saveReminder(1101, '25:30')).rejects.toThrow();
     expect(plugin.requestPermissions).not.toHaveBeenCalled();
     plugin.checkPermissions.mockResolvedValue({ display: 'prompt' });
@@ -58,6 +61,7 @@ describe('practice reminders', () => {
       ],
     });
     await cancelReminders();
+    expect(plugin.removeDeliveredNotificationsById).toHaveBeenCalledWith({ ids: [1101, 1102] });
     expect(plugin.cancel).toHaveBeenCalledWith({ notifications: [{ id: 1101 }, { id: 1102 }] });
   });
 
