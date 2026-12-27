@@ -41,9 +41,16 @@ export function scoreTrial(trial: AssessmentTrial): number {
 }
 
 export function findSuggestedRate(trials: AssessmentTrial[]): number {
+  // Missing pulse ratings must not give a bonus to trials that happened to produce sensor data.
+  const includeAmplitude = trials.every((trial) => trial.hrAmplitude != null);
+  const includeSmoothness = trials.every((trial) => trial.waveformSmoothness != null);
   const scored = trials.map((t) => ({
     rate: t.rate,
-    score: scoreTrial(t),
+    score: scoreTrial({
+      ...t,
+      hrAmplitude: includeAmplitude ? t.hrAmplitude : undefined,
+      waveformSmoothness: includeSmoothness ? t.waveformSmoothness : undefined,
+    }),
     symptomCount: t.symptoms.length,
   }));
 

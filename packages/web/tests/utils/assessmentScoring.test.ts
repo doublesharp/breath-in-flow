@@ -51,6 +51,20 @@ describe('scoreTrial', () => {
 });
 
 describe('findSuggestedRate', () => {
+  it('only compares pulse ratings shared by all trials', () => {
+    const trials = [4, 4, 4, 4, 5].map((comfortRating, i) =>
+      makeTrial({
+        rate: 4.5 + i * 0.5,
+        comfortRating,
+        hrAmplitude: i === 0 ? 'small' : undefined,
+        waveformSmoothness: i === 0 ? 'jagged' : undefined,
+      })
+    );
+    expect(findSuggestedRate(trials)).toBe(6.5);
+    for (const trial of trials) trial.hrAmplitude = trial.rate === 5 ? 'large' : 'small';
+    expect(findSuggestedRate(trials)).toBe(5);
+  });
+
   it('picks trial with highest score', () => {
     const trials = [
       makeTrial({

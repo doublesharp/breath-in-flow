@@ -114,7 +114,8 @@
                 :style="{ '--filled': `${durationFilled}%` }"
               />
               <p id="measurement-duration-note" class="text-sm text-muted">
-                Takes about {{ formatDuration(captureDurationSeconds) }} in all, so the signal can settle.
+                Allow about {{ formatDuration(customDuration + CAPTURE_PADDING_SECONDS) }} after the first beat for the
+                signal to settle and the reading to finish.
               </p>
             </div>
 
@@ -190,9 +191,9 @@
                   <div>
                     <p class="text-sm text-secondary">{{ selectedProtocol?.name ?? 'Freeform' }}</p>
                     <p class="text-2xl font-semibold text-primary tabular-nums">
-                      {{ formatTimer(elapsedSeconds) }}
+                      {{ formatTimer(selectedProtocol ? analyzedSeconds : elapsedSeconds) }}
                       <span v-if="selectedProtocol" class="text-base font-normal text-muted"
-                        >/ {{ formatTimer(captureDurationSeconds) }}</span
+                        >/ {{ formatTimer(customDuration) }}</span
                       >
                     </p>
                   </div>
@@ -206,11 +207,14 @@
                   <div
                     data-testid="measurement-progress"
                     class="h-full rounded-full bg-sage transition-all duration-1000"
-                    :style="{ width: `${Math.min(100, (elapsedSeconds / captureDurationSeconds) * 100)}%` }"
+                    :style="{ width: `${Math.min(100, (analyzedSeconds / customDuration) * 100)}%` }"
                   />
                 </div>
               </div>
 
+              <p v-if="selectedProtocol && !analyzedSeconds && hrDataPoints.length" role="status" class="text-sage">
+                {{ acquiring ? 'Waiting for a pulse' : 'Letting the signal settle' }}
+              </p>
               <p class="text-secondary">{{ activeSensor.reminder }}</p>
               <p
                 v-if="measurementNotice"
@@ -288,7 +292,7 @@
                 </h2>
                 <p data-testid="result-context" class="mt-1 text-sm text-muted">{{ resultContext }}</p>
               </header>
-              <HrvMetricsDashboard :analysis="currentAnalysis" />
+              <HrvMetricsDashboard :analysis="currentAnalysis" :eligibility="currentEligibility" />
 
               <section
                 v-if="currentEligibility"
@@ -478,9 +482,14 @@ import { setScreenAwake } from '../services/screenWake';
 import { soundService } from '../services/soundService';
 import { scgService } from '../services/scgService';
 import { sensorFusionService } from '../services/sensorFusion';
-import { MeasurementSession, type MeasurementStartOutcome } from '../services/measurementSession';
+import {
+  CAPTURE_TRIM,
+  CAPTURE_PADDING_SECONDS,
+  MeasurementSession,
+  type MeasurementStartOutcome,
+} from '../services/measurementSession';
 import { requestSensorPermissions, getPermissionDeniedMessage } from '../services/permissionService';
-import { BreathingConfigSchema, analyzeHRV, finalizeMeasurement, MAX_PLAUSIBLE_IBI_MS } from '@breath-in-flow/shared';
+import { BreathingConfigSchema, analyzeHRV, finalizeMeasurement } from '@breath-in-flow/shared';
 import { getPulseSensors, isComputer, oneSensorNotice, type PulseSensor } from '../constants/pulseSensors';
 import { LAST_CONFIG_STORAGE_KEY } from '../constants/storageKeys';
 import { useStorage } from '../composables/useStorage';
@@ -558,6 +567,8 @@ const showAssessment = ref(false);
 const currentAnalysis = ref<HRVAnalysis | null>(null);
 const sensorQuality = ref(0);
 const elapsedSeconds = ref(0);
+const analyzedSeconds = ref(0);
+const acquiring = ref(true);
 const onComputer = isComputer();
 const pulseSensors = getPulseSensors();
 const selectedSensor = ref<PulseSensor>('camera');
@@ -585,6 +596,7 @@ const measurementNotes = ref('');
 const measurementSaveError = ref('');
 const isSavingMeasurement = ref(false);
 const measurementStartTime = ref<Date>(new Date());
+const measurementEndTime = ref(new Date());
 const currentEligibility = ref<MeasurementEligibility | null>(null);
 const currentSampleProvenance = ref<SampleProvenance[]>([]);
 const currentAcquisitionSources = ref<Array<'ppg' | 'scg'>>([]);
@@ -609,21 +621,12 @@ const debugLog = ref<string[]>([]);
 const showDebug = ref(false);
 const debugControlsEnabled = import.meta.env.DEV && import.meta.env.MODE !== 'test';
 const showRecoveryActions = ref(false);
-const SETTLING_SECONDS = 5;
-const ENDING_SECONDS = 3;
-const CAPTURE_PADDING_SECONDS = SETTLING_SECONDS + ENDING_SECONDS;
 const minimumProtocolDuration = computed(() => prepProtocol.value?.duration ?? 30);
 const maximumProtocolDuration = computed(() => (prepProtocol.value?.id === 'full-analysis' ? 600 : 300));
 const durationFilled = computed(() => {
   const shortest = minimumProtocolDuration.value;
   return ((customDuration.value - shortest) / (maximumProtocolDuration.value - shortest)) * 100;
 });
-const captureDurationSeconds = computed(() =>
-  prepProtocol.value !== null || (isMeasuring.value && selectedProtocol.value !== null)
-    ? customDuration.value + CAPTURE_PADDING_SECONDS
-    : customDuration.value
-);
-const maxCaptureDurationSeconds = computed(() => captureDurationSeconds.value + (2 * MAX_PLAUSIBLE_IBI_MS) / 1_000);
 const measurementDialogOpen = computed(() => isMeasuring.value || showResults.value);
 const measurementPhaseKey = computed(() =>
   isMeasuring.value ? 'measuring' : showResults.value ? 'results' : 'closed'
@@ -694,22 +697,13 @@ async function startSensor(protocol: MeasurementProtocol): Promise<MeasurementSt
     protocol,
     onElapsed: (seconds) => {
       elapsedSeconds.value = seconds;
-      if (selectedProtocol.value && seconds >= captureDurationSeconds.value) {
-        const finalized = finalizeMeasurement(
-          measurementSession?.getResult().samples ?? [],
-          selectedProtocol.value.id as MeasurementProtocol,
-          {
-            settlingSeconds: SETTLING_SECONDS,
-            endingSeconds: ENDING_SECONDS,
-          }
-        );
-        const hasTargetAnalysisWindow = finalized.analyzedDurationSeconds >= customDuration.value;
-        if (hasTargetAnalysisWindow || seconds >= maxCaptureDurationSeconds.value) {
-          stopMeasurement();
-        }
-      }
+      if (!measurementSession || !selectedProtocol.value) return;
+      const progress = measurementSession.captureProgress(customDuration.value);
+      analyzedSeconds.value = Math.min(customDuration.value, Math.floor(progress.analyzedSeconds));
+      if (progress.done) stopMeasurement();
     },
     onStateChange: (state) => {
+      acquiring.value = state === 'acquiring';
       if (state === 'no-data') {
         if (selectedSensor.value === 'dual') sensorFusionService.reset();
         permissionError.value =
@@ -1002,11 +996,11 @@ async function startCapture(protocol: Protocol | null, generation: number) {
   isMeasuring.value = false;
   showResults.value = false;
   elapsedSeconds.value = 0;
+  analyzedSeconds.value = 0;
   sensorQuality.value = 0;
   measurementNotes.value = '';
   measurementSaveError.value = '';
   openedMeasurement.value = null;
-  measurementStartTime.value = new Date();
   currentEligibility.value = null;
   currentSampleProvenance.value = [];
   currentAcquisitionSources.value = [];
@@ -1025,20 +1019,19 @@ async function startCapture(protocol: Protocol | null, generation: number) {
     addDebugLine(`Continuing without ${outcome.degradedSources.join(' and ')}`);
     measurementNotice.value = oneSensorNotice(outcome.degradedSources);
   }
+  measurementStartTime.value = new Date();
   captureStartedAt = performance.now();
   isMeasuring.value = true;
   void setScreenAwake(true);
 }
 
 function stopMeasurement() {
+  measurementEndTime.value = new Date();
   void setScreenAwake(false);
   if (selectedSensor.value === 'dual') sensorFusionService.reset();
   const capturedSamples = measurementSession?.getResult().samples ?? [];
   const protocol = (selectedProtocol.value?.id as MeasurementProtocol | undefined) ?? 'freeform';
-  const finalized = finalizeMeasurement(capturedSamples, protocol, {
-    settlingSeconds: SETTLING_SECONDS,
-    endingSeconds: ENDING_SECONDS,
-  });
+  const finalized = finalizeMeasurement(capturedSamples, protocol, CAPTURE_TRIM);
   const sessionResult = measurementSession?.stop(finalized.samples);
   measurementSession = null;
   collectedIBIs.value = sessionResult?.samples ?? [];
@@ -1166,7 +1159,7 @@ const resultContext = computed(() => {
   const seconds = saved?.durationSeconds ?? currentEligibility.value?.observedDurationSeconds ?? elapsedSeconds.value;
   return [
     measurementTypeNames[saved?.type ?? selectedProtocol.value?.id ?? 'freeform'],
-    formatDate(saved?.completedAt ?? new Date()),
+    formatDate(saved?.completedAt ?? measurementEndTime.value),
     formatSeconds(Math.round(seconds)),
   ].join(' · ');
 });
@@ -1192,12 +1185,12 @@ async function saveResults() {
     id: crypto.randomUUID(),
     type: selectedProtocol.value?.id ?? 'freeform',
     startedAt: measurementStartTime.value,
-    completedAt: new Date(),
+    completedAt: measurementEndTime.value,
     durationSeconds: currentEligibility.value?.observedDurationSeconds ?? elapsedSeconds.value,
     sensorMode: selectedSensor.value,
     acquisitionSources: currentAcquisitionSources.value.length > 0 ? [...currentAcquisitionSources.value] : undefined,
     analysis: currentAnalysis.value,
-    algorithmVersion: 3,
+    algorithmVersion: 4,
     eligibility: currentEligibility.value ?? undefined,
     sampleProvenance: {
       sources: [...new Set(currentSampleProvenance.value.map((item) => item.source))],
@@ -1236,17 +1229,21 @@ async function closeOpenedResult() {
   if (!measurement || isSavingMeasurement.value) return;
   const notes = measurementNotes.value || undefined;
   if (notes !== measurement.notes) {
-    let isUpdated = true;
-    const isSaved = await store(async () => {
-      isUpdated = await hrvStorage.updateMeasurementNotes(measurement, notes);
+    await store(async () => {
+      if (!(await hrvStorage.updateMeasurementNotes(measurement, notes))) {
+        const latest = await hrvStorage.getMeasurementById(measurement.id);
+        const index = measurements.value.findIndex(({ id }) => id === measurement.id);
+        if (index !== -1) measurements.value.splice(index, 1, ...(latest ? [latest] : []));
+        measurementSaveError.value =
+          'This result was deleted or changed in another window. Copy your notes before you close it.';
+        return;
+      }
+      // Only notes changed. Keep the editor locked through dismissal and skip a full IndexedDB scan.
+      const index = measurements.value.findIndex(({ id }) => id === measurement.id);
+      if (index !== -1) measurements.value[index] = { ...measurement, notes };
+      await closeResults();
     }, 'Your notes could not be saved. Free some device storage, then try again.');
-    if (!isUpdated) {
-      measurementSaveError.value =
-        'This result was deleted or changed in another window. Copy your notes before you close it.';
-    }
-    if (!isSaved) return;
-    await loadRecentResults();
-    if (!isUpdated) return;
+    return;
   }
   await closeResults();
 }

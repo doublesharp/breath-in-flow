@@ -16,6 +16,7 @@ import { resetStorageForTesting, useStorage } from '../../src/composables/useSto
 import { CONFIGS_STORAGE_KEY } from '../../src/constants/storageKeys';
 import { soundService } from '../../src/services/soundService';
 import { ttsService } from '../../src/services/ttsService';
+import { scgService } from '../../src/services/scgService';
 import { ppgService, type PPGCallbacks } from '../../src/services/ppgService';
 import type { IBISample } from '@breath-in-flow/shared';
 
@@ -414,6 +415,9 @@ describe('ResonanceAssessment', () => {
       await wrapper.find('[data-testid="start-btn"]').trigger('click');
 
       expect(requestSensorPermissions).toHaveBeenCalledWith(mode);
+      const options = wrapper.get('[data-testid="sensor-selection"]').findAll('button');
+      expect(options.every((option) => option.element.disabled)).toBe(true);
+      expect(wrapper.findAll('select').every((select) => select.element.disabled)).toBe(true);
       expect(wrapper.text()).toContain('Start assessment');
       expect(wrapper.find('[data-testid="breathing-visualizer"]').exists()).toBe(false);
 
@@ -880,6 +884,42 @@ describe('ResonanceAssessment', () => {
     expect(firstBeat).toBeCloseTo((analysis.raw.timestamps[0] - pacingStartedAt) / 1_000, 3);
   });
 
+  it('switches to manual ratings if the motion sensor fails in a combined trial', async () => {
+    const wrapper = mount(ResonanceAssessment);
+    await chooseSensor(wrapper, 'dual');
+    vi.mocked(scgService.start).mockResolvedValueOnce({ ok: true });
+    await stateOf(wrapper).startTrial(1);
+    const [callbacks] = vi.mocked(scgService.setCallbacks).mock.calls.at(-1)!;
+    callbacks.onError?.(new Error('Motion stopped.'));
+    await flushPromises();
+    expect(wrapper.text()).toContain('Motion stopped.');
+    expect(wrapper.text()).toContain(TRIAL_GOES_ON);
+    expect(scgService.stop).toHaveBeenCalledOnce();
+    expect(ppgService.stop).toHaveBeenCalledOnce();
+  });
+
+  it('waits for acquisition before counting the two minutes of a sensor trial', async () => {
+    const wrapper = mount(ResonanceAssessment);
+    const state = stateOf(wrapper);
+    await state.startTrial(1);
+    const { onIBI } = vi.mocked(ppgService.start).mock.calls.at(-1)![0] as PPGCallbacks;
+    await advanceGuide(5_000);
+    expect(wrapper.text()).toContain('Waiting for a pulse');
+    for (let t = 5_000; t < 137_000 && state.phase === 'TRIAL_BREATHING'; t += 800) {
+      onIBI!({
+        timestamp: t,
+        interval: 800,
+        quality: 1,
+        provenance: { source: 'ppg', method: 'peak-detected' },
+      });
+      await advanceGuide(800);
+    }
+    expect(state.phase).toBe('TRIAL_REST');
+    expect(
+      state.trialAnalyses[1]!.raw.timestamps.at(-1)! - state.trialAnalyses[1]!.raw.timestamps[0]
+    ).toBeGreaterThanOrEqual(120_000);
+  });
+
   it('stops a sensor trial at the derived hard cap when detected timestamps cannot fill the clean window', async () => {
     const wrapper = mount(ResonanceAssessment);
     const state = stateOf(wrapper);
@@ -896,15 +936,16 @@ describe('ResonanceAssessment', () => {
       provenance: { source: 'ppg', method: 'peak-detected' },
     });
 
+    await wrapper.vm.$nextTick();
     expect(timeLeft(wrapper).text()).toBe('2:00 left');
     let elapsedSeconds = 0;
     while (elapsedSeconds < 140 && state.phase === 'TRIAL_BREATHING') {
       elapsedSeconds += 1;
-      await vi.advanceTimersByTimeAsync(1_000);
+      await advanceGuide(1_000);
       if (state.phase !== 'TRIAL_BREATHING') break;
-      if (elapsedSeconds === 60) expect(timeLeft(wrapper).text()).toBe('1:00 left');
-      // The wait for enough clean beats has no countdown of its own.
-      if (elapsedSeconds === 125) expect(timeLeft(wrapper).classes()).toContain('invisible');
+      // The sample clock has advanced by only 5.9 seconds at 60 s and 12.4 seconds at 125 s.
+      if (elapsedSeconds === 60) expect(timeLeft(wrapper).text()).toBe('2:00 left');
+      if (elapsedSeconds === 125) expect(timeLeft(wrapper).text()).toBe('1:56 left');
       timestamp += 100;
       callbacks.onIBI({
         timestamp,
@@ -915,7 +956,7 @@ describe('ResonanceAssessment', () => {
     }
     await flushPromises();
 
-    expect(elapsedSeconds).toBe(132);
+    expect(elapsedSeconds).toBe(134);
     expect(ppgService.stop).toHaveBeenCalledOnce();
     expect(state.trialAnalyses[1]).toBeNull();
     // Say so during the rest, while the sensor can still be repositioned.
@@ -947,7 +988,13 @@ describe('ResonanceAssessment', () => {
     // The routine an earlier assessment made, linked to it.
     function addEarlierRoutine(name = 'My Resonance Frequency — 5 breaths/min') {
       const routine = useStorage().createConfig({ ...DEFAULT_BREATHING_CONFIG, name });
-      getAssessments.mockResolvedValue([{ selectedRate: 5, createdPresetId: routine.id }]);
+      getAssessments.mockResolvedValue([
+        {
+          selectedRate: 5,
+          createdPresetId: routine.id,
+          generatedPresetRevision: Number(routine.updatedAt),
+        },
+      ]);
       return routine;
     }
 
@@ -981,6 +1028,7 @@ describe('ResonanceAssessment', () => {
         expect(saveAssessment).toHaveBeenLastCalledWith({
           ...assessment,
           createdPresetId: preset.id,
+          generatedPresetRevision: Number(preset.updatedAt),
         });
         expect(wrapper.emitted('complete')).toEqual([[preset]]);
       }
@@ -1014,6 +1062,58 @@ describe('ResonanceAssessment', () => {
             createdPresetId: storage.getAllConfigs()[0].id,
           })
         );
+      }
+    );
+
+    it('creates a separate routine when a newer revision arrives before the storage event', async () => {
+      const prior = addEarlierRoutine();
+      const { save, wrapper } = await rateTrialsAndShowResult();
+      localStorage.setItem(
+        CONFIGS_STORAGE_KEY,
+        JSON.stringify([{ ...prior, inhaleTime: 7, updatedAt: new Date(Date.now() + 1000) }])
+      );
+      await save.trigger('click');
+      await flushPromises();
+      expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+      expect(useStorage().getConfig(prior.id!)?.inhaleTime).toBe(7);
+      expect(useStorage().getAllConfigs()).toHaveLength(2);
+    });
+
+    it('updates a legacy routine only when every generated setting still matches', async () => {
+      const prior = useStorage().createConfig({
+        ...DEFAULT_BREATHING_CONFIG,
+        name: 'My Resonance Frequency — 5 breaths/min',
+        inhaleTime: 4.8,
+        exhaleTime: 7.2,
+        repetitions: 50,
+        soundEnabled: false,
+      });
+      getAssessments.mockResolvedValue([{ selectedRate: 5, createdPresetId: prior.id }]);
+      const { save } = await rateTrialsAndShowResult();
+      await save.trigger('click');
+      await flushPromises();
+      expect(useStorage().getAllConfigs()).toHaveLength(1);
+      expect(useStorage().getConfig(prior.id!)?.name).toBe(
+        'My Resonance Frequency — 4.5 breaths/min'
+      );
+    });
+
+    it.each([true, false])(
+      'keeps a customized routine with its original name (revision present: %s)',
+      async (withRevision) => {
+        const prior = addEarlierRoutine();
+        if (!withRevision)
+          getAssessments.mockResolvedValue([{ selectedRate: 5, createdPresetId: prior.id }]);
+        vi.advanceTimersByTime(1_000);
+        const changed = useStorage().updateConfig(prior.id!, {
+          soundTheme: 'water',
+          inhaleTime: 7,
+        });
+        const { save } = await rateTrialsAndShowResult();
+        await save.trigger('click');
+        await flushPromises();
+        expect(useStorage().getConfig(prior.id!)).toEqual(changed);
+        expect(useStorage().getAllConfigs()).toHaveLength(2);
       }
     );
 

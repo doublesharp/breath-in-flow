@@ -164,6 +164,7 @@ describe('pulse variability component persistence integration', () => {
     const [preset] = useStorage().getAllConfigs();
     expect(preset.id).toBeDefined();
     expect(stored[0].createdPresetId).toBe(preset.id);
+    expect(stored[0].generatedPresetRevision).toBe(Number(preset.updatedAt));
     expect(wrapper.emitted('complete')).toEqual([[preset]]);
   });
 });

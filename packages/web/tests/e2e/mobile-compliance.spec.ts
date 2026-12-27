@@ -611,6 +611,13 @@ test('a breathing trial held sideways shows its whole guide beside its name', as
       await waitForLayout(page);
       const name = (await heading.boundingBox())!;
       const actions = (await page.locator('.task-actions').boundingBox())!;
+      const status = page.locator('.trial-step header [role="status"]');
+      if (step === 'Trial 1 of 5') {
+        await expect(status).toHaveText('Waiting for a pulse');
+        const message = (await status.boundingBox())!;
+        expect(message.y).toBeGreaterThanOrEqual(name.y + name.height);
+        expect(message.y + message.height).toBeLessThanOrEqual(actions.y);
+      }
       for (const part of await page.locator(guidePart).all()) {
         const guide = (await part.boundingBox())!;
         expect(guide.y, `${step}, ${width}: top of the guide`).toBeGreaterThanOrEqual(0);

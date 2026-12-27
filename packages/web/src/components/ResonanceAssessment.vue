@@ -40,6 +40,7 @@
                   type="button"
                   :data-testid="`assessment-sensor-${mode.value}`"
                   :aria-pressed="selectedSensorMode === mode.value"
+                  :disabled="isAssessmentStartPending"
                   @click="selectedSensorMode = mode.value"
                 >
                   {{ mode.label }}
@@ -54,6 +55,7 @@
                 <select
                   id="warmup-duration"
                   v-model.number="assessmentConfig.warmupDurationSeconds"
+                  :disabled="isAssessmentStartPending"
                   class="form-select"
                 >
                   <option :value="60">1 min</option>
@@ -63,7 +65,12 @@
               </div>
               <div>
                 <label for="warmup-rate" class="form-label">Warm-up rate</label>
-                <select id="warmup-rate" v-model.number="assessmentConfig.warmupRate" class="form-select">
+                <select
+                  id="warmup-rate"
+                  v-model.number="assessmentConfig.warmupRate"
+                  :disabled="isAssessmentStartPending"
+                  class="form-select"
+                >
                   <option :value="5.5">5.5 breaths/min</option>
                   <option :value="6.0">6 breaths/min</option>
                 </select>
@@ -129,6 +136,13 @@
                   >
                     {{ timeLeft }} left
                   </p>
+                  <div v-if="isSensorTrial" role="status" class="mt-1 text-sm text-sage">
+                    <span v-if="acquiring">Waiting for a pulse</span>
+                    <span v-else-if="!trialSeconds">Letting the signal settle</span>
+                    <span v-else-if="isFinishingTrialData" data-testid="finishing-trial-data">
+                      Almost done. Keep breathing with the cues.
+                    </span>
+                  </div>
                 </header>
                 <p
                   v-if="sensorStatusMessage && phase !== 'WARMUP'"
@@ -163,15 +177,6 @@
                   :sensor-type="selectedSensorMode === 'accelerometer' ? 'scg' : 'ppg'"
                 />
                 <p class="max-w-xs text-secondary">Follow the audio breathing cues. {{ activeSensor.reminder }}</p>
-                <p
-                  v-if="isFinishingTrialData"
-                  data-testid="finishing-trial-data"
-                  class="text-sm text-sage"
-                  role="status"
-                  aria-live="polite"
-                >
-                  Almost done. Keep breathing with the cues.
-                </p>
               </div>
 
               <div v-else data-testid="breathing-visualizer" class="trial-guide">
@@ -501,7 +506,6 @@ import {
   formatTime,
   analyzeHRV,
   finalizeMeasurement,
-  MAX_PLAUSIBLE_IBI_MS,
   MAX_TRIAL_NOTES_LENGTH,
   type BreathingConfig,
   type AssessmentTrial,
@@ -520,7 +524,13 @@ import { ppgService } from '../services/ppgService';
 import { scgService } from '../services/scgService';
 import { sensorFusionService } from '../services/sensorFusion';
 import type { FusedIBISample } from '../services/sensorFusion';
-import { MeasurementSession, type MeasurementStartOutcome } from '../services/measurementSession';
+import {
+  CAPTURE_TRIM,
+  CAPTURE_PADDING_SECONDS,
+  maximumTrialSeconds,
+  MeasurementSession,
+  type MeasurementStartOutcome,
+} from '../services/measurementSession';
 import { getPermissionDeniedMessage, requestSensorPermissions } from '../services/permissionService';
 import { setScreenAwake } from '../services/screenWake';
 import { soundService } from '../services/soundService';
@@ -683,21 +693,15 @@ const currentTrialIBIs = ref<IBISample[]>([]);
 const trialAnalyses = ref<(HRVAnalysis | null)[]>([null, null, null, null, null]);
 const sensorQuality = ref(0);
 const sensorStatusMessage = ref('');
-const isFinishingTrialData = ref(false);
+const trialSeconds = ref(0);
+const acquiring = ref(true);
+const isFinishingTrialData = computed(
+  () => trialSeconds.value >= RESONANCE_TRIAL_DURATION_SECONDS - CAPTURE_PADDING_SECONDS
+);
 // This trial's sensor never started or has stopped, so the trial goes on without it.
 const sensorIsOff = ref(false);
 let measurementSession: MeasurementSession | null = null;
 let sensorTrialCompletionStarted = false;
-let finishingDataTimeoutId: ReturnType<typeof setTimeout> | null = null;
-
-const RESONANCE_SETTLING_SECONDS = 5;
-const RESONANCE_ENDING_SECONDS = 3;
-const RESONANCE_CAPTURE_HARD_CAP_SECONDS =
-  RESONANCE_TRIAL_DURATION_SECONDS +
-  RESONANCE_SETTLING_SECONDS +
-  RESONANCE_ENDING_SECONDS +
-  (2 * MAX_PLAUSIBLE_IBI_MS) / 1_000;
-
 // When each trial's first paced breath began, on the clock that times the beats.
 const pacingStartedAt: number[] = [];
 
@@ -736,6 +740,7 @@ const phaseDetailText = computed(() => {
 
 // A trial with a sensor breathes on past its two minutes until it has enough clean beats.
 const timeLeft = computed(() => {
+  if (isSensorTrial.value) return formatTime(RESONANCE_TRIAL_DURATION_SECONDS - trialSeconds.value);
   const repetitions = phase.value === 'WARMUP' ? timerConfig.repetitions : currentTrial.value.repetitions;
   if (!timer.isRunning.value || timer.currentRepetition.value > repetitions) return null;
   return remainingPracticeTime(
@@ -819,7 +824,6 @@ function autoPopulateScoring() {
 
 function continueWithoutSensor(reason: string) {
   sensorIsOff.value = true;
-  clearFinishingDataTimeout();
   timerConfig.repetitions = currentTrial.value.repetitions;
   sensorStatusMessage.value = `${reason} Keep breathing with the guide, and rate this trial by how it felt.`;
 }
@@ -832,27 +836,14 @@ async function startSensor(): Promise<MeasurementStartOutcome> {
   sensorStatusMessage.value = '';
   measurementSession = new MeasurementSession({
     protocol: 'resonance-trial',
-    onElapsed: (elapsedSeconds) => {
-      if (phase.value !== 'TRIAL_BREATHING' || selectedSensorMode.value === 'none') return;
-      const finalized = finalizeMeasurement(measurementSession?.getResult().samples ?? [], 'resonance-trial', {
-        settlingSeconds: RESONANCE_SETTLING_SECONDS,
-        endingSeconds: RESONANCE_ENDING_SECONDS,
-      });
-      if (
-        elapsedSeconds >= RESONANCE_TRIAL_DURATION_SECONDS ||
-        finalized.analyzedDurationSeconds >=
-          RESONANCE_TRIAL_DURATION_SECONDS - RESONANCE_SETTLING_SECONDS - RESONANCE_ENDING_SECONDS
-      ) {
-        isFinishingTrialData.value = true;
-      }
-      if (
-        finalized.analyzedDurationSeconds >= RESONANCE_TRIAL_DURATION_SECONDS ||
-        elapsedSeconds >= RESONANCE_CAPTURE_HARD_CAP_SECONDS
-      ) {
-        completeCurrentTrial();
-      }
+    onElapsed: () => {
+      if (!isSensorTrial.value || !measurementSession) return;
+      const progress = measurementSession.captureProgress(RESONANCE_TRIAL_DURATION_SECONDS);
+      trialSeconds.value = progress.analyzedSeconds;
+      if (progress.done) completeCurrentTrial();
     },
     onStateChange: (state) => {
+      acquiring.value = state === 'acquiring';
       if (state === 'no-data') {
         continueWithoutSensor(measurementSession?.getResult().errorMessage ?? 'No heartbeat was detected.');
         if (selectedSensorMode.value === 'dual') sensorFusionService.reset();
@@ -880,6 +871,7 @@ async function startSensor(): Promise<MeasurementStartOutcome> {
       onIBI: (sample) => sensorFusionService.addSCGSample(sample),
       onHeartRateEstimate: (estimate) => measurementSession?.addHeartRateEstimate(estimate),
       onQualityChange: (q) => sensorFusionService.setSourceQuality('scg', q),
+      onError,
     });
     return measurementSession.start({
       ppg: {
@@ -924,10 +916,7 @@ function stopSensorAndAnalyze() {
   if (selectedSensorMode.value === 'none') return;
 
   if (selectedSensorMode.value === 'dual') sensorFusionService.reset();
-  const finalized = finalizeMeasurement(measurementSession?.getResult().samples ?? [], 'resonance-trial', {
-    settlingSeconds: RESONANCE_SETTLING_SECONDS,
-    endingSeconds: RESONANCE_ENDING_SECONDS,
-  });
+  const finalized = finalizeMeasurement(measurementSession?.getResult().samples ?? [], 'resonance-trial', CAPTURE_TRIM);
   const sessionResult = measurementSession?.stop(finalized.samples);
   measurementSession = null;
   currentTrialIBIs.value = sessionResult?.samples ?? [];
@@ -1016,10 +1005,9 @@ function handlePhaseComplete() {
 function completeCurrentTrial() {
   if (phase.value !== 'TRIAL_BREATHING' || sensorTrialCompletionStarted) return;
   sensorTrialCompletionStarted = true;
-  clearFinishingDataTimeout();
   timer.stop();
   stopSensorAndAnalyze();
-  isFinishingTrialData.value = false;
+  trialSeconds.value = 0;
 
   if (currentTrialIndex.value < 4) {
     startRest();
@@ -1034,7 +1022,7 @@ async function startTrial(index: number) {
   currentTrialIndex.value = index;
   const trial = trials.value[index];
   sensorTrialCompletionStarted = false;
-  isFinishingTrialData.value = false;
+  trialSeconds.value = 0;
   sensorIsOff.value = false;
   isPaused.value = false;
   timerConfig.inhaleTime = trial.inhaleTime;
@@ -1042,7 +1030,7 @@ async function startTrial(index: number) {
   timerConfig.repetitions =
     selectedSensorMode.value === 'none'
       ? trial.repetitions
-      : Math.ceil(RESONANCE_CAPTURE_HARD_CAP_SECONDS / (trial.inhaleTime + trial.exhaleTime));
+      : Math.ceil(maximumTrialSeconds(RESONANCE_TRIAL_DURATION_SECONDS) / (trial.inhaleTime + trial.exhaleTime));
   phase.value = 'TRIAL_BREATHING';
 
   // Start sensor for IBI collection
@@ -1053,13 +1041,6 @@ async function startTrial(index: number) {
     continueWithoutSensor(outcome.message ?? 'The sensor could not start.');
   } else if (outcome.degradedSources?.length) {
     sensorStatusMessage.value = oneSensorNotice(outcome.degradedSources);
-  }
-
-  clearFinishingDataTimeout();
-  if (isSensorTrial.value) {
-    finishingDataTimeoutId = setTimeout(() => {
-      if (phase.value === 'TRIAL_BREATHING') isFinishingTrialData.value = true;
-    }, RESONANCE_TRIAL_DURATION_SECONDS * 1_000);
   }
 
   pacingStartedAt[index] = performance.now();
@@ -1084,13 +1065,6 @@ function clearRestInterval() {
   if (restIntervalId) {
     clearInterval(restIntervalId);
     restIntervalId = null;
-  }
-}
-
-function clearFinishingDataTimeout() {
-  if (finishingDataTimeoutId !== null) {
-    clearTimeout(finishingDataTimeoutId);
-    finishingDataTimeoutId = null;
   }
 }
 
@@ -1131,7 +1105,6 @@ function confirmCancel() {
   timer.stop();
   ttsService.stop();
   clearRestInterval();
-  clearFinishingDataTimeout();
   void setScreenAwake(false);
   if (selectedSensorMode.value === 'dual') sensorFusionService.reset();
   measurementSession?.interrupt('Assessment cancelled before completion.');
@@ -1148,7 +1121,6 @@ function interruptAssessment() {
   timer.stop();
   ttsService.stop();
   clearRestInterval();
-  clearFinishingDataTimeout();
   void setScreenAwake(false);
   if (selectedSensorMode.value === 'dual') sensorFusionService.reset();
   measurementSession?.interrupt(ASSESSMENT_INTERRUPTION_MESSAGE);
@@ -1220,7 +1192,7 @@ function chooseRate(rate: number) {
   isResultUnsaved.value = false;
 }
 
-async function saveAssessment(createdPresetId?: string) {
+async function saveAssessment(routine?: BreathingConfig) {
   assessedAt ??= new Date();
   const result = currentResult();
   await hrvStorage.saveAssessment({
@@ -1229,7 +1201,7 @@ async function saveAssessment(createdPresetId?: string) {
     selectedRate: selectedRate.value,
     completedAt: assessedAt,
     config: { ...assessmentConfig },
-    ...(createdPresetId ? { createdPresetId } : {}),
+    ...(routine?.id ? { createdPresetId: routine.id, generatedPresetRevision: routine.updatedAt?.getTime() } : {}),
   });
   savedResult.value = result;
 }
@@ -1264,11 +1236,22 @@ async function saveAsRoutine() {
 
 const routineName = (rate: number) => `My Resonance Frequency \u2014 ${rate} breaths/min`;
 
-// The routine an earlier assessment made is brought up to date. One that was renamed since belongs to the person.
+// A link identifies which routine we wrote. Only a matching revision says we still own the settings.
 async function findEarlierRoutine(): Promise<BreathingConfig | undefined> {
-  for (const { createdPresetId, selectedRate: rate } of await hrvStorage.getAssessments()) {
+  for (const { createdPresetId, selectedRate: rate, generatedPresetRevision } of await hrvStorage.getAssessments()) {
     const routine = createdPresetId ? storage.getConfig(createdPresetId) : undefined;
-    if (routine?.name === routineName(rate)) return routine;
+    if (!routine || routine.name !== routineName(rate)) continue;
+    if (generatedPresetRevision !== undefined) {
+      if (generatedPresetRevision === routine.updatedAt?.getTime()) return routine;
+      continue;
+    }
+    // Legacy assessments saved only a link. Preserve every setting unless the generated values still match.
+    const timing = ASSESSMENT_TRIALS.find((trial) => trial.rate === rate);
+    if (timing) {
+      const expected = routineSettings(timing);
+      const keys = Object.keys(expected) as (keyof typeof expected)[];
+      if (keys.every((key) => expected[key] === routine[key])) return routine;
+    }
   }
   return undefined;
 }
@@ -1281,9 +1264,8 @@ function findSavedRoutine({ id, updatedAt }: BreathingConfig): BreathingConfig |
   return Number(routine?.updatedAt) === Number(updatedAt) ? routine : undefined;
 }
 
-async function storeRoutine() {
-  const selected = selectedTrial.value;
-  const routineInput = {
+function routineSettings(selected: AssessmentTrialTiming) {
+  return {
     ...DEFAULT_BREATHING_CONFIG,
     name: routineName(selected.rate),
     inhaleTime: selected.inhaleTime,
@@ -1299,16 +1281,21 @@ async function storeRoutine() {
     ttsEnabled: props.ttsEnabled ?? false,
     ttsVoice: props.ttsVoice,
   };
+}
 
+async function storeRoutine() {
+  const routineInput = routineSettings(selectedTrial.value);
   let problem = 'Your assessment was saved, but the practice routine could not be saved. Please try again.';
   try {
     const existing = savedRoutine ? findSavedRoutine(savedRoutine) : await findEarlierRoutine();
-    const routine = existing?.id ? storage.updateConfig(existing.id, routineInput) : storage.createConfig(routineInput);
+    // The revision can change before this tab receives a storage event.
+    const updated = existing?.id ? storage.updateConfig(existing.id, routineInput, existing) : undefined;
+    const routine = updated ?? storage.createConfig(routineInput);
     if (!routine?.id) throw new Error('Routine unavailable after saving');
     savedRoutine = routine;
 
     problem = 'Your routine was saved, but it could not be linked to the assessment. Please try again.';
-    await saveAssessment(routine.id);
+    await saveAssessment(routine);
     emit('complete', routine);
   } catch {
     resultSaveError.value = problem;
@@ -1328,7 +1315,6 @@ onUnmounted(() => {
   ttsService.stop();
   ttsService.setEnabled(false);
   clearRestInterval();
-  clearFinishingDataTimeout();
   void setScreenAwake(false);
   if (selectedSensorMode.value === 'dual') sensorFusionService.reset();
   measurementSession?.interrupt('Assessment closed before completion.');

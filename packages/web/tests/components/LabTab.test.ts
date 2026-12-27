@@ -573,7 +573,7 @@ describe('LabTab.vue', () => {
     wrapper.unmount();
   });
 
-  it('advertises five analyzed minutes while timing Full Analysis for 5:08 of capture', async () => {
+  it('shows five minutes of usable progress separately from initial sensor acquisition', async () => {
     const wrapper = mount(LabTab, { attachTo: document.body });
     await wrapper.find('[data-testid="protocol-full-analysis"]').trigger('click');
     await flushPromises();
@@ -583,7 +583,7 @@ describe('LabTab.vue', () => {
     ) as HTMLInputElement;
     expect(range.value).toBe('300');
     expect(document.getElementById(range.getAttribute('aria-describedby')!)?.textContent).toContain(
-      'Takes about 5 min 8 sec in all'
+      'Allow about 5 min 8 sec after the first beat'
     );
 
     const startButton = Array.from(document.body.querySelectorAll('button')).find(
@@ -592,9 +592,10 @@ describe('LabTab.vue', () => {
     startButton!.click();
     await flushPromises();
 
-    expect(document.body.textContent).toContain('/ 5:08');
-    const vm = wrapper.vm as unknown as { elapsedSeconds: number };
-    vm.elapsedSeconds = 154;
+    expect(document.body.textContent).toContain('/ 5:00');
+    expect(document.body.textContent).toContain('Waiting for a pulse');
+    const vm = wrapper.vm as unknown as { analyzedSeconds: number };
+    vm.analyzedSeconds = 150;
     await wrapper.vm.$nextTick();
     expect(
       (document.body.querySelector('[data-testid="measurement-progress"]') as HTMLElement).style
@@ -662,6 +663,8 @@ describe('LabTab.vue', () => {
     expect(vm.currentEligibility.observedDurationSeconds).toBe(300);
 
     const dialog = document.body.querySelector<HTMLElement>('[data-testid="measurement-dialog"]')!;
+    const completedAt = new Date();
+    vi.setSystemTime(Date.now() + 86_400_000);
     const notes = dialog.querySelector<HTMLTextAreaElement>('textarea')!;
     notes.value = 'Measured before practice';
     notes.dispatchEvent(new Event('input', { bubbles: true }));
@@ -688,7 +691,8 @@ describe('LabTab.vue', () => {
       expect.objectContaining({
         durationSeconds: 300,
         notes: 'Measured before practice',
-        algorithmVersion: 3,
+        completedAt,
+        algorithmVersion: 4,
       })
     );
     expect(document.body.querySelector('[data-testid="measurement-dialog"]')).toBeNull();
@@ -762,7 +766,7 @@ describe('LabTab.vue', () => {
     expect([...markers].sort((a, b) => a - b)).toEqual([144, 208, 272]);
   });
 
-  it('caps Full Analysis overrun when a final beat stalls before the eligible window', async () => {
+  it('times out a stalled capture after five seconds without another beat', async () => {
     vi.useFakeTimers();
     const wrapper = mount(LabTab, { attachTo: document.body });
     await wrapper.find('[data-testid="protocol-full-analysis"]').trigger('click');
@@ -797,20 +801,17 @@ describe('LabTab.vue', () => {
 
     vi.advanceTimersByTime(3_000);
     await wrapper.vm.$nextTick();
-
     const vm = wrapper.vm as unknown as {
       isMeasuring: boolean;
-      elapsedSeconds: number;
       showRecoveryActions: boolean;
       permissionError: string;
-      currentEligibility: { eligible: boolean; observedDurationSeconds: number };
     };
+    expect(vm.isMeasuring).toBe(true);
+    vi.advanceTimersByTime(2_000);
+    await wrapper.vm.$nextTick();
     expect(vm.isMeasuring).toBe(false);
-    expect(vm.elapsedSeconds).toBe(312);
-    expect(vm.currentEligibility.eligible).toBe(false);
-    expect(vm.currentEligibility.observedDurationSeconds).toBe(299);
     expect(vm.showRecoveryActions).toBe(true);
-    expect(vm.permissionError).toContain('too short');
+    expect(vm.permissionError).toContain('No heartbeat');
 
     wrapper.unmount();
   });
@@ -971,7 +972,7 @@ describe('LabTab.vue', () => {
     };
 
     async function openFirstResult() {
-      hrvStorageMock.getMeasurements.mockResolvedValue(saved);
+      hrvStorageMock.getMeasurements.mockResolvedValue([...saved]);
       const wrapper = mount(LabTab, {
         attachTo: document.body,
         global: { stubs: { ...chartStubs, HrvTrends: true, LabInsights: true } },
@@ -1011,7 +1012,7 @@ describe('LabTab.vue', () => {
     });
 
     it('saves edited notes on the way out and stays open when they cannot be saved', async () => {
-      await openFirstResult();
+      const { row } = await openFirstResult();
       writeNotes('After tea');
       hrvStorageMock.updateMeasurementNotes.mockRejectedValueOnce(
         new Error('IndexedDB unavailable')
@@ -1027,14 +1028,17 @@ describe('LabTab.vue', () => {
       await flushPromises();
       expect(dialog()).toBeNull();
       expect(hrvStorageMock.updateMeasurementNotes).toHaveBeenLastCalledWith(saved[0], 'After tea');
-      expect(hrvStorageMock.getMeasurements).toHaveBeenCalledTimes(2);
+      expect(hrvStorageMock.getMeasurements).toHaveBeenCalledOnce();
+      await row.trigger('click');
+      await flushPromises();
+      expect(dialog()!.querySelector('textarea')!.value).toBe('After tea');
     });
 
     it('keeps typed notes on screen when another window deleted or changed the result', async () => {
       const { wrapper } = await openFirstResult();
       writeNotes('After tea');
       hrvStorageMock.updateMeasurementNotes.mockResolvedValue(false);
-      hrvStorageMock.getMeasurements.mockResolvedValue(saved.slice(1));
+      hrvStorageMock.getMeasurementById.mockResolvedValueOnce(null);
       clickBodyButton('Done');
       await flushPromises();
       expect(dialog()!.querySelector('[role="alert"]')?.textContent).toContain('in another window');
@@ -1042,9 +1046,30 @@ describe('LabTab.vue', () => {
       clickBodyButton('Close without saving');
       await flushPromises();
       expect(dialog()).toBeNull();
+      expect(hrvStorageMock.getMeasurements).toHaveBeenCalledOnce();
+      expect(hrvStorageMock.getMeasurementById).toHaveBeenCalledWith(saved[0].id);
       // The list no longer offers the deleted result, so focus goes to its heading.
       expect(wrapper.findComponent(HrvTrends).props('measurements')).toHaveLength(6);
       expect(document.activeElement?.textContent).toBe('Recent results');
+    });
+
+    it('reloads only a conflicting result while preserving the unsaved draft', async () => {
+      const { row } = await openFirstResult();
+      writeNotes('My unsaved draft');
+      hrvStorageMock.updateMeasurementNotes.mockResolvedValueOnce(false);
+      hrvStorageMock.getMeasurementById.mockResolvedValueOnce({
+        ...saved[0],
+        notes: 'From the other window',
+      });
+      clickBodyButton('Done');
+      await flushPromises();
+      expect(dialog()!.querySelector('textarea')!.value).toBe('My unsaved draft');
+      clickBodyButton('Close without saving');
+      await flushPromises();
+      await row.trigger('click');
+      await flushPromises();
+      expect(dialog()!.querySelector('textarea')!.value).toBe('From the other window');
+      expect(hrvStorageMock.getMeasurements).toHaveBeenCalledOnce();
     });
 
     it.each([
@@ -1291,7 +1316,7 @@ describe('LabTab.vue', () => {
       expect.objectContaining({
         sensorMode: 'dual',
         acquisitionSources: ['ppg'],
-        algorithmVersion: 3,
+        algorithmVersion: 4,
       })
     );
     wrapper.unmount();
