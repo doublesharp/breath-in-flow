@@ -4,7 +4,10 @@ import type { TimeDomainMetrics } from './types.js';
 /**
  * Computes time-domain HRV metrics from a series of RR intervals (ms).
  */
-export function computeTimeDomainMetrics(rrIntervals: number[]): TimeDomainMetrics {
+export function computeTimeDomainMetrics(
+  rrIntervals: number[],
+  segmentStarts?: ReadonlySet<number>
+): TimeDomainMetrics {
   if (rrIntervals.length === 0) {
     return {
       meanRR: 0,
@@ -27,6 +30,7 @@ export function computeTimeDomainMetrics(rrIntervals: number[]): TimeDomainMetri
   // Successive differences
   const successiveDiffs: number[] = [];
   for (let i = 1; i < rrIntervals.length; i++) {
+    if (segmentStarts?.has(i)) continue;
     successiveDiffs.push(rrIntervals[i] - rrIntervals[i - 1]);
   }
 

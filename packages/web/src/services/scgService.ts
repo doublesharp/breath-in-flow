@@ -12,9 +12,8 @@
  * bandpass; we use 5 Hz HP as a compromise to retain some lower cardiac content
  * while still rejecting respiratory artifacts (1–5 Hz).
  *
- * Timing note: the service maintains a synthetic elapsed-time counter
- * incremented by event.interval each sample, or measured arrival intervals when
- * the device does not provide one.
+ * Event timestamps track elapsed time. The nominal interval sets the filter
+ * sample rate, but it cannot account for events missed by the WebView.
  */
 
 import {
@@ -38,6 +37,13 @@ import { sensorStartFailure, type SensorStartResult } from './sensorTypes';
 
 export type SCGStatus = 'idle' | 'initializing' | 'capturing' | 'error';
 
+type MotionSample = Pick<
+  DeviceMotionEvent,
+  'acceleration' | 'accelerationIncludingGravity' | 'interval'
+> & {
+  timeStamp?: number;
+};
+
 export interface SCGCallbacks {
   onIBI?: (sample: IBISample) => void;
   onHeartRateEstimate?: (estimate: HeartRateEstimate) => void;
@@ -51,9 +57,6 @@ export interface SCGCallbacks {
 
 /** Assumed sample rate used until the real rate is measured. */
 const DEFAULT_SAMPLE_RATE_HZ = 100;
-
-/** Default interval in ms corresponding to the default sample rate. */
-const DEFAULT_INTERVAL_MS = 1000 / DEFAULT_SAMPLE_RATE_HZ;
 
 /** Number of initial events used to estimate the device sample rate. */
 const RATE_ESTIMATION_EVENTS = 10;
@@ -86,7 +89,7 @@ const ENVELOPE_SMOOTH_SECONDS = 0.15;
 /** Maximum plausible heart rate (limits minimum peak distance in samples). */
 const MAX_HEART_RATE_BPM = 200;
 
-/** Time without a detected peak before quality is zeroed (synthetic ms). */
+/** Time without a detected peak before quality is zeroed (ms). */
 const NO_PEAK_TIMEOUT_MS = 3000;
 
 /** Minimum number of recent IBI samples before running quality assessment. */
@@ -128,14 +131,13 @@ class SCGService {
 
   // Sample-rate estimation
   private sampleRateHz: number = DEFAULT_SAMPLE_RATE_HZ;
-  private lastIntervalMs: number = DEFAULT_INTERVAL_MS;
-  private lastMotionArrivalMs: number = 0;
-  private rateEstimationTimestamps: number[] = []; // wall-clock ms
+  private rateEstimationTimestamps: number[] = [];
   private rateEstimated = false;
 
-  // Synthetic elapsed-time clock (ms since start(), advanced by event.interval)
+  // Elapsed time relative to performance.now() at capture start.
   private elapsedMs: number = 0;
   private measurementStartMonotonicMs: number = 0;
+  private lastSignal: { value: number; time: number } | null = null;
 
   // Hilbert FIR coefficients (computed once per sample-rate change)
   private hilbertCoeffs: number[] = [];
@@ -220,13 +222,7 @@ class SCGService {
         this.debug('SCG: Using Capacitor Motion plugin (native)');
         const listener = await Motion.addListener('accel', (event) => {
           if (generation !== this.startGeneration || this.status !== 'capturing') return;
-          // Convert Capacitor motion event to DeviceMotionEvent-like format
-          const fakeEvent = {
-            acceleration: event.acceleration,
-            accelerationIncludingGravity: event.accelerationIncludingGravity,
-            interval: event.interval,
-          } as DeviceMotionEvent;
-          this.handleMotion(fakeEvent);
+          this.handleMotion(event);
         });
         if (generation !== this.startGeneration) {
           void listener.remove();
@@ -305,7 +301,7 @@ class SCGService {
   // ─── Motion event handler ────────────────────────────────────────────────────
 
   /** Called for every DeviceMotionEvent from the accelerometer. */
-  private handleMotion(event: DeviceMotionEvent): void {
+  private handleMotion(event: MotionSample): void {
     // Debug: log first few events to confirm accelerometer is working
     if (this.sampleCount < 3) {
       const acc = event.accelerationIncludingGravity || event.acceleration;
@@ -315,17 +311,13 @@ class SCGService {
       );
     }
 
-    // ── 1. Advance synthetic clock ──
-    // Missing device intervals must use actual arrivals, not the assumed sample rate.
+    // A plugin may omit the browser timestamp or use the Unix epoch.
     const arrivalMs = performance.now();
-    const arrivalIntervalMs = resolveMotionInterval(
-      arrivalMs - this.lastMotionArrivalMs,
-      this.lastIntervalMs
-    );
-    this.lastMotionArrivalMs = arrivalMs;
-    const intervalMs = resolveMotionInterval(event.interval, arrivalIntervalMs);
-    this.lastIntervalMs = intervalMs;
-    this.elapsedMs += intervalMs;
+    const timestamp = event.timeStamp && event.timeStamp <= arrivalMs ? event.timeStamp : arrivalMs;
+    const elapsed = timestamp - this.measurementStartMonotonicMs;
+    const delta = elapsed - this.elapsedMs;
+    if (elapsed < 0 || (this.sampleCount > 0 && delta <= 0)) return;
+    this.elapsedMs = elapsed;
     this.sampleCount++;
 
     const magnitude = this.getAccelerationMagnitude(event);
@@ -338,7 +330,7 @@ class SCGService {
 
     // ── 2. Sample-rate estimation ──
     if (!this.rateEstimated) {
-      this.rateEstimationTimestamps.push(arrivalMs);
+      this.rateEstimationTimestamps.push(timestamp);
 
       const rateFromInterval = 1000 / resolveMotionInterval(event.interval, Number.NaN);
       if (rateFromInterval >= 10 && rateFromInterval <= 1000) {
@@ -348,21 +340,40 @@ class SCGService {
       }
     }
 
-    // ── 3. Extract Z-axis signal ──
-    // Use total acceleration magnitude — works regardless of phone orientation
-    // (face-up, face-down, or on side). The high-pass filter removes the static
-    // gravity component, leaving only dynamic cardiac/motion vibrations.
+    // ── 3. Extract the signal from the gravity-aligned axis ──
     const z = this.extractSignal(event);
     if (z === null) return;
 
-    // Emit raw (unfiltered) Z-axis for external visualization
-    this.callbacks.onRawSignal?.(z, this.toMonotonicTimestamp(this.elapsedMs));
+    this.callbacks.onRawSignal?.(z, timestamp);
 
     // Ensure filters exist (lazy init in case rate wasn't known at start)
     if (!this.hpFilter || !this.lpFilter || !this.peakDetector) {
       this.rebuildFiltersAndDetector();
     }
 
+    // Hold the previous value across one missing sample to keep the filter delay
+    // stable. Interpolating toward a sharp impulse shifts its onset earlier.
+    // A longer interruption breaks continuity and cannot form a beat interval.
+    const period = 1000 / this.sampleRateHz;
+    const gap = this.rateEstimated && this.lastSignal ? elapsed - this.lastSignal.time : 0;
+    if (gap > 2.5 * period) {
+      this.sampleCount = 1;
+      this.rebuildFiltersAndDetector();
+      this.hpFilter!.settleAt(z);
+      this.lastPeakElapsedMs = this.lastPeakDetectionElapsedMs = null;
+      this.template = null;
+      this.filteredHistory = [];
+      this.detectedPeakSampleIndices = [];
+      this.recentIBIs = [];
+      this.updateQuality(0);
+    } else if (this.lastSignal && gap >= 1.5 * period) {
+      this.processSignal(this.lastSignal.value, elapsed - gap / 2);
+    }
+    this.lastSignal = { value: z, time: elapsed };
+    this.processSignal(z, elapsed);
+  }
+
+  private processSignal(z: number, sampleTime: number): void {
     // ── 4. Filter ──
     const afterHP = this.hpFilter!.filter(z);
     const filtered = this.lpFilter!.filter(afterHP);
@@ -387,12 +398,12 @@ class SCGService {
     const envelope = this.envelopeBuffer.reduce((s, v) => s + v, 0) / this.envelopeBuffer.length;
 
     // ── 6. Peak detection ──
-    const peak = this.peakDetector!.addSample(envelope, this.elapsedMs);
+    const peak = this.peakDetector!.addSample(envelope, sampleTime);
 
     if (peak) {
       this.pendingPeaks.push({
         index: this.peakDetectorStartSampleIndex + peak.index,
-        timestamp: peak.timestamp ?? this.elapsedMs,
+        timestamp: peak.timestamp ?? sampleTime,
       });
     }
 
@@ -408,15 +419,15 @@ class SCGService {
       const accepted = this.validatePeakWithTemplate(peakSampleIndex);
 
       if (accepted) {
+        if (this.lastPeakElapsedMs !== null && peakElapsedMs - this.lastPeakElapsedMs < 400)
+          continue;
         this.lastPeakDetectionElapsedMs = peakElapsedMs;
         this.detectedPeakSampleIndices.push(peakSampleIndex);
 
         if (this.lastPeakElapsedMs !== null) {
           const ibi = peakElapsedMs - this.lastPeakElapsedMs;
 
-          // Physiological sanity check: 200 BPM (300 ms) to 30 BPM (2000 ms)
-          // Tighter range for SCG: 400-1500ms (40-150 BPM) to reduce motion artifacts
-          if (ibi >= 400 && ibi <= 1500) {
+          if (ibi <= 1500) {
             this.recentIBIs.push(ibi);
             if (this.recentIBIs.length > MAX_RECENT_IBIS) {
               this.recentIBIs.shift();
@@ -448,6 +459,9 @@ class SCGService {
         }
       }
     }
+
+    // The periodic checks below run once per received event.
+    if (sampleTime !== this.elapsedMs) return;
 
     // ── 6b. Autocorrelation fallback — every 3 seconds if no peaks found ──
     // The quantized 0.1 m/s² accelerometer data may not produce detectable peaks
@@ -636,7 +650,7 @@ class SCGService {
    *
    * Works in any orientation: face-up (Z), face-down (Z), on-side (X or Y).
    */
-  private extractSignal(event: DeviceMotionEvent): number | null {
+  private extractSignal(event: MotionSample): number | null {
     const acc = event.accelerationIncludingGravity ?? event.acceleration;
     if (!acc) return null;
 
@@ -675,7 +689,7 @@ class SCGService {
     }
   }
 
-  private getAccelerationMagnitude(event: DeviceMotionEvent): number | null {
+  private getAccelerationMagnitude(event: MotionSample): number | null {
     const acceleration = event.accelerationIncludingGravity ?? event.acceleration;
     if (!acceleration) return null;
 
@@ -895,10 +909,9 @@ class SCGService {
     this.rateEstimationTimestamps = [];
     this.rateEstimated = false;
     this.sampleRateHz = DEFAULT_SAMPLE_RATE_HZ;
-    this.lastIntervalMs = DEFAULT_INTERVAL_MS;
     this.elapsedMs = 0;
     this.measurementStartMonotonicMs = performance.now();
-    this.lastMotionArrivalMs = this.measurementStartMonotonicMs;
+    this.lastSignal = null;
     this.lastPeakElapsedMs = null;
     this.lastPeakDetectionElapsedMs = null;
     this.recentIBIs = [];

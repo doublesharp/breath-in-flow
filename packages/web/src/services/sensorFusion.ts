@@ -1,4 +1,4 @@
-import type { IBISample } from '@breath-in-flow/shared';
+import { PEAK_TIMING_TOLERANCE_MS, type IBISample } from '@breath-in-flow/shared';
 
 export interface FusedIBISample extends IBISample {
   source: 'ppg' | 'scg' | 'fused';
@@ -40,6 +40,7 @@ export class SensorFusionService {
   private pendingSCG: PendingSample[] = [];
   private offsetCandidates: number[] = [];
   private matchTimeoutId: ReturnType<typeof setTimeout> | null = null;
+  private lastEmitted: FusedIBISample | null = null;
   private consecutiveMatches = 0;
   private sourceQuality: Record<Source, number> = { ppg: 0, scg: 0 };
   private quality = 0;
@@ -91,6 +92,7 @@ export class SensorFusionService {
     this.pendingPPG = [];
     this.pendingSCG = [];
     this.offsetCandidates = [];
+    this.lastEmitted = null;
     this.consecutiveMatches = 0;
     this.sourceQuality = { ppg: 0, scg: 0 };
     this.quality = 0;
@@ -224,6 +226,18 @@ export class SensorFusionService {
   }
 
   private emit(sample: FusedIBISample): void {
+    // A late second sensor can miss the match timeout yet describe the same beat.
+    // Switch timelines only if the new interval starts near or after our last beat.
+    const previous = this.lastEmitted;
+    if (previous) {
+      if (sample.timestamp <= previous.timestamp) return;
+      if (
+        sample.source !== previous.source &&
+        sample.timestamp - sample.interval < previous.timestamp - PEAK_TIMING_TOLERANCE_MS
+      )
+        return;
+    }
+    this.lastEmitted = sample;
     this.callbacks.onFusedIBI?.(sample);
   }
 

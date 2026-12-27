@@ -91,6 +91,7 @@ class PPGService {
   private canvas: HTMLCanvasElement | null = null;
   private ctx: CanvasRenderingContext2D | null = null;
   private animFrameId: number | null = null;
+  private videoFrameId: number | null = null;
   private callbacks: PPGCallbacks = {};
   private startGeneration = 0;
   private pendingStartPromise: Promise<SensorStartResult> | null = null;
@@ -100,6 +101,7 @@ class PPGService {
   // Signal processing
   private bandpassFilter: SOSFilter;
   private peakDetector: StreamingPeakDetector;
+  private lightBuffer: number[] = [];
   private rawBuffer: number[] = [];
   private lastPeakTimestamp: number | null = null;
   private signalQuality: number = 0;
@@ -108,8 +110,11 @@ class PPGService {
   private normBuffer: number[] = [];
   private readonly NORM_WINDOW = 90; // 3 seconds at 30fps
 
-  // Frame throttling
-  private lastFrameTime: number = 0;
+  // Align camera time to the same monotonic clock as the motion sensor.
+  private cameraOriginMs: number | null = null;
+  private lastFrameNumber = 0;
+  private previousFrame: { time: number; value: number } | null = null;
+  private nextSampleTime = 0;
   private frameCount: number = 0;
   private torchEnabled: boolean = false;
 
@@ -378,20 +383,7 @@ class PPGService {
       document.body.appendChild(candidate.video);
 
       // Reset processing state
-      this.rawBuffer = [];
-      this.normBuffer = [];
-      this.lastRawValue = -1;
-      this.reacquisitionValues = [];
-      this.signalInterrupted = false;
-      this.lastPeakTimestamp = null;
-      this.frameCount = 0;
-      this.lastFrameTime = 0;
-      this.adaptiveFilterFrameCount = 0;
-      this.recentIBIsMs = [];
-      this.currentLowCut = DEFAULT_LOW_CUT_HZ;
-      this.currentHighCut = DEFAULT_HIGH_CUT_HZ;
-      this.bandpassFilter = this.createDefaultBandpassFilter();
-      this.peakDetector.reset();
+      this.resetSignal();
 
       // Start video playback — must happen before torch and canvas setup
       await candidate.video.play();
@@ -559,6 +551,13 @@ class PPGService {
   }
 
   private scheduleNextFrame(generation = this.startGeneration): void {
+    if (generation !== this.startGeneration || this.status !== 'capturing') return;
+    if (this.video?.requestVideoFrameCallback) {
+      this.videoFrameId = this.video.requestVideoFrameCallback((timestamp, metadata) => {
+        this.captureFrame(timestamp, generation, metadata);
+      });
+      return;
+    }
     this.animFrameId = requestAnimationFrame((timestamp) => {
       this.captureFrame(timestamp, generation);
     });
@@ -604,9 +603,11 @@ class PPGService {
     // Pass through bandpass filter
     const filtered = this.bandpassFilter.filter(value);
 
-    // Maintain rolling buffer of filtered values
+    // Keep the input as well, so a new filter can warm up on the same samples.
+    this.lightBuffer.push(value);
     this.rawBuffer.push(filtered);
     if (this.rawBuffer.length > this.BUFFER_SIZE) {
+      this.lightBuffer.shift();
       this.rawBuffer.shift();
     }
 
@@ -654,9 +655,10 @@ class PPGService {
       if (this.lastPeakTimestamp !== null) {
         const interval = peakTimestamp - this.lastPeakTimestamp;
 
-        // Only emit physiologically plausible intervals (300ms–2000ms = 30–200 BPM)
-        // Tighter range: 400-1500ms (40-150 BPM) to reject motion artifacts
-        if (interval >= 400 && interval <= 1500) {
+        // Ignore a secondary crest within the 400 ms refractory period. Moving
+        // the origin to it would shorten every subsequent interval.
+        if (interval < 400) return null;
+        if (interval <= 1500) {
           ibiSample = {
             timestamp: peakTimestamp,
             interval,
@@ -685,6 +687,7 @@ class PPGService {
       this.lastPeakTimestamp = null;
       this.peakDetector.reset();
       this.bandpassFilter.reset();
+      this.lightBuffer = [];
       this.rawBuffer = [];
       this.normBuffer = [];
       this.recentIBIsMs = [];
@@ -811,34 +814,55 @@ class PPGService {
   }
 
   /**
-   * Change the passband mid-capture, continuing from the current light level. The new filter
-   * delays the signal by a different amount, so no beat interval may span the change.
+   * Refilter the bounded light history without emitting any samples. The previous
+   * peak candidate and its timing belong to the old filter's group delay.
    */
   private replaceFilter(lowCut: number, highCut: number, order: number): void {
     this.currentLowCut = lowCut;
     this.currentHighCut = highCut;
     this.bandpassFilter = createBandpassFilter(lowCut, highCut, this.SAMPLE_RATE, order);
-    if (this.lastRawValue >= 0) {
-      this.bandpassFilter.settleAt(this.lastRawValue);
+    if (this.lightBuffer.length) {
+      this.bandpassFilter.settleAt(this.lightBuffer[0]);
+      this.rawBuffer = this.lightBuffer.map((value) => this.bandpassFilter.filter(value));
+      this.normBuffer = this.rawBuffer.slice(-this.NORM_WINDOW);
     }
+    this.peakDetector.reset();
     this.lastPeakTimestamp = null;
   }
 
-  private captureFrame(timestamp: number, generation = this.startGeneration): void {
+  private captureFrame(
+    timestamp: number,
+    generation = this.startGeneration,
+    metadata?: VideoFrameCallbackMetadata
+  ): void {
     if (this.status !== 'capturing' || generation !== this.startGeneration) return;
-
-    // Throttle to ~30fps
-    const delta = timestamp - this.lastFrameTime;
-    if (delta < this.FRAME_INTERVAL_MS * 0.8) {
-      this.scheduleNextFrame(generation);
-      return;
-    }
-    this.lastFrameTime = timestamp;
 
     if (!this.video || !this.canvas || !this.ctx || this.video.readyState < 2) {
       this.scheduleNextFrame(generation);
       return;
     }
+
+    // A live stream's currentTime can advance between frames or stay at zero.
+    // Without video callbacks, read at most once per absolute 30 Hz slot and
+    // skip already-read frames when the browser supplies a decoded frame count.
+    const frameNumber =
+      metadata?.presentedFrames ?? this.video.getVideoPlaybackQuality?.().totalVideoFrames;
+    let time: number;
+    if (metadata && Number.isFinite(metadata.mediaTime)) {
+      const mediaMs = metadata.mediaTime * 1000;
+      this.cameraOriginMs ??= timestamp - mediaMs;
+      time = mediaMs === 0 ? timestamp : this.cameraOriginMs + mediaMs;
+    } else {
+      time = Math.floor(timestamp / this.FRAME_INTERVAL_MS + 1e-6) * this.FRAME_INTERVAL_MS;
+    }
+    if (
+      (frameNumber && frameNumber === this.lastFrameNumber) ||
+      (this.previousFrame && time <= this.previousFrame.time)
+    ) {
+      this.scheduleNextFrame(generation);
+      return;
+    }
+    this.lastFrameNumber = frameNumber;
 
     // Draw current video frame to canvas
     this.ctx.drawImage(this.video, 0, 0, this.canvas.width, this.canvas.height);
@@ -876,7 +900,41 @@ class PPGService {
     // Pick the channel that's not at 0 and not at 255 (saturated).
     const primarySignal =
       greenAvg < 1 || greenAvg > 254 ? redAvg : redAvg < 1 || redAvg > 254 ? greenAvg : redAvg;
-    this.processSignalSample(primarySignal, timestamp);
+    this.resampleFrame(primarySignal, time);
+    this.scheduleNextFrame(generation);
+  }
+
+  /** The filters, peak distances, and quality windows all operate at 30 Hz. */
+  private resampleFrame(value: number, time: number): void {
+    const previous = this.previousFrame;
+    this.previousFrame = { time, value };
+    if (!previous || time - previous.time > 3 * this.FRAME_INTERVAL_MS) {
+      if (previous) this.rejectSignalSample(time);
+      this.nextSampleTime = time;
+    }
+
+    while (this.nextSampleTime <= time + 1e-6) {
+      const at = this.nextSampleTime;
+      this.nextSampleTime += this.FRAME_INTERVAL_MS;
+      // Never interpolate through a saturation or a finger movement.
+      const interpolate =
+        previous &&
+        at < time - 1e-6 &&
+        previous.value >= 1 &&
+        previous.value <= 254 &&
+        value >= 1 &&
+        value <= 254 &&
+        Math.abs(value - previous.value) <= 15;
+      const sample = interpolate
+        ? previous.value +
+          ((value - previous.value) * (at - previous.time)) / (time - previous.time)
+        : value;
+      this.processFrameSample(sample, at);
+    }
+  }
+
+  private processFrameSample(value: number, timestamp: number): void {
+    this.processSignalSample(value, timestamp);
 
     this.frameCount++;
     this.adaptiveFilterFrameCount++;
@@ -898,8 +956,6 @@ class PPGService {
     if (this.frameCount > 0 && this.frameCount % 150 === 0 && this.recentIBIsMs.length < 3) {
       this.estimateHRFromAutocorrelation();
     }
-
-    this.scheduleNextFrame(generation);
   }
 
   private updateSignalQuality(): void {
@@ -934,7 +990,10 @@ class PPGService {
       this.disposeCandidate(this.pendingCandidate);
     }
 
-    // Cancel animation frame loop
+    if (this.videoFrameId !== null) {
+      this.video?.cancelVideoFrameCallback(this.videoFrameId);
+      this.videoFrameId = null;
+    }
     if (this.animFrameId !== null) {
       cancelAnimationFrame(this.animFrameId);
       this.animFrameId = null;
@@ -960,7 +1019,12 @@ class PPGService {
     this.canvas = null;
     this.ctx = null;
 
-    // Reset processing state
+    this.resetSignal();
+    this.setStatus('idle');
+  }
+
+  private resetSignal(): void {
+    this.lightBuffer = [];
     this.rawBuffer = [];
     this.normBuffer = [];
     this.lastRawValue = -1;
@@ -968,7 +1032,9 @@ class PPGService {
     this.signalInterrupted = false;
     this.lastPeakTimestamp = null;
     this.frameCount = 0;
-    this.lastFrameTime = 0;
+    this.cameraOriginMs = null;
+    this.lastFrameNumber = 0;
+    this.previousFrame = null;
     this.adaptiveFilterFrameCount = 0;
     this.recentIBIsMs = [];
     this.currentLowCut = DEFAULT_LOW_CUT_HZ;
@@ -977,8 +1043,6 @@ class PPGService {
     this.torchEnabled = false;
     this.bandpassFilter = this.createDefaultBandpassFilter();
     this.peakDetector.reset();
-
-    this.setStatus('idle');
   }
 }
 

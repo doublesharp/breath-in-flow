@@ -17,6 +17,7 @@ import { listCameras, ppgService } from '../../src/services/ppgService';
 import { MeasurementSession } from '../../src/services/measurementSession';
 import type { PPGStatus } from '../../src/services/ppgService';
 import type { HeartRateEstimate, IBISample } from '@breath-in-flow/shared';
+import { analyzeHRV, finalizeMeasurement } from '@breath-in-flow/shared';
 
 type TestPPGService = {
   currentHighCut: number;
@@ -100,7 +101,9 @@ function resetService() {
   (ppgService as unknown as Record<string, unknown>).signalInterrupted = false;
   (ppgService as unknown as Record<string, unknown>).lastPeakTimestamp = null;
   (ppgService as unknown as Record<string, unknown>).frameCount = 0;
-  (ppgService as unknown as Record<string, unknown>).lastFrameTime = 0;
+  (ppgService as unknown as Record<string, unknown>).previousFrame = null;
+  (ppgService as unknown as Record<string, unknown>).lightBuffer = [];
+  (ppgService as unknown as Record<string, unknown>).cameraOriginMs = null;
   (ppgService as unknown as Record<string, unknown>).signalQuality = 0;
   (ppgService as unknown as Record<string, unknown>).adaptiveFilterFrameCount = 0;
   (ppgService as unknown as Record<string, unknown>).recentIBIsMs = [];
@@ -1376,6 +1379,148 @@ describe('ppgService', () => {
   // -------------------------------------------------------------------------
 
   describe('camera channel extraction', () => {
+    it('uses media timestamps through callback jitter, skips repeated frames and cancels on stop', () => {
+      const service = createFreshService();
+      let callback!: VideoFrameRequestCallback;
+      const video = {
+        readyState: 4,
+        requestVideoFrameCallback: vi.fn((next: VideoFrameRequestCallback) => {
+          callback = next;
+          return 7;
+        }),
+        cancelVideoFrameCallback: vi.fn(),
+      };
+      let red = 120;
+      const getImageData = vi.fn(() => ({ data: [red, 0, 0, 255] }));
+      Object.assign(service, {
+        status: 'capturing',
+        video,
+        canvas: { width: 2, height: 2 },
+        ctx: { drawImage: vi.fn(), getImageData },
+      });
+      const process = vi.spyOn(service, 'processSignalSample');
+      const frame = (now: number, mediaTime: number) =>
+        callback(now, { mediaTime } as VideoFrameCallbackMetadata);
+      service['scheduleNextFrame']();
+      frame(1000, 2);
+      frame(1008, 2);
+      red = 126;
+      frame(1079, 2 + 2 / 30);
+      expect(getImageData).toHaveBeenCalledTimes(2);
+      expect(process).toHaveBeenCalledTimes(3);
+      expect(process.mock.calls[1][0]).toBeCloseTo(123);
+      expect(process.mock.calls[2][1]).toBeCloseTo(1000 + 2000 / 30);
+      // Do not fabricate samples during a camera interruption.
+      frame(2030, 3);
+      expect(process).toHaveBeenCalledTimes(4);
+      expect(process).toHaveBeenLastCalledWith(126, 2000);
+      expect(service['rawBuffer']).toHaveLength(1);
+      service.stop();
+      expect(video.cancelVideoFrameCallback).toHaveBeenCalledWith(7);
+      frame(2070, 3.04);
+      expect(getImageData).toHaveBeenCalledTimes(3);
+      expect(requestAnimationFrame).not.toHaveBeenCalled();
+    });
+
+    it('uses frame numbers to distinguish new video frames with a stalled timestamp', () => {
+      const service = createFreshService();
+      let count = 1;
+      const getImageData = vi.fn(() => ({ data: [120, 0, 0, 255] }));
+      Object.assign(service, {
+        status: 'capturing',
+        video: { readyState: 4, getVideoPlaybackQuality: () => ({ totalVideoFrames: count }) },
+        canvas: { width: 2, height: 2 },
+        ctx: { drawImage: vi.fn(), getImageData },
+      });
+      for (const now of [0, 40, 80]) service['captureFrame'](now);
+      expect(getImageData).toHaveBeenCalledTimes(1);
+      count++;
+      service['captureFrame'](120);
+      expect(getImageData).toHaveBeenCalledTimes(2);
+      for (const presentedFrames of [3, 3, 4]) {
+        service['captureFrame'](presentedFrames * 60, undefined, {
+          mediaTime: 0,
+          presentedFrames,
+        } as VideoFrameCallbackMetadata);
+      }
+      expect(getImageData).toHaveBeenCalledTimes(4);
+    });
+
+    it.each(['zero', 'continuous'])(
+      'bounds animation fallback reads with a %s playback clock',
+      (clock) => {
+        const service = createFreshService();
+        const video = { readyState: 4, currentTime: 0 };
+        const getImageData = vi.fn(() => ({ data: [120, 0, 0, 255] }));
+        Object.assign(service, {
+          status: 'capturing',
+          video,
+          canvas: { width: 2, height: 2 },
+          ctx: { drawImage: vi.fn(), getImageData },
+        });
+        for (let display = 0; display < 144; display++) {
+          if (clock === 'continuous') video.currentTime = display / 144;
+          service['captureFrame']((display * 1_000) / 144);
+        }
+        expect(getImageData).toHaveBeenCalledTimes(30);
+      }
+    );
+
+    it.each([60, 144])('measures the same 30 fps pulse on a %i Hz display', (hz) => {
+      const samples: IBISample[] = [];
+      const service = createFreshService();
+      let frame = 0;
+      const pixels = new Uint8ClampedArray(400);
+      const getImageData = vi.fn(() => {
+        const phase = (frame % 30) / 30 - 0.5;
+        const red = 120 + 10 * Math.exp(-0.5 * (phase / 0.08) ** 2);
+        for (let i = 0; i < 100; i++) pixels[i * 4] = Math.floor(red + i / 100);
+        return { data: pixels };
+      });
+      const camera = { readyState: 4, currentTime: 0 };
+      Object.assign(service, {
+        status: 'capturing',
+        video: camera,
+        canvas: { width: 20, height: 20 },
+        ctx: { drawImage: vi.fn(), getImageData },
+      });
+      service.setCallbacks({ onIBI: (sample) => samples.push(sample) });
+      for (let display = 0; display < 132 * hz; display++) {
+        frame = Math.floor((display * 30) / hz);
+        camera.currentTime = frame / 30;
+        service['captureFrame']((display * 1_000) / hz);
+      }
+      const result = finalizeMeasurement(samples, 'quick-check', {
+        settlingSeconds: 5,
+        endingSeconds: 3,
+      });
+      expect(result.eligibility.eligible).toBe(true);
+      const metrics = analyzeHRV(result).timeDomain;
+      expect(metrics.meanHR).toBeCloseTo(60, 1);
+      expect(metrics.rmssd).toBeLessThan(1);
+      expect(getImageData).toHaveBeenCalledTimes(132 * 30);
+    });
+
+    it('keeps a steady pulse steady across adaptive filter changes', () => {
+      const samples: IBISample[] = [];
+      const service = createFreshService();
+      service.setCallbacks({ onIBI: (sample) => samples.push(sample) });
+      for (let index = 1; index <= 132 * 30; index++) {
+        service['processFrameSample'](
+          120 + 5 * Math.sin((index / 30) * 2 * Math.PI),
+          (index * 1_000) / 30
+        );
+      }
+      const result = finalizeMeasurement(samples, 'quick-check', {
+        settlingSeconds: 5,
+        endingSeconds: 3,
+      });
+      expect(result.eligibility.eligible).toBe(true);
+      const metrics = analyzeHRV(result).timeDomain;
+      expect(metrics.rmssd).toBeLessThan(1);
+      expect(metrics.pnn50).toBe(0);
+    });
+
     it.each([
       { label: 'unsaturated red and green', red: [40, 60], green: [180, 220], expected: 50 },
       { label: 'dark red', red: [0, 0], green: [180, 220], expected: 200 },
@@ -1445,8 +1590,6 @@ describe('ppgService', () => {
       const captureFrame = (
         ppgService as unknown as { captureFrame: (t: number) => void }
       ).captureFrame.bind(ppgService);
-      // Set lastFrameTime far enough back to not throttle
-      (ppgService as unknown as { lastFrameTime: number }).lastFrameTime = 0;
       captureFrame(10000);
       captureFrame(10034);
 
@@ -1455,7 +1598,11 @@ describe('ppgService', () => {
       expect(getImageData).toHaveBeenNthCalledWith(2, 80, 60, 160, 120);
       expect(processSample).toHaveBeenCalledTimes(2);
       expect(processSample).toHaveBeenNthCalledWith(1, expected, 10000);
-      expect(processSample).toHaveBeenNthCalledWith(2, isValid ? expected + 2 : expected, 10034);
+      expect(processSample).toHaveBeenNthCalledWith(
+        2,
+        isValid ? expected + 2 : expected,
+        10000 + 1000 / 30
+      );
       expect(rawValues).toHaveLength(2);
       expect(rawValues[0]).toBeCloseTo(0, 6);
       if (isValid) expect(rawValues[1]).not.toBe(0);

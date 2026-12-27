@@ -29,20 +29,27 @@ function availableMetric<T, Reason extends string>(value: T): MetricAvailability
 
 function poincareMetrics(
   intervals: number[],
+  segmentStarts: ReadonlySet<number>,
   unavailableForProtocol: boolean
 ): MetricAvailability<PoincareMetrics, PoincareUnavailableReason> {
   if (unavailableForProtocol) {
     return { available: false, reason: 'protocol-not-supported' };
   }
-  if (intervals.length < 3) {
+  if (intervals.length < 3 || segmentStarts.size === intervals.length - 1) {
     return { available: false, reason: 'insufficient-data' };
   }
 
   return availableMetric({
-    points: intervals.slice(0, -1).map((previousInterval, index) => ({
-      previousInterval,
-      nextInterval: intervals[index + 1],
-    })),
+    points: intervals.slice(0, -1).flatMap((previousInterval, index) =>
+      segmentStarts.has(index + 1)
+        ? []
+        : [
+            {
+              previousInterval,
+              nextInterval: intervals[index + 1],
+            },
+          ]
+    ),
   });
 }
 
@@ -111,7 +118,7 @@ function analyzeSamples(
   const { cleanedIntervals, cleanedTimestamps, artifactIndices } = preprocessed;
 
   // 3. Time-domain metrics
-  const timeDomain = computeTimeDomainMetrics(cleanedIntervals);
+  const timeDomain = computeTimeDomainMetrics(cleanedIntervals, preprocessed.segmentStarts);
 
   // 4. Frequency-domain metrics
   const hasBreathingContext =
@@ -132,7 +139,11 @@ function analyzeSamples(
       ? ({ available: false, reason: 'duration-too-short' } as const)
       : computedFrequencyDomain;
 
-  const poincare = poincareMetrics(cleanedIntervals, hasBreathingContext);
+  const poincare = poincareMetrics(
+    cleanedIntervals,
+    preprocessed.segmentStarts,
+    hasBreathingContext
+  );
 
   // 5. Resonance metrics
   let resonance: MetricAvailability<ResonanceMetrics, ResonanceUnavailableReason>;

@@ -4,7 +4,7 @@ import {
   sensorFusionService,
   type FusedIBISample,
 } from '../../src/services/sensorFusion';
-import type { IBISample } from '@breath-in-flow/shared';
+import { analyzeHRV, finalizeMeasurement, type IBISample } from '@breath-in-flow/shared';
 
 function makeSample(
   timestamp: number,
@@ -242,7 +242,34 @@ describe('SensorFusionService', () => {
     expect(emitted[0].confidence).toBeCloseTo(0.7 * 0.8, 5);
   });
 
-  it('flushes both unmatched pending sensors after the match window expires', () => {
+  it.each(['scg', 'ppg'] as const)('keeps one timeline when %s leads by 250 ms', (source) => {
+    const emitted: FusedIBISample[] = [];
+    sensorFusionService.setCallbacks({ onFusedIBI: (sample) => emitted.push(sample) });
+    let now = 0;
+    const intervals = Array.from({ length: 133 }, (_, index) => (index % 2 ? 960 : 1040));
+    for (const interval of intervals) {
+      vi.advanceTimersByTime(interval - 250);
+      now += interval;
+      if (source === 'ppg') sensorFusionService.addPPGSample(makeSample(now, interval, 1, 'ppg'));
+      else sensorFusionService.addSCGSample(makeSample(now, interval, 1, 'scg'));
+      vi.advanceTimersByTime(250);
+      if (source === 'ppg')
+        sensorFusionService.addSCGSample(makeSample(now + 250, interval, 1, 'scg'));
+      else sensorFusionService.addPPGSample(makeSample(now + 250, interval, 1, 'ppg'));
+    }
+    vi.advanceTimersByTime(200);
+    expect(emitted).toHaveLength(intervals.length);
+    expect(emitted.map((sample) => sample.interval)).toEqual(intervals);
+    expect(emitted.every((sample) => sample.source === source)).toBe(true);
+    const result = finalizeMeasurement(emitted, 'quick-check', {
+      settlingSeconds: 5,
+      endingSeconds: 3,
+    });
+    expect(result.eligibility.eligible).toBe(true);
+    expect(analyzeHRV(result).timeDomain).toMatchObject({ rmssd: 80, pnn50: 100 });
+  });
+
+  it('drops an overlapping unmatched interval when both sensors expire together', () => {
     const emitted: FusedIBISample[] = [];
     sensorFusionService.setCallbacks({
       onFusedIBI: (s) => emitted.push(s),
@@ -255,16 +282,11 @@ describe('SensorFusionService', () => {
 
     vi.advanceTimersByTime(161);
 
-    expect(emitted).toHaveLength(2);
+    expect(emitted).toHaveLength(1);
     expect(emitted[0]).toMatchObject({
       source: 'ppg',
       interval: 800,
       ppgInterval: 800,
-    });
-    expect(emitted[1]).toMatchObject({
-      source: 'scg',
-      interval: 760,
-      scgInterval: 760,
     });
   });
 

@@ -16,6 +16,25 @@ function nonNegativeSeconds(value: number | undefined): number {
   return Number.isFinite(value) && value! > 0 ? value! : 0;
 }
 
+/** Find the retained range of an ordered capture without copying or analyzing the entire history on every tick. */
+export function measurementWindow(
+  samples: readonly IBISample[],
+  options: FinalizeMeasurementOptions
+) {
+  let start = 0;
+  let end = samples.length;
+  if (!end) return { start, end, analyzedDurationSeconds: 0 };
+  const from = samples[0].timestamp + nonNegativeSeconds(options.settlingSeconds) * 1_000;
+  const through = samples[end - 1].timestamp - nonNegativeSeconds(options.endingSeconds) * 1_000;
+  while (start < end && samples[start].timestamp < from) start++;
+  while (end > start && samples[end - 1].timestamp > through) end--;
+  const analyzedDurationSeconds =
+    end - start > 1
+      ? Math.max(0, (samples[end - 1].timestamp - samples[start].timestamp) / 1_000)
+      : 0;
+  return { start, end, analyzedDurationSeconds };
+}
+
 export function finalizeMeasurement(
   samples: IBISample[],
   protocol: MeasurementProtocol,
@@ -36,24 +55,8 @@ export function finalizeMeasurement(
       eligibility: evaluateMeasurementEligibility(samples, protocol, 0),
     };
   }
-  const firstTimestamp = samples.at(0)?.timestamp;
-  const lastTimestamp = samples.at(-1)?.timestamp;
-  const settlingMilliseconds = nonNegativeSeconds(options.settlingSeconds) * 1_000;
-  const endingMilliseconds = nonNegativeSeconds(options.endingSeconds) * 1_000;
-
-  const retainedSamples =
-    firstTimestamp === undefined || lastTimestamp === undefined
-      ? []
-      : samples.filter(
-          (sample) =>
-            sample.timestamp >= firstTimestamp + settlingMilliseconds &&
-            sample.timestamp <= lastTimestamp - endingMilliseconds
-        );
-
-  const analyzedDurationSeconds =
-    retainedSamples.length > 1
-      ? Math.max(0, (retainedSamples.at(-1)!.timestamp - retainedSamples[0].timestamp) / 1_000)
-      : 0;
+  const { start, end, analyzedDurationSeconds } = measurementWindow(samples, options);
+  const retainedSamples = samples.slice(start, end);
 
   return {
     samples: retainedSamples,

@@ -37,6 +37,38 @@ describe('MeasurementSession', () => {
     vi.useRealTimers();
   });
 
+  it.each([120, 300])(
+    'does not count acquiring or trimmed beats toward %i seconds',
+    async (target) => {
+      const session = new MeasurementSession({
+        protocol: target === 120 ? 'resonance-trial' : 'full-analysis',
+      });
+      await session.start({ ppg: sensor({ ok: true }) });
+      vi.advanceTimersByTime(5_000);
+      expect(session.captureProgress(target)).toMatchObject({
+        acquiring: true,
+        analyzedSeconds: 0,
+        done: false,
+      });
+      for (let i = 0; i <= (target + 10) / 0.8; i++) {
+        if (i) vi.advanceTimersByTime(800);
+        session.addDetectedSample({ ...detectedSample(5_000 + i * 800), interval: 800 });
+        if (i === Math.floor((target + 7) / 0.8)) {
+          expect(session.captureProgress(target)).toMatchObject({
+            analyzedSeconds: target - 2.4,
+            acquiring: false,
+            done: false,
+          });
+        }
+      }
+      expect(session.captureProgress(target)).toMatchObject({
+        analyzedSeconds: target + 0.8,
+        done: true,
+      });
+      session.stop();
+    }
+  );
+
   it('fails without starting elapsed time when the requested sensor cannot start', async () => {
     const camera = sensor({ ok: false, reason: 'start-failed', message: 'Camera failed' });
     const onElapsed = vi.fn();

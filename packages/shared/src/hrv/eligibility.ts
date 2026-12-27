@@ -1,5 +1,5 @@
 import { mean } from '../dsp/statistics.js';
-import { preprocessIBI } from './preprocessing.js';
+import { PEAK_TIMING_TOLERANCE_MS, preprocessIBI } from './preprocessing.js';
 import type {
   EligibilityReason,
   EligibilityWarning,
@@ -156,6 +156,18 @@ export function evaluateMeasurementEligibility(
       samples.map((sample) => sample.interval),
       samples.map((sample) => sample.timestamp)
     );
+    // A second stream can fill every gap and still report the same beats.
+    // Test corrected intervals so a single recoverable outlier is not a failure.
+    if (
+      preprocessing.cleanedIntervals.some(
+        (interval, i) =>
+          i > 0 &&
+          Math.min(interval, samples[i].interval) >
+            samples[i].timestamp - samples[i - 1].timestamp + PEAK_TIMING_TOLERANCE_MS
+      )
+    ) {
+      reasons.add('invalid-sample');
+    }
     artifactPercentage = (preprocessing.artifactCount / samples.length) * 100;
     if (artifactPercentage > 10) {
       reasons.add('too-many-artifacts');

@@ -42,6 +42,30 @@ function evaluate(
 }
 
 describe('evaluateMeasurementEligibility', () => {
+  it('rejects overlapping beats even when the streams together provide full coverage', () => {
+    const samples = samplesFor(130).flatMap((sample) => [
+      sample,
+      { ...sample, timestamp: sample.timestamp + 250 },
+    ]);
+    expect(evaluate(130, 'morning-readiness', samples).reasons).toContain('invalid-sample');
+  });
+
+  it('keeps two uninterrupted runs separate in successive differences and Poincaré points', () => {
+    const samples = samplesFor(361)
+      .slice(0, 361)
+      .map((sample, i) =>
+        i <= 160
+          ? { ...sample, timestamp: i * 1000, interval: 1000 }
+          : { ...sample, timestamp: 164000 + (i - 161) * 800 }
+      );
+    const eligibility = evaluate(323.2, 'full-analysis', samples);
+    expect(eligibility.eligible).toBe(true);
+    const analysis = analyzeHRV({ samples, eligibility, analyzedDurationSeconds: 323.2 });
+    expect(analysis.timeDomain.rmssd).toBe(0);
+    expect(analysis.timeDomain.pnn50).toBe(0);
+    expect(analysis.poincare.available && analysis.poincare.value.points.length).toBe(359);
+  });
+
   it('allows a quality morning recording and exposes only short-recording metrics', () => {
     const result = evaluate(130, 'morning-readiness');
 

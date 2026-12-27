@@ -1,5 +1,7 @@
 import {
   evaluateMeasurementEligibility,
+  MAX_PLAUSIBLE_IBI_MS,
+  measurementWindow,
   type HeartRateEstimate,
   type IBISample,
   type MeasurementEligibility,
@@ -43,6 +45,21 @@ export interface MeasurementStartOutcome {
 
 /** Extra time before the first beat, while the sensor is positioned and its filters settle. */
 const FIRST_BEAT_SETTLING_MS = 5_000;
+const NO_DATA_TIMEOUT_MS = 5_000;
+export const CAPTURE_TRIM = { settlingSeconds: 5, endingSeconds: 3 } as const;
+export const CAPTURE_PADDING_SECONDS = CAPTURE_TRIM.settlingSeconds + CAPTURE_TRIM.endingSeconds;
+
+// Three boundaries can fall between beats: start of usable data, end of the
+// requested span and the final beat needed to trim the end of the capture.
+function recordingLimitSeconds(targetSeconds: number) {
+  return targetSeconds + CAPTURE_PADDING_SECONDS + (3 * MAX_PLAUSIBLE_IBI_MS) / 1_000;
+}
+
+export function maximumTrialSeconds(targetSeconds: number) {
+  return (
+    recordingLimitSeconds(targetSeconds) + (FIRST_BEAT_SETTLING_MS + NO_DATA_TIMEOUT_MS) / 1_000
+  );
+}
 
 interface MeasurementSessionOptions {
   protocol: MeasurementProtocol;
@@ -69,12 +86,13 @@ export class MeasurementSession {
   private eligibility?: MeasurementEligibility;
   private errorMessage?: string;
   private startedAtMs = 0;
+  private firstBeatAtMs: number | null = null;
   private noDataTimeoutId: ReturnType<typeof setTimeout> | null = null;
   private elapsedIntervalId: ReturnType<typeof setInterval> | null = null;
 
   constructor(options: MeasurementSessionOptions) {
     this.protocol = options.protocol;
-    this.noDataTimeoutMs = options.noDataTimeoutMs ?? 5_000;
+    this.noDataTimeoutMs = options.noDataTimeoutMs ?? NO_DATA_TIMEOUT_MS;
     this.now = options.now ?? (() => performance.now());
     this.onStateChange = options.onStateChange;
     this.onElapsed = options.onElapsed;
@@ -167,9 +185,24 @@ export class MeasurementSession {
       this.contributingSources.add(sample.provenance.source);
     }
     if (this.state === 'acquiring') {
+      this.firstBeatAtMs = this.now();
       this.setState('measuring');
     }
     this.refreshNoDataTimeout();
+  }
+
+  /** Progress follows retained beats. Only the timeout uses the wall clock since acquisition. */
+  captureProgress(targetSeconds: number) {
+    const { analyzedDurationSeconds } = measurementWindow(this.samples, CAPTURE_TRIM);
+    const acquiring = this.firstBeatAtMs === null;
+    const timedOut =
+      this.firstBeatAtMs !== null &&
+      this.now() - this.firstBeatAtMs >= recordingLimitSeconds(targetSeconds) * 1_000;
+    return {
+      acquiring,
+      analyzedSeconds: analyzedDurationSeconds,
+      done: analyzedDurationSeconds >= targetSeconds || timedOut,
+    };
   }
 
   addHeartRateEstimate(estimate: HeartRateEstimate): void {

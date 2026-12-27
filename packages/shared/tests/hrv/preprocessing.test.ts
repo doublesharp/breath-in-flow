@@ -6,13 +6,20 @@ function makeTimestamps(intervals: number[]): number[] {
   const ts: number[] = [];
   let t = 1000000; // arbitrary start time ms
   for (const iv of intervals) {
-    ts.push(t);
     t += iv;
+    ts.push(t);
   }
   return ts;
 }
 
 describe('preprocessIBI', () => {
+  it('does not interpolate a flagged interval across missing time', () => {
+    const intervals = [800, 800, 100, 1000, 1000];
+    const result = preprocessIBI(intervals, [800, 1600, 1700, 5700, 6700]);
+    expect(result.cleanedIntervals).toEqual([800, 800, 800, 1000, 1000]);
+    expect([...result.segmentStarts]).toEqual([3]);
+  });
+
   it('passes clean data through unchanged', () => {
     const intervals = [800, 810, 790, 800, 820, 800, 810];
     const timestamps = makeTimestamps(intervals);

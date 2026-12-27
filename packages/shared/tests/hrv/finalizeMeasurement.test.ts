@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeHRV, finalizeMeasurement, type IBISample } from '../../src/hrv/index.js';
+import {
+  analyzeHRV,
+  finalizeMeasurement,
+  measurementWindow,
+  type IBISample,
+} from '../../src/hrv/index.js';
 
 function detectedSamplesSpanning(durationSeconds: number): IBISample[] {
   return Array.from({ length: durationSeconds + 1 }, (_, index) => ({
@@ -11,6 +16,29 @@ function detectedSamplesSpanning(durationSeconds: number): IBISample[] {
 }
 
 describe('finalizeMeasurement', () => {
+  it('never reports negative progress while receiving malformed timestamps', () => {
+    const samples = detectedSamplesSpanning(1).reverse();
+    expect(measurementWindow(samples, {}).analyzedDurationSeconds).toBe(0);
+  });
+
+  it('uses the same beat-aligned window for live progress and final analysis', () => {
+    const samples = Array.from({ length: 390 }, (_, i) => ({
+      timestamp: 5_000 + i * 800,
+      interval: 800,
+      quality: 1,
+      provenance: { source: 'ppg', method: 'peak-detected' },
+    })) satisfies IBISample[];
+    const trim = { settlingSeconds: 5, endingSeconds: 3 };
+    expect(measurementWindow([], trim).analyzedDurationSeconds).toBe(0);
+    expect(measurementWindow(samples.slice(0, 7), trim).analyzedDurationSeconds).toBe(0);
+    expect(measurementWindow(samples.slice(0, 384), trim).analyzedDurationSeconds).toBe(297.6);
+    const window = measurementWindow(samples, trim);
+    const finalized = finalizeMeasurement(samples, 'full-analysis', trim);
+    expect(samples.slice(window.start, window.end)).toEqual(finalized.samples);
+    expect(window.analyzedDurationSeconds).toBe(finalized.analyzedDurationSeconds);
+    expect(window.analyzedDurationSeconds).toBeGreaterThanOrEqual(300);
+  });
+
   it.each([
     { index: 50, timestamp: -1_000 },
     { index: 50, timestamp: 200_000 },
