@@ -81,7 +81,33 @@ describe('GitHub updates', () => {
     expect(localStorage.getItem(UPDATE_SETTINGS_KEY)).toBeNull();
   });
 
-  it('does not surface stale errors or block retry for 24h after an automatic offline failure', async () => {
+  it('never restores revoked consent on a late response or another automatic check', async () => {
+    let respond!: (data: ReturnType<typeof release>) => void;
+    getRelease.mockReturnValue(
+      new Promise((resolve) => {
+        respond = resolve;
+      })
+    );
+    updates.setEnabled(true);
+    localStorage.removeItem(UPDATE_SETTINGS_KEY);
+    respond(release('v1.1.0'));
+    await waitForUpdate(() => expect(updates.checking.value).toBe(false));
+    expect(localStorage.getItem(UPDATE_SETTINGS_KEY)).toBeNull();
+    await updates.check(true);
+    expect(updates.enabled.value).toBe(false);
+    expect(getRelease).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborts an outstanding request when another window disables checks', () => {
+    getRelease.mockReturnValue(new Promise(() => {}));
+    updates.setEnabled(true);
+    localStorage.removeItem(UPDATE_SETTINGS_KEY);
+    window.dispatchEvent(new StorageEvent('storage', { key: UPDATE_SETTINGS_KEY }));
+    expect(getRelease.mock.calls[0][1].signal.aborted).toBe(true);
+    expect(updates.enabled.value).toBe(false);
+  });
+
+  it('limits automatic attempts after an HTTP failure but allows a manual retry', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-07-01T12:00:00.000Z') });
     try {
       getRelease.mockResolvedValueOnce(release('v0.1.0'));
@@ -100,6 +126,8 @@ describe('GitHub updates', () => {
 
       getRelease.mockResolvedValueOnce(release('v1.2.0'));
       await updates.check(true);
+      expect(getRelease).toHaveBeenCalledTimes(2);
+      await updates.check();
       expect(getRelease).toHaveBeenCalledTimes(3);
       expect(updates.latest.value).toBe('1.2.0');
       expect(updates.showNotice.value).toBe(true);

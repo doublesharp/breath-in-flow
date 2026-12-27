@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue';
 import { Capacitor } from '@capacitor/core';
 import { AppConfig } from '@breath-in-flow/shared';
-import { UPDATE_SETTINGS_KEY } from '@/constants/storageKeys';
+import { UPDATE_CACHE_KEY, UPDATE_SETTINGS_KEY } from '@/constants/storageKeys';
 
 // App Store and Google Play copies update through their store. Builds made for a
 // store set VITE_DISTRIBUTION, which also drops the GitHub code from the bundle.
@@ -20,10 +20,13 @@ function load() {
   try {
     const data = JSON.parse(localStorage.getItem(UPDATE_SETTINGS_KEY) || 'null');
     if (data?.enabled === true) {
+      // Older installations kept the last check alongside consent.
+      const cache = JSON.parse(localStorage.getItem(UPDATE_CACHE_KEY) || 'null') ?? data;
       return {
-        checked: Number.isFinite(data.checked) ? Number(data.checked) : 0,
-        latest: parseVersion(data.latest),
-        dismissed: parseVersion(data.dismissed),
+        checked: Number.isFinite(cache.checked) ? Number(cache.checked) : 0,
+        attempted: Number.isFinite(cache.attempted) ? Number(cache.attempted) : 0,
+        latest: parseVersion(cache.latest),
+        dismissed: parseVersion(cache.dismissed),
       };
     }
   } catch {
@@ -57,65 +60,93 @@ const showNotice = computed(
 let checked = stored?.checked ?? 0;
 let request: AbortController | undefined;
 
-function persist(reportError = true) {
+let attempted = stored?.attempted ?? 0;
+
+function resetChecks() {
+  request?.abort();
+  request = undefined;
+  checking.value = false;
+  enabled.value = false;
+  checked = attempted = 0;
+  latest.value = dismissed.value = error.value = '';
+}
+
+function syncSettings() {
+  const saved = load();
+  if (!saved) {
+    if (enabled.value) resetChecks();
+    return false;
+  }
+  enabled.value = true;
+  checked = saved.checked;
+  attempted = saved.attempted;
+  latest.value = saved.latest;
+  dismissed.value = saved.dismissed;
+  return true;
+}
+
+if (selfDistributed) {
+  window.addEventListener('storage', ({ key }) => {
+    if (key === null || key === UPDATE_SETTINGS_KEY || key === UPDATE_CACHE_KEY) syncSettings();
+  });
+}
+
+// Only an explicit opt-in may write consent. Late responses write cache
+// data only and therefore cannot silently turn checks back on.
+function saveCache() {
+  if (!load()) {
+    resetChecks();
+    return false;
+  }
   try {
-    if (enabled.value) {
-      localStorage.setItem(
-        UPDATE_SETTINGS_KEY,
-        JSON.stringify({
-          enabled: true,
-          checked,
-          latest: latest.value,
-          dismissed: dismissed.value,
-        })
-      );
-    } else {
-      localStorage.removeItem(UPDATE_SETTINGS_KEY);
-    }
+    localStorage.setItem(
+      UPDATE_CACHE_KEY,
+      JSON.stringify({ checked, attempted, latest: latest.value, dismissed: dismissed.value })
+    );
     return true;
   } catch {
-    if (reportError) {
-      error.value = 'Could not save your update preference on this device.';
-    }
     return false;
   }
 }
 
 export function clearUpdateSettings() {
-  request?.abort();
-  request = undefined;
-  checking.value = false;
-  enabled.value = false;
-  checked = 0;
-  latest.value = dismissed.value = error.value = '';
   localStorage.removeItem(UPDATE_SETTINGS_KEY);
+  resetChecks();
+  localStorage.removeItem(UPDATE_CACHE_KEY);
 }
 
 function setEnabled(value: boolean) {
-  const previous = enabled.value;
   error.value = '';
-  enabled.value = value;
-  if (!persist()) {
-    enabled.value = previous;
+  try {
+    if (!value) clearUpdateSettings();
+    else {
+      localStorage.setItem(UPDATE_SETTINGS_KEY, JSON.stringify({ enabled: true }));
+      enabled.value = true;
+      void check();
+    }
+    return true;
+  } catch {
+    error.value = 'Could not save your update preference on this device.';
     return false;
   }
-  if (!value) {
-    request?.abort();
-    request = undefined;
-    checking.value = false;
-    checked = 0;
-    dismissed.value = latest.value = '';
-  } else {
-    void check();
-  }
-  return true;
+}
+
+function reserveDailyCheck() {
+  if (!syncSettings() || navigator.onLine === false || checking.value) return false;
+  const now = Date.now();
+  if ([attempted, checked].some((last) => last && now >= last && now - last < day)) return false;
+  attempted = now;
+  return saveCache();
 }
 
 async function check(automatic = false) {
   if (!selfDistributed) return;
-  const elapsed = Date.now() - checked;
-  if (automatic && (!enabled.value || (checked && elapsed >= 0 && elapsed < day))) return;
-  if (automatic && typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  if (automatic) {
+    const allowed = navigator.locks
+      ? await navigator.locks.request(UPDATE_CACHE_KEY, reserveDailyCheck)
+      : reserveDailyCheck();
+    if (!allowed || !enabled.value || !load()) return;
+  }
   if (checking.value) return;
   checking.value = true;
   if (!automatic) error.value = '';
@@ -149,7 +180,7 @@ async function check(automatic = false) {
       checking.value = false;
       if (succeeded && enabled.value) {
         checked = Date.now();
-        persist(false);
+        saveCache();
       }
     }
   }
@@ -157,7 +188,8 @@ async function check(automatic = false) {
 
 function dismiss() {
   dismissed.value = latest.value;
-  persist();
+  if (!saveCache() && enabled.value)
+    error.value = 'Could not save your update preference on this device.';
 }
 
 export function useReleaseUpdates() {
