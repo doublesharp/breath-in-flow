@@ -1016,7 +1016,8 @@ describe('BreathingPractice.vue', () => {
     vm.confirmOverwrite();
     expect(updateConfigMock).toHaveBeenCalledWith(
       'preset-old',
-      expect.objectContaining({ name: 'evening reset' })
+      expect.objectContaining({ name: 'evening reset' }),
+      expect.objectContaining({ id: 'preset-old', name: 'Evening Reset' })
     );
     expect(deleteConfigMock).not.toHaveBeenCalled();
     expect(createConfigMock).not.toHaveBeenCalled();
@@ -1214,6 +1215,23 @@ describe('BreathingPractice.vue', () => {
     expect(name().element.value).toBe('Quick Practice');
     expect(createConfigMock).not.toHaveBeenCalled();
   });
+
+  it.each(['0', '', '301'])(
+    'ignores a hidden second hold of "%s" and gives it a usable value when shown again',
+    async (value) => {
+      mount(BreathingPractice, { props: { openSettings: true }, attachTo: document.body });
+      await flushPromises();
+      const settings = page.get(settingsSelector);
+      await settingSwitch('Hold after each set').trigger('click');
+      await settingSwitch('Then a second hold').trigger('click');
+      await settings.get('#second-hold-duration').setValue(value);
+      expect(settings.find('[data-testid="config-validation-error"]').exists()).toBe(true);
+      await settingSwitch('Hold after each set').trigger('click');
+      expect(settings.find('[data-testid="config-validation-error"]').exists()).toBe(false);
+      await settingSwitch('Hold after each set').trigger('click');
+      expect(settings.get<HTMLInputElement>('#second-hold-duration').element.value).toBe('15');
+    }
+  );
 
   it('names every practice setting and explains invalid values in plain words', async () => {
     localStorage.setItem(

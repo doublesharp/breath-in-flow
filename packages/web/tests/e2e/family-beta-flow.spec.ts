@@ -97,6 +97,9 @@ test('first recommended session completes, saves its check-in, and returns to Pr
   await expect(session.getByTestId('completion-mark')).toBeVisible();
   await expect(session.getByTestId('back-to-practice')).toBeVisible();
   await session.getByLabel('Notes').fill('Steady and comfortable');
+  await expect(session).toContainText('Saving notes…');
+  await page.clock.runFor(650);
+  await expect(session).toContainText('Saved to your Journal');
   await reviewScreenshot(page, testInfo, '05-session-complete');
 
   await session.getByTestId('back-to-practice').click();
@@ -489,6 +492,9 @@ test('a small phone held sideways keeps every session control on screen', async 
   });
   await page.goto('/?practice=favorite');
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
+  const caution = page.getByRole('alertdialog', { name: 'Two short sets' });
+  await expect(caution).toContainText('Sit or lie down');
+  await caution.getByRole('button', { name: 'Continue' }).click();
   await page.getByTestId('checkin-skip').click();
   const session = page.getByTestId('session-dialog');
   await page.clock.runFor(22_000);
@@ -554,4 +560,95 @@ test('rain, ocean, and tones fade to silence after a stop', async ({ page }) => 
     expect(active, kind).toBeGreaterThan(0.001);
     expect(quiet, kind).toBe(0);
   }
+});
+test('another window leaves a live practice running and recovers a closed one', async ({
+  page,
+  context,
+}) => {
+  await page.goto('/');
+  await page.getByTestId('goal-relax').check();
+  await page.getByTestId('save-goal').click();
+  await page.getByTestId('start-recommended').click();
+  await page.getByTestId('checkin-skip').click();
+  await expect(page.getByTestId('session-dialog')).toBeVisible();
+  const other = await context.newPage();
+  await other.goto('/');
+  await other.getByRole('button', { name: 'Journal', exact: true }).click();
+  await expect(other.getByTestId('session-card')).toContainText('In progress');
+  await page.close();
+  await other.reload();
+  await other.getByRole('button', { name: 'Journal', exact: true }).click();
+  await expect(other.getByTestId('session-card')).toContainText('Ended early');
+});
+
+test('two Journal windows keep both notes when Done is clicked together', async ({
+  page,
+  context,
+}) => {
+  await page.goto('/');
+  await page.evaluate(() => {
+    const now = new Date().toISOString();
+    const data = [1, 2].map((i) => ({
+      id: crypto.randomUUID(),
+      configSnapshot: {
+        name: 'Trial ' + i,
+        inhaleTime: 4,
+        exhaleTime: 6,
+        repetitions: 6,
+        targetSets: 1,
+      },
+      status: 'COMPLETED',
+      targetSets: 1,
+      completedSets: 1,
+      startedAt: now,
+      completedAt: now,
+      sets: [{ setNumber: 1, completedRepetitions: 6, startedAt: now, completedAt: now }],
+    }));
+    localStorage.setItem('breath-in-flow-sessions', JSON.stringify(data));
+    localStorage.setItem(
+      'breath-in-flow-preferences-v1',
+      JSON.stringify({ version: 1, goal: 'RELAX' })
+    );
+  });
+  const tabs = [page, await context.newPage()];
+  for (const [index, tab] of tabs.entries()) {
+    await tab.goto('/');
+    await tab.getByRole('button', { name: 'Journal', exact: true }).click();
+    await tab
+      .getByTestId('session-card')
+      .filter({ hasText: 'Trial ' + (index + 1) })
+      .click();
+    await tab.locator('#journal-note').fill('note ' + (index + 1));
+  }
+  // Queue both writes behind one lock so each editor is working off its
+  // original snapshot before either change reaches the other tab.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        void navigator.locks.request(
+          'breath-in-flow-sessions',
+          () =>
+            new Promise<void>((unlock) => {
+              window.addEventListener(
+                'release-journal',
+                { handleEvent: () => unlock() },
+                { once: true }
+              );
+              resolve();
+            })
+        );
+      })
+  );
+  await Promise.all(
+    tabs.map((tab) => tab.getByRole('button', { name: 'Done', exact: true }).click())
+  );
+  for (const tab of tabs)
+    await expect(tab.locator('#journal-note')).toHaveJSProperty('readOnly', true);
+  await page.evaluate(() => window.dispatchEvent(new Event('release-journal')));
+  for (const tab of tabs) await expect(tab.getByTestId('session-details')).toBeHidden();
+  await page.reload();
+  const saved = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem('breath-in-flow-sessions')!)
+  );
+  expect(saved.map((row: { notes: string }) => row.notes)).toEqual(['note 1', 'note 2']);
 });

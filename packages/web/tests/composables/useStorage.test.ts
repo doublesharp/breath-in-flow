@@ -877,6 +877,47 @@ describe('useStorage', () => {
       expect(reloadedStorage().getAllSessions()[0].configSnapshot.id).toBeUndefined();
     });
 
+    it('preserves a session still owned by a live window, then recovers it after a crash', async () => {
+      const id = useStorage().createSession(DEFAULT_BREATHING_CONFIG).id!;
+      let active = true;
+      const request = vi.fn(
+        async (_: string, options: LockOptions, cb: LockGrantedCallback<void>) => {
+          expect(options.ifAvailable).toBe(true);
+          cb(active ? null : ({} as Lock));
+        }
+      );
+      vi.stubGlobal('navigator', { locks: { request } });
+      try {
+        for (const state of ['IN_PROGRESS', 'CANCELLED']) {
+          vi.resetModules();
+          const mod = await import('../../src/composables/useStorage');
+          expect(mod.useStorage().getSession(id)?.status).toBe(state);
+          active = false;
+        }
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('merges a different tab’s write before a storage event and refuses a stale routine', () => {
+      const storage = useStorage();
+      const config = storage.createConfig(createTestConfigInput());
+      const first = storage.createSession(config);
+      const second = storage.createSession(config);
+      localStorageMock.setItem(
+        'breath-in-flow-sessions',
+        JSON.stringify([second, { ...first, notes: 'A' }])
+      );
+      storage.updateSession(second.id!, { notes: 'B' });
+      expect(storage.getSession(first.id!)?.notes).toBe('A');
+      localStorageMock.setItem(
+        'breath-in-flow-configs',
+        JSON.stringify([{ ...config, inhaleTime: 7 }])
+      );
+      expect(storage.updateConfig(config.id!, { exhaleTime: 8 }, config)).toBeUndefined();
+      expect(storage.getConfig(config.id!)?.inhaleTime).toBe(7);
+    });
+
     it('reconciles sessions left in progress by an interrupted app process', async () => {
       vi.resetModules();
       const startedAt = new Date('2026-07-25T10:00:00.000Z');

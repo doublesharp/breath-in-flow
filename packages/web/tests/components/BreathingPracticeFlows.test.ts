@@ -630,6 +630,29 @@ describe('BreathingPractice flows', () => {
     expect(document.body.querySelector('[data-testid="feeling-checkin"]')).toBeNull();
   });
 
+  it.each(['Cancel', 'Escape'])(
+    'leaves a failed start with %s without writing again',
+    async (action) => {
+      localStorage.setItem(SKIP_CHECK_INS_STORAGE_KEY, 'true');
+      createSessionMock.mockImplementation(() => {
+        throw new Error('Storage full');
+      });
+      const wrapper = mount(BreathingPractice, {
+        global: { stubs: ['BreathingVisualizer'] },
+        attachTo: document.body,
+      });
+      await findByText(wrapper, 'start practice')!.trigger('click');
+      await flushPromises();
+      expect(document.body.querySelector('[role="alert"]')?.textContent).toContain('Storage full');
+      if (action === 'Cancel') await clickCheckInControl('checkin-cancel');
+      else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await flushPromises();
+      expect(createSessionMock).toHaveBeenCalledOnce();
+      expect(document.body.querySelector('[data-testid="feeling-checkin"]')).toBeNull();
+      expect(wrapper.element.closest('[inert]')).toBeNull();
+    }
+  );
+
   it.each(['manual', 'automatic'] as const)(
     'retains a %s completion after a failed save and retries before leaving',
     async (completion) => {
@@ -1104,6 +1127,66 @@ describe('BreathingPractice with real timer and storage', () => {
     expect(persistedSession()).toMatchObject({ status: 'COMPLETED', notes: 'Quiet room' });
   });
 
+  it('combines final set and completion in one Journal write', async () => {
+    await startRealPractice({ targetSets: 1 });
+    const writes = vi.spyOn(localStorage, 'setItem');
+    await advanceGuide(2_000);
+    expect(writes.mock.calls.filter(([key]) => key === SESSIONS_STORAGE_KEY)).toHaveLength(1);
+    expect(persistedSession()).toMatchObject({
+      status: 'COMPLETED',
+      completedSets: 1,
+      sets: [{ setNumber: 1 }],
+    });
+  });
+
+  it('waits for explicit retry before showing a usable post-check-in after a transient final save failure', async () => {
+    localStorage.removeItem(SKIP_CHECK_INS_STORAGE_KEY);
+    await startRealPractice({ targetSets: 1 });
+    await clickCheckInControl('checkin-skip');
+    let attempts = 0;
+    rejectSessionWrites((session) => session.sets.length > 0 && ++attempts === 1);
+    await advanceGuide(2_000);
+    expect(document.body.querySelector('[data-testid="feeling-checkin"]')).toBeNull();
+    expect(document.body.querySelector('[role="alert"]')?.hasAttribute('inert')).toBe(false);
+    await clickBodyButton('OK');
+    await clickBodyButton('Try saving again');
+    await flushPromises();
+    expect(document.body.querySelector('[role="alert"]')).toBeNull();
+    expect(
+      document.body.querySelector('[data-testid="feeling-checkin"]')?.hasAttribute('inert')
+    ).toBe(false);
+    await clickCheckInControl('checkin-skip');
+    expect(summary()).toEqual({ Time: '2s', Breath: '1' });
+  });
+
+  it('flushes the last note before a page hide or visibility loss', async () => {
+    await startRealPractice({ targetSets: 1 });
+    await advanceGuide(2_000);
+    await typeNotes('First draft');
+    window.dispatchEvent(new Event('pagehide'));
+    expect(persistedSession().notes).toBe('First draft');
+    await typeNotes('Second draft');
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(persistedSession().notes).toBe('Second draft');
+  });
+
+  it('protects a note saved elsewhere before pagehide receives the storage event', async () => {
+    await startRealPractice({ targetSets: 1 });
+    await advanceGuide(2_000);
+    await typeNotes('This draft');
+    localStorage.setItem(
+      SESSIONS_STORAGE_KEY,
+      JSON.stringify([{ ...persistedSession(), notes: 'Other draft' }])
+    );
+    window.dispatchEvent(new Event('pagehide'));
+    await nextTick();
+    expect(persistedSession().notes).toBe('Other draft');
+    expect(document.body.querySelector('[role="alert"]')?.textContent).toContain(
+      'changed in another window'
+    );
+  });
+
   it('asks how it felt, then offers one place for notes', async () => {
     localStorage.removeItem(SKIP_CHECK_INS_STORAGE_KEY);
     await startRealPractice({ targetSets: 1 });
@@ -1299,9 +1382,11 @@ describe('BreathingPractice with real timer and storage', () => {
   it.each(['chip', 'shortcut'] as const)(
     'keeps the audio settings saved in a preset pinned to the %s',
     async (source) => {
+      const theme = vi.spyOn(soundService, 'setTheme');
       const { id } = useStorage().createConfig({
         ...presetConfig(guidedPresets[0]),
         name: 'My evening',
+        soundTheme: 'wind',
         soundEnabled: true,
         ttsEnabled: false,
       });
@@ -1320,9 +1405,42 @@ describe('BreathingPractice with real timer and storage', () => {
       }
       expect(persistedSession().configSnapshot).toMatchObject({
         name: 'My evening',
+        soundTheme: 'wind',
         soundEnabled: true,
         ttsEnabled: false,
       });
+      expect(theme).toHaveBeenLastCalledWith('wind');
+    }
+  );
+
+  it.each(['pin', 'shortcut', 'repeat'])(
+    'shows the selected caution before starting from a %s',
+    async (source) => {
+      const intense = guidedPresets.find(({ id }) => id === 'cyclic-hyperventilation')!;
+      savePreferences({ pinnedRoutineIds: [intense.id] });
+      if (source === 'repeat') {
+        const saved = useStorage().createSession(intense.config);
+        useStorage().completeSession(saved.id!);
+      }
+      wrapper = mount(BreathingPractice, {
+        props: source === 'shortcut' ? { shortcut: 'favorite' } : {},
+        global: { stubs: ['BreathingVisualizer'] },
+      });
+      await flushPromises();
+      if (source === 'pin')
+        await wrapper.get('[aria-label="Start Cyclic Hyperventilation Method"]').trigger('click');
+      if (source === 'repeat') await wrapper.get('[data-testid="repeat-last"]').trigger('click');
+      expect(document.body.querySelector('[data-testid="session-dialog"]')).toBeNull();
+      expect(document.body.querySelector('[role="alertdialog"]')?.textContent).toContain(
+        'Sit or lie down'
+      );
+      if (source === 'shortcut') {
+        await clickBodyButton('Cancel');
+        expect(useStorage().getAllSessions()).toHaveLength(0);
+        return;
+      }
+      await clickBodyButton('Continue');
+      expect(persistedSession().configSnapshot.name).toBe(intense.config.name);
     }
   );
 
@@ -1419,9 +1537,36 @@ describe('BreathingPractice with real timer and storage', () => {
     });
   });
 
+  it('retains a newer version when a stale routine is saved and allows a copy', async () => {
+    const existing = useStorage().createConfig({ ...DEFAULT_BREATHING_CONFIG, name: 'Evening' });
+    wrapper = mount(BreathingPractice, {
+      props: { openSettings: true, editingPresetId: existing.id },
+      global: { provide: { selectedConfig: ref(existing) }, stubs: ['BreathingVisualizer'] },
+    });
+    await flushPromises();
+    const updated = useStorage().updateConfig(existing.id!, { inhaleTime: 7 });
+    const exhale = document.body.querySelector<HTMLInputElement>('#practice-exhale')!;
+    exhale.value = '8';
+    exhale.dispatchEvent(new Event('input'));
+    await vi.advanceTimersByTimeAsync(350);
+    await saveElsewhere(LAST_CONFIG_STORAGE_KEY, updated);
+    await clickBodyButton('Save routine');
+    expect(useStorage().getConfig(existing.id!)).toMatchObject({ inhaleTime: 7, exhaleTime: 4 });
+    expect(document.body.querySelector('[role="alert"]')?.textContent).toContain('another window');
+    await clickBodyButton('OK');
+    const name = document.body.querySelector<HTMLInputElement>('#routine-name')!;
+    name.value = 'Evening copy';
+    name.dispatchEvent(new Event('input'));
+    await clickBodyButton('Save routine');
+    expect(useStorage().getAllConfigs()).toMatchObject([
+      { name: 'Evening', inhaleTime: 7, exhaleTime: 4 },
+      { name: 'Evening copy', inhaleTime: 4, exhaleTime: 8 },
+    ]);
+  });
+
   it('keeps typed notes when leaving the completion screen without saving them first', async () => {
     await startRealPractice({ targetSets: 1 });
-    await vi.advanceTimersByTimeAsync(2000);
+    await advanceGuide(2_000);
     const notes = () => document.body.querySelector<HTMLTextAreaElement>('#session-notes');
     await typeNotes('Calmer after the second breath');
 
@@ -1495,8 +1640,11 @@ describe('BreathingPractice with real timer and storage', () => {
     expect(config.name).toBe('Quick Practice');
     await clickCheckInControl('session-header-exit');
     await clickBodyButton('Discard practice');
+    // A shared beat preference is independent of edits to this rhythm.
+    useStorage().setSoundTheme('water');
     await wrapper!.setProps({ goal: 'TRAIN_DIAPHRAGM' });
     expect(config.name).not.toBe('Quick Practice');
+    expect(config.soundTheme).toBe('water');
     wrapper!.unmount();
 
     config = await mountFresh();
@@ -1663,9 +1811,33 @@ describe('BreathingPractice with real timer and storage', () => {
     write.mockRestore();
   });
 
+  it('saves elapsed time in a partial hold without counting it as a completed set or hold', async () => {
+    await startRealPractice({
+      targetSets: 2,
+      extendedHoldEnabled: true,
+      extendedHoldType: 'EXHALE',
+      extendedHoldMode: 'TOLERANCE',
+    });
+    await advanceGuide(3_500);
+    await clickCheckInControl('session-header-exit');
+    await advanceGuide(5_000);
+    await clickBodyButton('Save and finish');
+    expect(persistedSession()).toMatchObject({
+      status: 'CANCELLED',
+      completedSets: 0,
+      sets: [
+        {
+          completedRepetitions: 1,
+          extendedHolds: [],
+          partialHold: { actualDuration: 1.5, type: 'EXHALE', mode: 'TOLERANCE' },
+        },
+      ],
+    });
+  });
+
   it('replaces a saved partial set after cancellation fails and the same set completes', async () => {
     const vm = await startRealPractice({ repetitions: 2, targetSets: 1 });
-    await vi.advanceTimersByTimeAsync(2000);
+    await advanceGuide(2_000);
     const write = rejectSessionWrites((session) => session.status === 'CANCELLED');
     await clickCheckInControl('session-header-exit');
     await clickBodyButton('Save and finish');
@@ -1763,11 +1935,12 @@ describe('BreathingPractice with real timer and storage', () => {
     expect(useStorage().getAllSessions()[0].sets[0].completedAt).toBeInstanceOf(Date);
   });
 
-  it('retries queued completed sets without duplicating a set whose write succeeded first', async () => {
+  it('stops between sets after a failed write and retries without duplicating a set', async () => {
     const vm = await startRealPractice({ targetSets: 2 });
     const allSetsWrite = rejectSessionWrites((session) => session.sets.length > 0);
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(vm.timer.phase.value).toBe('SESSION_COMPLETE');
+    await advanceGuide(5_000);
+    expect(vm.timer.phase.value).toBe('SET_COMPLETE');
+    expect(vm.timer.currentSet.value).toBe(1);
     expect(persistedSession().sets).toEqual([]);
     expect(vm.currentSession).toEqual(useStorage().getAllSessions()[0]);
     allSetsWrite.mockRestore();
@@ -1782,6 +1955,10 @@ describe('BreathingPractice with real timer and storage', () => {
     });
     expect(vm.currentSession).not.toBeNull();
     expect(vm.currentSession).toEqual(useStorage().getAllSessions()[0]);
+    await clickBodyButton('Start set 2');
+    await advanceGuide(2_100);
+    expect(vm.timer.phase.value).toBe('SESSION_COMPLETE');
+    expect(persistedSession().sets).toHaveLength(1);
     secondSetWrite.mockRestore();
 
     await clickBodyButton('OK');

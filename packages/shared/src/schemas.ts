@@ -103,7 +103,11 @@ export const BreathingConfigSchema = BaseBreathingConfigSchema.refine(
 ).refine(
   (data) => {
     // If second extended hold is enabled with TIMED mode, duration must be positive
-    if (data.secondExtendedHoldEnabled && data.secondExtendedHoldMode === 'TIMED') {
+    if (
+      data.extendedHoldEnabled &&
+      data.secondExtendedHoldEnabled &&
+      data.secondExtendedHoldMode === 'TIMED'
+    ) {
       return data.secondExtendedHoldDuration > 0;
     }
     return true;
@@ -137,7 +141,11 @@ export const CreateBreathingConfigSchema = BaseBreathingConfigSchema.omit({
   .refine(
     (data) => {
       // If second extended hold is enabled with TIMED mode, duration must be positive
-      if (data.secondExtendedHoldEnabled && data.secondExtendedHoldMode === 'TIMED') {
+      if (
+        data.extendedHoldEnabled &&
+        data.secondExtendedHoldEnabled &&
+        data.secondExtendedHoldMode === 'TIMED'
+      ) {
         return data.secondExtendedHoldDuration > 0;
       }
       return true;
@@ -170,6 +178,7 @@ export const SessionSetSchema = z.object({
   setNumber: z.number().min(1),
   completedRepetitions: z.number().min(0),
   extendedHolds: z.array(ExtendedHoldRecordSchema).default([]),
+  partialHold: ExtendedHoldRecordSchema.optional(),
   startedAt: z.date(),
   completedAt: z.date().optional(),
   notes: z.string().max(500).optional(),
@@ -518,6 +527,8 @@ export const AssessmentResultSchema = z
     trials: z.array(AssessmentTrialSchema).min(1),
     selectedRate: z.number().finite().positive(),
     createdPresetId: z.string().uuid().optional(),
+    // updatedAt in milliseconds when this assessment last wrote the linked routine.
+    generatedPresetRevision: z.number().int().nonnegative().optional(),
     completedAt: z.date(),
     config: AssessmentConfigSchema,
   })

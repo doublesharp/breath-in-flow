@@ -68,8 +68,11 @@
       </div>
       <div
         data-testid="checkin-actions"
-        class="flex justify-end gap-3 border-t border-line-subtle bg-surface-page px-6 py-4"
+        class="flex flex-wrap justify-end gap-3 border-t border-line-subtle bg-surface-page px-6 py-4"
       >
+        <button v-if="startFailed" data-testid="checkin-cancel" class="btn-ghost" @click="emit('cancel')">
+          Cancel
+        </button>
         <button data-testid="checkin-skip" class="btn-secondary" @click="skip">Skip</button>
         <button data-testid="checkin-submit" class="btn-primary" :disabled="selectedScore === null" @click="submit">
           {{ submitLabel }}
@@ -91,6 +94,7 @@ const props = defineProps<{
   stage: 'before' | 'after';
   initialScore?: FeelingScore;
   errorMessage?: string;
+  startFailed?: boolean;
   skipEveryTime?: boolean;
 }>();
 
@@ -130,8 +134,8 @@ const isolationActive = ref(false);
 
 useModalIsolation(dialogRef, isolationActive, {
   initialFocus: () => titleRef.value,
-  // Escape skips the optional check-in, matching the app's dialog conventions.
-  onEscape: () => emit('skip'),
+  // Skipping starts a session. After a failed start, Escape must leave without retrying.
+  onEscape: () => (props.startFailed ? emit('cancel') : emit('skip')),
   // System Back leaves the prompt. Before a session, skipping would start one.
   onBack: () => emit('cancel'),
 });

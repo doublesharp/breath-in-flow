@@ -93,12 +93,11 @@ function addUpSets(sets: SessionSet[], config: BreathingConfig) {
   const breaths = sets.reduce((sum, set) => sum + set.completedRepetitions, 0);
   const holds = sets.flatMap((set) => set.extendedHolds.map((hold) => hold.actualDuration));
   const breathing = sets.reduce(
-    (sum, { extendedHolds }) =>
-      sum +
-      calculateHoldLeadInTime(
-        config,
-        extendedHolds.map(({ type }) => type)
-      ),
+    (sum, { extendedHolds, partialHold }) => {
+      const types = extendedHolds.map(({ type }) => type);
+      if (partialHold) types.push(partialHold.type);
+      return sum + calculateHoldLeadInTime(config, types) + (partialHold?.actualDuration ?? 0);
+    },
     breaths * calculateTotalCycleTime(config)
   );
   const seconds = holds.reduce((sum, hold) => sum + hold, breathing);
@@ -118,11 +117,14 @@ export function sessionTotals(sets: SessionSet[], config: BreathingConfig) {
     { label: breaths === 1 ? 'Breath' : 'Breaths', value: String(breaths) },
   ];
   if (config.targetSets !== 1) {
-    totals.push({ label: sets.length === 1 ? 'Set' : 'Sets', value: String(sets.length) });
+    const completed = sets.filter((set) => set.completedAt).length;
+    totals.push({ label: completed === 1 ? 'Set' : 'Sets', value: String(completed) });
   }
   if (holds) {
     totals.push({ label: holds === 1 ? 'Breath hold' : 'Longest hold', value: longestHold });
   }
+  const partial = sets.at(-1)?.partialHold;
+  if (partial) totals.push({ label: 'Partial hold', value: formatSeconds(partial.actualDuration) });
   return totals;
 }
 

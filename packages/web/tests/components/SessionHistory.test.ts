@@ -88,6 +88,15 @@ describe('SessionHistory.vue', () => {
     vi.restoreAllMocks();
   });
 
+  it('moves the Journal window to the new day after the app wakes', async () => {
+    addSession('Evening');
+    const wrapper = mountJournal();
+    vi.setSystemTime(new Date(2026, 6, 23));
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(wrapper.findAll('.journal-week b').at(-1)?.text()).toBe('23');
+  });
+
   it('sums up a session in its row and opens it in full', async () => {
     addSession(
       'Extended practice',

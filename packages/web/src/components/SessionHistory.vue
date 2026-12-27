@@ -136,7 +136,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, shallowRef, watch } from 'vue';
+import { computed, onMounted, onUnmounted, nextTick, ref, shallowRef, watch } from 'vue';
 import type { BreathingConfig, Session } from '@breath-in-flow/shared';
 import FlowIcon from './FlowIcon.vue';
 import SessionDetails from './SessionDetails.vue';
@@ -149,8 +149,27 @@ const emit = defineEmits<{ repeat: [config: BreathingConfig]; analytics: []; pra
 const storage = useStorage();
 
 const sessions = computed(() => storage.getAllSessions());
+const localDay = ref(new Date());
+let midnight: ReturnType<typeof setTimeout>;
+function refreshDay() {
+  const now = new Date();
+  localDay.value = now;
+  clearTimeout(midnight);
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  midnight = setTimeout(refreshDay, next.getTime() - now.getTime());
+}
+onMounted(() => {
+  refreshDay();
+  document.addEventListener('visibilitychange', refreshDay);
+  window.addEventListener('focus', refreshDay);
+});
+onUnmounted(() => {
+  clearTimeout(midnight);
+  document.removeEventListener('visibilitychange', refreshDay);
+  window.removeEventListener('focus', refreshDay);
+});
 const week = computed(() => {
-  const today = new Date();
+  const today = localDay.value;
   const days = Array.from({ length: 7 }, (_, index) => {
     const day = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6 + index);
     return {

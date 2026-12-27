@@ -35,6 +35,7 @@
           <textarea
             id="journal-note"
             v-model="draft"
+            :readonly="saving"
             class="form-input resize-none"
             rows="3"
             :maxlength="MAX_SESSION_NOTES_LENGTH"
@@ -44,6 +45,7 @@
             type="button"
             class="btn-ghost discard-action under-notes"
             :class="{ invisible: confirmingDelete }"
+            :disabled="saving"
             @click="askToDelete"
           >
             Delete session
@@ -121,6 +123,7 @@ useModalIsolation(
   { initialFocus: () => titleRef.value, onEscape: () => (confirmingDelete.value ? keepSession() : close()) }
 );
 
+const saving = ref(false);
 const draft = ref('');
 const noteError = ref('');
 const confirmingDelete = ref(false);
@@ -138,34 +141,38 @@ watch(
 );
 
 // Leaving saves the notes. A failed write keeps the text on screen.
-function saveNotes(): boolean {
+async function leave(done: () => void) {
+  if (saving.value) return;
   const id = props.session?.id;
   const notes = draft.value.trim();
-  if (!id || notes === openedNotes.trim()) return true;
-  const stored = storage.getSession(id);
-  if (!stored) {
-    noteError.value = 'This session was deleted in another window. Copy your text before you close it.';
-    return false;
-  }
-  if ((stored.notes ?? '') !== openedNotes) {
-    noteError.value = 'These notes changed in another window. Copy your text, then open the session again.';
-    return false;
-  }
+  if (!id || notes === openedNotes.trim()) return done();
+  saving.value = true;
   try {
-    storage.updateSession(id, { notes: notes || undefined });
-    return true;
+    await storage.withJournalWrite(() => {
+      const stored = storage.getSession(id);
+      if (!stored) {
+        noteError.value = 'This session was deleted in another window. Copy your text before you close it.';
+      } else if ((stored.notes ?? '') !== openedNotes) {
+        noteError.value = 'These notes changed in another window. Copy your text, then open the session again.';
+      } else {
+        storage.updateSession(id, { notes: notes || undefined });
+        done();
+      }
+    });
   } catch {
     noteError.value = 'Your notes could not be saved. Free some device storage, then try again.';
-    return false;
+  } finally {
+    saving.value = false;
   }
 }
 
 function close() {
-  if (saveNotes()) emit('close');
+  void leave(() => emit('close'));
 }
 
 function repeat() {
-  if (props.session && saveNotes()) emit('repeat', props.session.configSnapshot);
+  const config = props.session?.configSnapshot;
+  if (config) void leave(() => emit('repeat', config));
 }
 
 async function askToDelete() {
@@ -181,14 +188,19 @@ async function keepSession() {
   titleRef.value?.focus({ preventScroll: true });
 }
 
-function deleteSession() {
-  if (!props.session?.id) return;
+async function deleteSession() {
+  const id = props.session?.id;
+  if (!id || saving.value) return;
+  saving.value = true;
   try {
-    storage.deleteSession(props.session.id);
+    await storage.withJournalWrite(() => {
+      storage.deleteSession(id);
+      emit('deleted');
+    });
   } catch {
     deleteError.value = 'This session could not be deleted. Please try again.';
-    return;
+  } finally {
+    saving.value = false;
   }
-  emit('deleted');
 }
 </script>

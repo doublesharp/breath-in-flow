@@ -46,7 +46,8 @@ export class PracticeStorageError extends Error {
   }
 }
 
-// Simple in-memory storage for now (can be replaced with IndexedDB or API calls)
+// The last serialized value avoids revalidating the whole list on unchanged reads.
+const loaded = new Map<string, string | undefined>();
 const configs = ref<BreathingConfig[]>([]);
 const sessions = ref<Session[]>([]);
 const soundTheme = ref<SoundTheme>('wood');
@@ -81,24 +82,40 @@ function restoreDateFields(value: unknown): unknown {
   );
 }
 
-// Load from localStorage on init
-function loadFromStorage() {
+function loadConfigs(value: string | undefined) {
   configs.value = validateStoredArray({
     key: CONFIGS_STORAGE_KEY,
-    value: loadValueFromStorage(CONFIGS_STORAGE_KEY),
+    value,
     schema: BreathingConfigSchema,
     normalize: restoreDateFields,
     getId: (config) => config.id,
   });
+  loaded.set(CONFIGS_STORAGE_KEY, value);
+}
 
+function loadSessions(value: string | undefined) {
   sessions.value = validateStoredArray({
     key: SESSIONS_STORAGE_KEY,
-    value: loadValueFromStorage(SESSIONS_STORAGE_KEY),
+    value,
     schema: SessionSchema,
     normalize: restoreDateFields,
     getId: (session) => session.id,
   });
+  loaded.set(SESSIONS_STORAGE_KEY, value);
+}
 
+// Storage events arrive after the current task. Always check for intervening
+// writes before deriving a replacement list, even if no event has fired yet.
+function refresh(key: string) {
+  const value = localStorage.getItem(key) ?? undefined;
+  if (loaded.get(key) === value) return;
+  if (key === CONFIGS_STORAGE_KEY) loadConfigs(value);
+  else loadSessions(value);
+}
+
+function loadFromStorage() {
+  loadConfigs(loadValueFromStorage(CONFIGS_STORAGE_KEY));
+  loadSessions(loadValueFromStorage(SESSIONS_STORAGE_KEY));
   const storedTheme = loadStringFromStorage(SOUND_THEME_STORAGE_KEY);
   if (storedTheme) {
     const parsedTheme = SoundThemeSchema.safeParse(storedTheme);
@@ -109,16 +126,22 @@ function loadFromStorage() {
 // Writes the current practice state to localStorage. Throws on failure so
 // callers that need to react to a failed write (e.g. restore) can roll back.
 function persistPracticeState() {
-  localStorage.setItem(CONFIGS_STORAGE_KEY, JSON.stringify(configs.value));
-  localStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(sessions.value));
+  const routines = JSON.stringify(configs.value);
+  const journal = JSON.stringify(sessions.value);
+  localStorage.setItem(CONFIGS_STORAGE_KEY, routines);
+  localStorage.setItem(SESSIONS_STORAGE_KEY, journal);
   localStorage.setItem(SOUND_THEME_STORAGE_KEY, soundTheme.value);
+  loaded.set(CONFIGS_STORAGE_KEY, routines);
+  loaded.set(SESSIONS_STORAGE_KEY, journal);
 }
 
 // Writes the next records before showing them, so a failed write leaves both the
 // saved data and the app state as they were.
 function commitRecords<T>(state: Ref<T[]>, storageKey: string, operation: string, next: T[]) {
   try {
-    localStorage.setItem(storageKey, JSON.stringify(next));
+    const value = JSON.stringify(next);
+    localStorage.setItem(storageKey, value);
+    loaded.set(storageKey, value);
   } catch (error) {
     throw new PracticeStorageError(operation, { cause: error });
   }
@@ -149,25 +172,45 @@ function replaceAt<T>(records: T[], index: number, record: T): T[] {
 // Initialize storage
 loadFromStorage();
 
-function reconcileInterruptedSessions() {
-  if (!sessions.value.some((session) => session.status === 'IN_PROGRESS')) return;
+// The browser releases a Web Lock when its document goes away, including on
+// a crash. Unlike a heartbeat, this remains valid in a throttled background tab.
+const owners = new Map<string, () => void>();
+const ownerKey = (id: string) => `breath-in-flow:practice:${id}`;
+function claimSession(id: string) {
+  if (!navigator.locks || owners.has(id)) return;
+  const lifetime = new Promise<void>((resolve) => owners.set(id, resolve));
+  void navigator.locks.request(ownerKey(id), () => lifetime).catch(() => owners.delete(id));
+}
 
-  const recoveredAt = new Date();
-  const previous = sessions.value;
-  sessions.value = sessions.value.map((session) =>
-    session.status === 'IN_PROGRESS'
-      ? { ...session, status: 'CANCELLED' as const, completedAt: recoveredAt }
-      : session
-  );
+function releaseSession(id: string) {
+  owners.get(id)?.();
+  owners.delete(id);
+}
+
+function recoverSession(id: string) {
   try {
-    localStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(sessions.value));
+    refresh(SESSIONS_STORAGE_KEY);
+    const records = toRaw(sessions.value);
+    const index = records.findIndex((s) => s.id === id && s.status === 'IN_PROGRESS');
+    if (index < 0) return;
+    commitSessions(
+      replaceAt(records, index, { ...records[index], status: 'CANCELLED', completedAt: new Date() })
+    );
   } catch (error) {
-    sessions.value = previous;
     console.error('Failed to reconcile an interrupted breathing session:', error);
   }
 }
 
-reconcileInterruptedSessions();
+for (const { id, status } of sessions.value) {
+  if (status !== 'IN_PROGRESS' || !id) continue;
+  if (navigator.locks) {
+    void navigator.locks
+      .request(ownerKey(id), { ifAvailable: true }, (lock) => {
+        if (lock) recoverSession(id);
+      })
+      .catch((error) => console.warn('Could not check for a running practice:', error));
+  } else recoverSession(id);
+}
 
 // Every tab keeps its own copy of these records and writes whole lists. Reload when
 // another tab saves, or the next write here would erase what it added. Browsers send
@@ -200,6 +243,8 @@ export function restartOtherWindows(): void {
 export function resetStorageForTesting() {
   configs.value = [];
   sessions.value = [];
+  loaded.clear();
+  for (const id of owners.keys()) releaseSession(id);
   soundTheme.value = 'wood';
 }
 
@@ -247,6 +292,7 @@ function detachForExport<T>(value: T): T {
 export function useStorage() {
   // Config operations
   function createConfig(input: CreateBreathingConfig): BreathingConfig {
+    refresh(CONFIGS_STORAGE_KEY);
     const config = parseStorable(
       BreathingConfigSchema,
       { ...input, id: uuidv4(), createdAt: new Date(), updatedAt: new Date() },
@@ -266,15 +312,25 @@ export function useStorage() {
 
   function updateConfig(
     id: string,
-    updates: Partial<CreateBreathingConfig>
+    updates: Partial<CreateBreathingConfig>,
+    expected?: BreathingConfig
   ): BreathingConfig | undefined {
+    refresh(CONFIGS_STORAGE_KEY);
     const current = toRaw(configs.value);
     const index = current.findIndex((c) => c.id === id);
     if (index === -1) return undefined;
 
+    if (
+      expected &&
+      JSON.stringify(current[index]) !== JSON.stringify(BreathingConfigSchema.parse(expected))
+    )
+      return undefined;
+    const updatedAt = new Date(
+      Math.max(Date.now(), (current[index].updatedAt?.getTime() ?? 0) + 1)
+    );
     const updated = parseStorable(
       BreathingConfigSchema,
-      { ...current[index], ...updates, updatedAt: new Date() },
+      { ...current[index], ...updates, updatedAt },
       'Your routine'
     );
     commitConfigs(replaceAt(current, index, updated));
@@ -282,6 +338,7 @@ export function useStorage() {
   }
 
   function deleteConfig(id: string): boolean {
+    refresh(CONFIGS_STORAGE_KEY);
     const current = toRaw(configs.value);
     const next = current.filter((c) => c.id !== id);
     if (next.length === current.length) return false;
@@ -292,6 +349,7 @@ export function useStorage() {
 
   // Session operations
   function createSession(config: BreathingConfig, checkIn?: SessionCheckIn): Session {
+    refresh(SESSIONS_STORAGE_KEY);
     const session = parseStorable(
       SessionSchema,
       {
@@ -305,18 +363,27 @@ export function useStorage() {
       },
       'Your session'
     );
-    commitSessions([session, ...toRaw(sessions.value)]); // Newest first
+    claimSession(session.id!);
+    try {
+      commitSessions([session, ...toRaw(sessions.value)]);
+    } catch (error) {
+      releaseSession(session.id!);
+      throw error;
+    }
     return session;
   }
 
   // Puts back the record of a practice still under way when another window has removed it.
   function restoreSession(session: Session): void {
+    refresh(SESSIONS_STORAGE_KEY);
     if (sessions.value.some(({ id }) => id === session.id)) return;
     const restored = parseStorable(SessionSchema, toRaw(session), 'Your session');
     commitSessions([restored, ...toRaw(sessions.value)]);
+    if (restored.id && restored.status === 'IN_PROGRESS') claimSession(restored.id);
   }
 
-  function getSession(id: string): Session | undefined {
+  function getSession(id: string, refreshFirst = false): Session | undefined {
+    if (refreshFirst) refresh(SESSIONS_STORAGE_KEY);
     return sessions.value.find((s) => s.id === id);
   }
 
@@ -329,12 +396,14 @@ export function useStorage() {
   }
 
   function updateSession(id: string, updates: Partial<Session>): Session | undefined {
+    refresh(SESSIONS_STORAGE_KEY);
     const current = toRaw(sessions.value);
     const index = current.findIndex((s) => s.id === id);
     if (index === -1) return undefined;
 
     const updated = parseStorable(SessionSchema, { ...current[index], ...updates }, 'Your session');
     commitSessions(replaceAt(current, index, updated));
+    if (updated.status !== 'IN_PROGRESS') releaseSession(id);
     return sessions.value[index];
   }
 
@@ -391,23 +460,39 @@ export function useStorage() {
     });
   }
 
+  // Serialize read/compare/write across separate browser processes. The
+  // synchronous path also rereads for WebViews without the Web Locks API.
+  function withJournalWrite(action: () => void) {
+    const write = () => {
+      refresh(SESSIONS_STORAGE_KEY);
+      action();
+    };
+    return navigator.locks ? navigator.locks.request(SESSIONS_STORAGE_KEY, write) : write();
+  }
+
   function deleteSession(id: string): boolean {
+    refresh(SESSIONS_STORAGE_KEY);
     const current = toRaw(sessions.value);
     const next = current.filter((s) => s.id !== id);
     if (next.length === current.length) return false;
 
     commitSessions(next);
+    releaseSession(id);
     return true;
   }
 
   function deleteAllSessions(): void {
     commitSessions([], 'Your journal');
+    for (const id of owners.keys()) releaseSession(id);
   }
 
   function clearPracticeData(): void {
     localStorage.removeItem(CONFIGS_STORAGE_KEY);
     configs.value = [];
+    loaded.delete(CONFIGS_STORAGE_KEY);
     localStorage.removeItem(SESSIONS_STORAGE_KEY);
+    loaded.delete(SESSIONS_STORAGE_KEY);
+    for (const id of owners.keys()) releaseSession(id);
     sessions.value = [];
     localStorage.removeItem(SOUND_THEME_STORAGE_KEY);
     soundTheme.value = 'wood';
@@ -530,6 +615,7 @@ export function useStorage() {
     completeSession,
     setSessionCheckIn,
     cancelSession,
+    withJournalWrite,
     deleteSession,
     deleteAllSessions,
 

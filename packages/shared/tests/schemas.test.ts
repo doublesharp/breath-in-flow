@@ -36,6 +36,19 @@ describe('BreathingConfigSchema', () => {
     }
   );
 
+  it('ignores disabled second holds for both creation and persistence', () => {
+    const config = {
+      ...DEFAULT_BREATHING_CONFIG,
+      extendedHoldEnabled: false,
+      secondExtendedHoldEnabled: true,
+      secondExtendedHoldDuration: 0,
+    };
+    for (const schema of [BreathingConfigSchema, CreateBreathingConfigSchema]) {
+      expect(schema.safeParse(config).success).toBe(true);
+      expect(schema.safeParse({ ...config, extendedHoldEnabled: true }).success).toBe(false);
+    }
+  });
+
   it('validates persisted metadata and applies both timed-hold refinements', () => {
     const persistedConfig = {
       ...DEFAULT_BREATHING_CONFIG,
@@ -190,6 +203,7 @@ describe('BreathingConfigSchema', () => {
   it('should reject timed second extended holds without a positive duration', () => {
     const config = {
       name: 'Invalid second timed hold',
+      extendedHoldEnabled: true,
       secondExtendedHoldEnabled: true,
       secondExtendedHoldMode: 'TIMED' as const,
       secondExtendedHoldDuration: 0,
@@ -271,6 +285,7 @@ describe('BreathingConfigSchema', () => {
         extendedHoldDuration: 0,
       },
       {
+        extendedHoldEnabled: true,
         secondExtendedHoldEnabled: true,
         secondExtendedHoldMode: 'TIMED',
         secondExtendedHoldDuration: 0,

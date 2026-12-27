@@ -320,11 +320,39 @@ describe('useBreathingTimer', () => {
         const clock = performance.now.bind(performance);
         let asleep = 0;
         vi.spyOn(performance, 'now').mockImplementation(() => clock() + asleep);
-        return (seconds: number) => {
+        return (seconds: number, tick = true) => {
           asleep += seconds * 1000;
-          vi.advanceTimersByTime(100);
+          if (tick) vi.advanceTimersByTime(100);
         };
       }
+
+      it.each(['endExtendedHold', 'pause', 'skipPhase'] as const)(
+        'ignores sleep before %s runs ahead of the first callback on wake',
+        (action) => {
+          const suspend = suspendable();
+          const onExtendedHoldEnd = vi.fn();
+          const timer = useBreathingTimer(
+            {
+              ...config,
+              repetitions: 1,
+              extendedHoldEnabled: true,
+              extendedHoldType: 'EXHALE',
+              extendedHoldMode: 'TOLERANCE',
+            },
+            { onExtendedHoldEnd }
+          );
+          timer.start();
+          vi.advanceTimersByTime(7500);
+          suspend(600, false);
+          timer[action]();
+          expect(timer.isPaused.value).toBe(true);
+          expect(timer.extendedHoldElapsed.value).toBeCloseTo(1.5);
+          expect(onExtendedHoldEnd).not.toHaveBeenCalled();
+          timer.resume();
+          timer.endExtendedHold();
+          expect(onExtendedHoldEnd.mock.calls[0][0]).toBeCloseTo(1.5);
+        }
+      );
 
       it('pauses where the guide stopped instead of finishing the session alone', () => {
         const suspend = suspendable();

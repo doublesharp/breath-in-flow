@@ -291,6 +291,7 @@ describe('sessionTotals', () => {
     setNumber: 1,
     completedRepetitions,
     startedAt: new Date(),
+    completedAt: new Date(),
     extendedHolds: holds.map((actualDuration) => ({
       type: 'EXHALE' as const,
       mode: 'TOLERANCE' as const,
@@ -313,6 +314,19 @@ describe('sessionTotals', () => {
       'Sets 2',
       'Longest hold 1m 3s',
     ]);
+  });
+
+  it('counts only completed sets and includes an unfinished hold and its lead-in in elapsed time', () => {
+    const partial = {
+      ...set(1, 8),
+      completedAt: undefined,
+      partialHold: { ...set(1, 7).extendedHolds[0], type: 'INHALE' as const },
+    };
+    const rows = sessionTotals([partial], config({ inhaleTime: 4, exhaleTime: 6, targetSets: 3 }));
+    expect(rows).toContainEqual({ label: 'Time', value: '29s' });
+    expect(rows).toContainEqual({ label: 'Sets', value: '0' });
+    expect(rows).toContainEqual({ label: 'Breath hold', value: '8s' });
+    expect(rows).toContainEqual({ label: 'Partial hold', value: '7s' });
   });
 
   it.each([

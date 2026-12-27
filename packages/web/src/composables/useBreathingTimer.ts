@@ -17,7 +17,8 @@ const SUSPENDED_IN_BACKGROUND_AFTER_MS = 90_000;
 export interface UseBreathingTimerOptions {
   onPhaseChange?: (phase: BreathingPhase, state: TimerState) => void;
   onRepetitionComplete?: (repetition: number, state: TimerState) => void;
-  onSetComplete?: (set: number, state: TimerState) => void;
+  /** Returning false holds the guide between sets until the user explicitly continues. */
+  onSetComplete?: (set: number, state: TimerState) => boolean | void;
   onSessionComplete?: (state: TimerState) => void;
   onExtendedHoldStart?: (type: 'INHALE' | 'EXHALE', state: TimerState) => void;
   onExtendedHoldEnd?: (duration: number, type: 'INHALE' | 'EXHALE', state: TimerState) => void;
@@ -105,14 +106,6 @@ export function useBreathingTimer(config: BreathingConfig, options: UseBreathing
     return state.value.isRunning && !state.value.isPaused && state.value.phase !== 'SET_COMPLETE';
   }
 
-  function getCurrentExtendedHoldElapsed(): number {
-    if (!isExtendedHoldPhase(state.value.phase)) return state.value.extendedHoldElapsed;
-    const elapsed = Math.max(0, (performance.now() - phaseStartTime) / 1000);
-    return isToleranceExtendedHold(state.value.phase, state.value.isFirstExtendedHold)
-      ? elapsed
-      : Math.min(state.value.totalPhaseTime, elapsed);
-  }
-
   function updateTime(now: number) {
     const elapsed = Math.max(0, (now - phaseStartTime) / 1000);
     const tolerance = isToleranceExtendedHold(state.value.phase, state.value.isFirstExtendedHold);
@@ -130,13 +123,18 @@ export function useBreathingTimer(config: BreathingConfig, options: UseBreathing
     }
   }
 
+  // A release or pause can be the first event delivered after sleep, ahead of the next tick.
+  function pauseIfSuspended(now: number) {
+    const inBackground = wasHidden || document.hidden;
+    const limit = inBackground ? SUSPENDED_IN_BACKGROUND_AFTER_MS : SUSPENDED_AFTER_MS;
+    if (!hasActivePhase() || now - lastTickAt <= limit) return false;
+    pauseAt(lastTickAt);
+    return true;
+  }
+
   function tick() {
     const now = performance.now();
-    const inBackground = wasHidden || document.hidden;
-    if (now - lastTickAt > (inBackground ? SUSPENDED_IN_BACKGROUND_AFTER_MS : SUSPENDED_AFTER_MS)) {
-      pauseAt(lastTickAt);
-      return;
-    }
+    if (pauseIfSuspended(now)) return;
     lastTickAt = now;
     wasHidden = document.hidden;
     // The metronome follows elapsed session time independently of the countdown.
@@ -202,10 +200,7 @@ export function useBreathingTimer(config: BreathingConfig, options: UseBreathing
       case 'EXTENDED_INHALE_HOLD':
       case 'EXTENDED_EXHALE_HOLD':
         const holdType = currentPhase === 'EXTENDED_INHALE_HOLD' ? 'INHALE' : 'EXHALE';
-        // Always pass the actual elapsed time, which is accurate for both TIMED and TOLERANCE modes
-        const actualDuration = getCurrentExtendedHoldElapsed();
-
-        options.onExtendedHoldEnd?.(actualDuration, holdType, state.value);
+        options.onExtendedHoldEnd?.(state.value.extendedHoldElapsed, holdType, state.value);
         handlePostExtendedHold(startedAt);
         break;
 
@@ -289,14 +284,14 @@ export function useBreathingTimer(config: BreathingConfig, options: UseBreathing
   }
 
   function completeSet(startedAt = performance.now()) {
-    options.onSetComplete?.(state.value.currentSet, state.value);
+    const canAdvance = options.onSetComplete?.(state.value.currentSet, state.value) !== false;
 
     if (config.targetSets > 0 && state.value.currentSet >= config.targetSets) {
       completeSession(startedAt);
       return;
     }
 
-    if (config.restBetweenSetsSeconds > 0) {
+    if (canAdvance && config.restBetweenSetsSeconds > 0) {
       setPhase('SET_REST', config.restBetweenSetsSeconds, startedAt);
     } else {
       setPhase('SET_COMPLETE', 0, startedAt);
@@ -356,7 +351,8 @@ export function useBreathingTimer(config: BreathingConfig, options: UseBreathing
   }
 
   function pause() {
-    pauseAt(performance.now());
+    const now = performance.now();
+    if (!pauseIfSuspended(now)) pauseAt(now);
   }
 
   function pauseAt(time: number) {
@@ -402,12 +398,10 @@ export function useBreathingTimer(config: BreathingConfig, options: UseBreathing
       return;
     }
 
-    updateTime(performance.now());
-    const holdType = state.value.phase === 'EXTENDED_INHALE_HOLD' ? 'INHALE' : 'EXHALE';
-    const duration = getCurrentExtendedHoldElapsed();
-
-    options.onExtendedHoldEnd?.(duration, holdType, state.value);
-    handlePostExtendedHold();
+    const now = performance.now();
+    if (pauseIfSuspended(now)) return;
+    updateTime(now);
+    transitionToNextPhase(now);
   }
 
   function startNextSet(startedAt = performance.now()) {
@@ -437,7 +431,7 @@ export function useBreathingTimer(config: BreathingConfig, options: UseBreathing
 
   function skipPhase() {
     if (!state.value.isRunning || state.value.isPaused) return;
-    if (isToleranceExtendedHold(state.value.phase, state.value.isFirstExtendedHold)) {
+    if (isExtendedHoldPhase(state.value.phase)) {
       endExtendedHold();
       return;
     }

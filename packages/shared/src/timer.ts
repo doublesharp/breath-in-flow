@@ -4,7 +4,7 @@ import {
   BreathingPhase,
   TimerState,
   INITIAL_TIMER_STATE,
-} from './schemas';
+} from './schemas.js';
 
 export interface BreathingTimerCallbacks {
   onPhaseChange?: (phase: BreathingPhase, state: TimerState) => void;
