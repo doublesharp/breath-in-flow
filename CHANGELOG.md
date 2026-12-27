@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1
+
+- On Android, the tabs and Practice settings buttons stay clear of the system navigation buttons, including when you turn your phone sideways.
+- If you're upgrading from the Android preview in 0.3.0, export a backup from Settings and save it outside the app before uninstalling. The GitHub APK now uses a dedicated signing key. Restore your backup in Settings after installing.
+- The Journal keeps the time you spent in an unfinished hold separate from completed holds and sets. If a save fails between sets, you can retry without recording the set twice.
+- Opening another window leaves a live practice running. The app protects newer notes and routine edits made in another window.
+- Pulse measurements now use sensor timestamps and keep gaps in a reading out of beat-to-beat comparisons. Guided trials wait for a pulse before starting the timer and compare only ratings available in every trial.
+- Turning off update checks cancels pending checks across windows. Canceling reminders clears delivered notifications too.
+
 ## 0.3.0
 
 - App Store and Google Play builds update through their store and leave out the GitHub update checks and download links.
