@@ -512,23 +512,46 @@ test('a small phone held sideways keeps every session control on screen', async 
     await expect(session.getByRole('button', { name })).toBeInViewport({ ratio: 1 });
 });
 
-test('a missing download keeps its icon and links to the release page', async ({ page }) => {
+test('only a complete release replaces the download links and both labels', async ({ page }) => {
   const repo = 'doublesharp/breath-in-flow';
-  await page.route(`https://api.github.com/repos/${repo}/releases/latest`, (route) =>
-    route.fulfill({
-      json: { tag_name: 'v1.2.3', assets: [{ name: 'breath-in-flow-1.2.3.apk' }] },
-    })
-  );
-  await page.goto(pathToFileURL(resolve('../../site/index.html')).href);
-  await page.locator('#download').scrollIntoViewIfNeeded();
-  await expect(page.locator('[data-version]')).toHaveText(['v1.2.3', 'v1.2.3']);
-  const missing = page.getByRole('link', { name: 'Apple silicon DMG · View releases' });
-  await expect(missing).toHaveAttribute('href', `https://github.com/${repo}/releases/latest`);
-  await expect(missing.locator('svg')).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Android APK', exact: true })).toHaveAttribute(
-    'href',
-    `https://github.com/${repo}/releases/download/v1.2.3/breath-in-flow-1.2.3.apk`
-  );
+  const filenames = [
+    'Breath.in.Flow-1.2.3-arm64.dmg',
+    'Breath.in.Flow-1.2.3.dmg',
+    'Breath.in.Flow.Setup.1.2.3.exe',
+    'Breath.in.Flow.1.2.3.exe',
+    'breath-in-flow-1.2.3-x86_64.AppImage',
+    'breath-in-flow-1.2.3-amd64.deb',
+    'breath-in-flow-1.2.3.apk',
+  ];
+  const api = `https://api.github.com/repos/${repo}/releases/latest`;
+  for (const complete of [false, true]) {
+    await page.route(
+      api,
+      (route) =>
+        route.fulfill({
+          json: {
+            tag_name: 'v1.2.3',
+            assets: (complete ? filenames : filenames.slice(-1)).map((name) => ({ name })),
+          },
+        }),
+      { times: 1 }
+    );
+    const loaded = page.waitForResponse(api);
+    await page.goto(pathToFileURL(resolve('../../site/index.html')).href);
+    await page.locator('#download').scrollIntoViewIfNeeded();
+    await (await loaded).finished();
+    const labels = page.locator('[data-version]');
+    await expect(labels).toHaveText(complete ? ['v1.2.3', 'v1.2.3'] : ['', '']);
+    const links = page.locator('[data-asset]');
+    await expect(links).toHaveCount(7);
+    for (const [i, name] of filenames.entries()) {
+      await expect(links.nth(i)).toHaveAttribute(
+        'href',
+        `https://github.com/${repo}/releases/` + (complete ? 'download/v1.2.3/' + name : 'latest')
+      );
+      await expect(links.nth(i).locator('svg')).toBeVisible();
+    }
+  }
 });
 
 test('rain, ocean, and tones fade to silence after a stop', async ({ page }) => {

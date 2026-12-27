@@ -300,7 +300,7 @@ jobs:
         run: |
           mkdir -p release-files
           find artifacts -type f \( -name "*.dmg" -o -name "*.zip" -o -name "*.exe" -o -name "*.AppImage" -o -name "*.deb" -o -name "*.apk" \) -exec cp {} release-files/ \;
-          ls -la release-files/
+          node scripts/build-site.mjs --check-installers release-files
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
@@ -309,6 +309,7 @@ jobs:
           draft: false
           prerelease: ${{ needs.test.outputs.prerelease }}
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: release-files/*
           body: |
             ## Breath in Flow ${{ github.ref_name }}

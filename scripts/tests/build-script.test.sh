@@ -323,6 +323,31 @@ assert.match(version, /^\d+\.\d+\.\d+$/);
 const site = fs.readFileSync(path.join(process.argv[3], 'dist/site/index.html'), 'utf8');
 const labels = [...site.matchAll(/<span data-version>([^<]+)<\/span>/g)].map((match) => match[1]);
 assert.deepEqual(labels, [`v${version}`, `v${version}`], 'Both website labels must match the release');
+const files = [
+  `Breath.in.Flow-${version}-arm64.dmg`, `Breath.in.Flow-${version}.dmg`,
+  `Breath.in.Flow.Setup.${version}.exe`, `Breath.in.Flow.${version}.exe`,
+  `breath-in-flow-${version}-x86_64.AppImage`, `breath-in-flow-${version}-amd64.deb`,
+  `breath-in-flow-${version}.apk`,
+];
+const folder = path.join(process.argv[3], 'artifacts');
+fs.mkdirSync(folder);
+const check = () => spawnSync(process.execPath,
+  [path.join(process.argv[3], 'scripts/build-site.mjs'), '--check-installers', folder], { encoding: 'utf8' });
+for (const file of files) {
+  assert.ok(site.includes(`/releases/download/v${version}/${file}`), `No static URL for ${file}`);
+  // electron-builder uses spaces on disk before the GitHub upload.
+  const built = file.replace('Breath.in.Flow.Setup.', 'Breath in Flow Setup ')
+    .replace('Breath.in.Flow.', 'Breath in Flow ').replace('Breath.in.Flow-', 'Breath in Flow-');
+  fs.writeFileSync(path.join(folder, built), 'installer');
+}
+const first = check();
+assert.equal(first.status, 0, first.stderr);
+assert.deepEqual(fs.readdirSync(folder).sort(), [...files].sort());
+assert.equal(check().status, 0);
+fs.truncateSync(path.join(folder, files[1]));
+assert.notEqual(check().status, 0);
+fs.unlinkSync(path.join(folder, files[1]));
+assert.notEqual(check().status, 0);
 const metadata = (tag) => spawnSync(process.execPath,
   [path.join(process.argv[2], 'scripts/release-metadata.mjs'), tag], { encoding: 'utf8' });
 for (const suffix of ['', '-preview', '-beta.2', '-rc.1']) {

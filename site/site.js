@@ -121,25 +121,16 @@
       const current = labels[0]?.textContent.trim();
       if (current && tag.localeCompare(current, 'en', { numeric: true }) < 0) return;
       const version = tag.slice(1);
-      const desktop = 'Breath.in.Flow-' + version;
-      const lower = 'breath-in-flow-' + version;
-      const names = {
-        arm: desktop + '-arm64.dmg',
-        intel: desktop + '.dmg',
-        win: 'Breath.in.Flow.Setup.' + version + '.exe',
-        portable: 'Breath.in.Flow.' + version + '.exe',
-        linux: lower + '-x86_64.AppImage',
-        deb: lower + '-amd64.deb',
-        apk: lower + '.apk',
-      };
-      const available = new Set(assets.map((asset) => asset.name));
-      for (const link of document.querySelectorAll('[data-asset]')) {
-        const name = names[link.dataset.asset];
-        if (available.has(name)) {
-          link.href = 'https://github.com/' + owner + '/releases/download/' + tag + '/' + name;
-        } else {
-          link.insertBefore(document.createTextNode(' · View releases'), link.querySelector('svg'));
-        }
+      const links = Array.from(document.querySelectorAll('[data-asset]'));
+      const names = links.map((link) => link.dataset.file.replace('{version}', version));
+      const available = new Set(
+        assets
+          .filter((asset) => asset.state !== 'open' && asset.size !== 0)
+          .map((asset) => asset.name)
+      );
+      if (new Set(names).size !== 7 || !names.every((name) => available.has(name))) return;
+      for (const [i, link] of links.entries()) {
+        link.href = 'https://github.com/' + owner + '/releases/download/' + tag + '/' + names[i];
       }
       for (const label of labels) label.textContent = tag;
     } catch {

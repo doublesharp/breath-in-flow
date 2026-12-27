@@ -16,7 +16,7 @@ There are no runtime credentials, persistent volumes, database migrations, or ba
 2. Push the reviewed commit to `main` in `doublesharp/breath-in-flow`. Record the last healthy deployment and its full Git commit. Check that no deployment is in progress for this Application.
 3. Set the Application's Git commit SHA to the reviewed revision and deploy once. Leave automatic and preview deployments disabled. Follow the deployment to completion and confirm that the running site serves the expected revision.
 
-The page reads public release metadata only when the download section comes into view. Downloads go to the project's GitHub Releases page if lookup fails. The in-page breathing demo runs locally. It stores no session or user data.
+The page reads public release metadata only when the download section comes into view. The build embeds all seven direct installer links for the tagged version. A failed or incomplete lookup leaves those links and both labels intact. The release workflow checks the same file list before publishing. The in-page breathing demo runs locally. It stores no session or user data.
 
 ## Verify and roll back
 
