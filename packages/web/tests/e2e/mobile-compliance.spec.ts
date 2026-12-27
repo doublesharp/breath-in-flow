@@ -1,6 +1,6 @@
 import { sourceURL } from '../../playwright.config';
 import { reviewScreenshot, waitForLayout } from './visual';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 type GeometryViolation = {
   element: string;
@@ -221,6 +221,59 @@ test('practice starts above the fold and the routine library opens settings dire
   await waitForLayout(page);
   const overflow = () => document.documentElement.scrollHeight - innerHeight;
   expect(await page.evaluate(overflow), 'a page that fits does not scroll').toBe(0);
+});
+
+test('Android navigation leaves the resistance routine and its settings buttons clear', async ({
+  page,
+}) => {
+  test.skip(test.info().project.name !== 'android-phone', 'Android system bars');
+  await page.setViewportSize({ width: 360, height: 740 });
+  await completeOnboarding(page);
+
+  // Capacitor writes these on the root even when the WebView reports a zero CSS env() inset.
+  const setBottom = (pixels: number) =>
+    page.evaluate((px) => {
+      document.documentElement.style.setProperty('--safe-area-inset-bottom', px + 'px');
+    }, pixels);
+  const clearance = (button: Locator) =>
+    button.evaluate((el) => innerHeight - el.getBoundingClientRect().bottom);
+
+  const routines = page.getByTestId('mobile-navigation').getByRole('button', { name: 'Routines' });
+  const gap = await clearance(routines);
+  await setBottom(48);
+  expect(await clearance(routines)).toBeCloseTo(48 + gap);
+  await routines.tap();
+  await page.getByTestId('load-diaphragm-resistance-starter').tap();
+  await page.getByRole('button', { name: 'Adjust rhythm' }).tap();
+  const settings = page.getByRole('dialog', { name: 'Practice settings' });
+  const save = settings.getByRole('button', { name: 'Save routine' });
+  const apply = settings.getByRole('button', { name: 'Use these settings' });
+  await settings.getByLabel('Routine name').fill('Resistance practice');
+  await waitForLayout(page);
+  expect(await clearance(save)).toBeGreaterThan(48);
+  const buttonClearance = await clearance(apply);
+  expect(buttonClearance).toBeGreaterThan(48);
+  await save.tap();
+  await expect(settings.getByRole('status')).toHaveText('Saved to Routines');
+
+  // Switching to gestures should give the space back without reopening the dialog.
+  await setBottom(24);
+  expect(await clearance(apply)).toBeCloseTo(buttonClearance - 24);
+  await apply.tap();
+  await expect(settings).toBeHidden();
+  await expect(page.getByTestId('practice-panel').getByRole('heading')).toHaveText(
+    'Resistance practice'
+  );
+
+  // A natively padded WebView supplies zero. Without a native value, use the browser inset.
+  const devtools = await page.context().newCDPSession(page);
+  await devtools.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 34 } });
+  await setBottom(0);
+  expect(await clearance(routines)).toBeCloseTo(gap);
+  await page.evaluate(() =>
+    document.documentElement.style.removeProperty('--safe-area-inset-bottom')
+  );
+  expect(await clearance(routines)).toBeCloseTo(34 + gap);
 });
 
 test('the birds in the artwork stay clear of the app name, with and without a notch', async ({
@@ -534,7 +587,9 @@ test('Practice settings remains usable in landscape with enlarged text', async (
   test.skip(test.info().project.name !== 'android-phone', 'Phone-only landscape audit');
   await page.setViewportSize({ width: 844, height: 390 });
   await completeOnboarding(page);
-  await page.addStyleTag({ content: 'html { font-size: 20px !important; }' });
+  await page.addStyleTag({
+    content: 'html { font-size: 20px !important; --safe-area-inset-right: 48px; }',
+  });
   await page.getByRole('button', { name: 'Adjust rhythm' }).click();
 
   const configuration = page.getByRole('dialog', { name: 'Practice settings' });
@@ -542,9 +597,11 @@ test('Practice settings remains usable in landscape with enlarged text', async (
   await expect(
     configuration.getByRole('button', { name: 'Close practice settings' })
   ).toBeInViewport();
-  await expect(configuration.getByRole('button', { name: 'Use these settings' })).toBeInViewport({
-    ratio: 1,
-  });
+  const apply = configuration.getByRole('button', { name: 'Use these settings' });
+  await expect(apply).toBeInViewport({ ratio: 1 });
+  expect(
+    await apply.evaluate((el) => innerWidth - el.getBoundingClientRect().right)
+  ).toBeGreaterThan(48);
   await assertMobileCompliance(page, 'Landscape Practice settings');
 });
 

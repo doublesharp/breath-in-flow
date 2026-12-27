@@ -53,7 +53,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   position: fixed;
   inset: 0 0 auto;
   z-index: 40;
-  height: env(safe-area-inset-top, 0px);
+  height: var(--safe-area-inset-top);
   background: var(--surface-page);
 }
 .app-brand {
@@ -69,10 +69,10 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: max(var(--gutter), env(safe-area-inset-top, 0px))
-    max(var(--gutter), env(safe-area-inset-right, 0px))
-    max(var(--gutter) + var(--keyboard), env(safe-area-inset-bottom, 0px))
-    max(var(--gutter), env(safe-area-inset-left, 0px));
+  padding: max(var(--gutter), var(--safe-area-inset-top))
+    max(var(--gutter), var(--safe-area-inset-right))
+    max(var(--gutter) + var(--keyboard), var(--safe-area-inset-bottom))
+    max(var(--gutter), var(--safe-area-inset-left));
   background: rgb(5 28 26 / 58%);
   /* The build adds Safari's prefixed copy. Writing that by hand made the minifier drop this line. */
   backdrop-filter: blur(6px);
@@ -142,7 +142,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
 /* A confirmation that needs no answer shows over the artwork, clear of the controls, and leaves by itself. */
 .toast-region {
   position: fixed;
-  inset: calc(4.5rem + env(safe-area-inset-top, 0px)) 0 auto;
+  inset: calc(4.5rem + var(--safe-area-inset-top)) 0 auto;
   z-index: 70;
   display: grid;
   justify-items: center;
@@ -297,7 +297,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   display: grid;
   align-items: center;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-  min-height: calc(100svh - 5rem - env(safe-area-inset-top, 0px));
+  min-height: calc(100svh - 5rem - var(--safe-area-inset-top));
 }
 .lake-cover {
   background: url('./assets/alpine-dawn.webp') 59% center/cover no-repeat;
@@ -605,9 +605,9 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   .lake-cover {
     width: 100%;
     min-height: 0;
-    height: calc(clamp(12rem, min(89vw, 42svh), 30rem) + env(safe-area-inset-top, 0px) * 0.4);
+    height: calc(clamp(12rem, min(89vw, 42svh), 30rem) + var(--safe-area-inset-top) * 0.4);
     /* The birds start a quarter of the way down the picture. This size keeps them below the app name. */
-    background-size: auto max(100%, 89vw, (env(safe-area-inset-top, 0px) + 3.2rem) * 4.15);
+    background-size: auto max(100%, 89vw, (var(--safe-area-inset-top) + 3.2rem) * 4.15);
     background-position: center top;
     mask-image: linear-gradient(black 76%, transparent);
   }
@@ -664,8 +664,8 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
    inside the top edge leaves the sun whole, the name over the sky, and 67vw of picture below. */
 @media (min-width: 720px) and (max-width: 1023px) {
   .lake-cover {
-    height: calc(min(67vw, 42svh) + env(safe-area-inset-top, 0px) * 0.4);
-    background-position: center calc(env(safe-area-inset-top, 0px) + 0.5rem - 21.5vw);
+    height: calc(min(67vw, 42svh) + var(--safe-area-inset-top) * 0.4);
+    background-position: center calc(var(--safe-area-inset-top) + 0.5rem - 21.5vw);
   }
 }
 @media (max-width: 365px) {
@@ -695,7 +695,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
     background-position: center 59%;
   }
   .practice-choice {
-    padding: 0.5rem max(1rem, env(safe-area-inset-right, 0px)) 0.5rem 1rem;
+    padding: 0.5rem max(1rem, var(--safe-area-inset-right)) 0.5rem 1rem;
   }
 }
 @media (max-height: 540px) and (min-width: 600px) {
@@ -731,13 +731,13 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
 /* The header still floats over a foldable's artwork, so the controls start below its buttons. */
 @media (min-height: 541px) and (min-aspect-ratio: 5/4) and (min-width: 800px) and (max-width: 1023px) {
   .practice-choice {
-    padding-top: calc(env(safe-area-inset-top, 0px) + 4.25rem);
+    padding-top: calc(var(--safe-area-inset-top) + 4.25rem);
   }
 }
 /* A sideways phone's artwork is too small for that, so the header takes its own row again. */
 @media (max-height: 540px) and (min-width: 600px) and (max-width: 1023px) {
   .practice-landing {
-    min-height: calc(100svh - 53px - var(--tab-bar) - env(safe-area-inset-top, 0px));
+    min-height: calc(100svh - 53px - var(--tab-bar) - var(--safe-area-inset-top));
   }
   .at-home .app-header {
     position: relative;
@@ -754,7 +754,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   color: var(--paper);
   font-family: 'Avenir Next', 'Helvetica Neue', system-ui, sans-serif;
   isolation: isolate;
-  padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px), var(--keyboard));
+  padding-bottom: max(0.5rem, var(--safe-area-inset-bottom), var(--keyboard));
   scroll-padding-bottom: var(--keyboard);
 }
 .session-frame {
@@ -2021,7 +2021,7 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   z-index: 50;
   display: flex;
   flex-direction: column;
-  padding-top: env(safe-area-inset-top, 0px);
+  padding-top: var(--safe-area-inset-top);
   padding-bottom: var(--keyboard);
   background: var(--surface-page);
 }
@@ -2031,17 +2031,17 @@ html[data-surface='light'] body::-webkit-scrollbar-thumb {
   /* The breathing circle is as wide as the screen, which must not let the page move sideways. */
   overflow: hidden auto;
   overscroll-behavior: contain;
-  padding-right: max(1.25rem, env(safe-area-inset-right, 0px));
-  padding-left: max(1.25rem, env(safe-area-inset-left, 0px));
+  padding-right: max(1.25rem, var(--safe-area-inset-right));
+  padding-left: max(1.25rem, var(--safe-area-inset-left));
 }
 .task-actions {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 0.65rem;
-  padding: 0.85rem max(1.25rem, env(safe-area-inset-right, 0px))
-    max(0.85rem, env(safe-area-inset-bottom, 0px) - var(--keyboard))
-    max(1.25rem, env(safe-area-inset-left, 0px));
+  padding: 0.85rem max(1.25rem, var(--safe-area-inset-right))
+    max(0.85rem, var(--safe-area-inset-bottom) - var(--keyboard))
+    max(1.25rem, var(--safe-area-inset-left));
   border-top: 1px solid var(--line-subtle);
 }
 .task-actions > button {

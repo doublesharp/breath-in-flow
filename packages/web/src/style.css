@@ -22,8 +22,16 @@
   --focus-ring: var(--accent-sage);
   /* How much of the screen an iPhone keyboard covers. Set by utils/inputMethods.ts. */
   --keyboard: 0px;
+  /* Capacitor's Android SystemBars overrides these inline, including zero when the
+     WebView already has native padding. Browsers and iOS use their own safe areas. */
+  --safe-area-inset-top: env(safe-area-inset-top, 0px);
+  --safe-area-inset-right: env(safe-area-inset-right, 0px);
+  --safe-area-inset-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-area-inset-left: env(safe-area-inset-left, 0px);
+  /* Leave a gap between the tab buttons and the system navigation controls. */
+  --tab-padding: calc(0.5rem + var(--safe-area-inset-bottom));
   /* The height of the tab bar, which lies over the end of the page. */
-  --tab-bar: calc(3rem + 1px + max(0.5rem, env(safe-area-inset-bottom, 0px)));
+  --tab-bar: calc(3rem + 1px + var(--tab-padding));
   --arrow-on-dark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23b5c7bb' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --arrow-on-light: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2351685d' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --select-arrow: var(--arrow-on-dark);
@@ -93,17 +101,17 @@ button {
 
 /* Safe area padding for mobile devices with notches/home indicators */
 .safe-area-top {
-  padding-top: env(safe-area-inset-top, 0px);
+  padding-top: var(--safe-area-inset-top);
 }
 
 .safe-area-bottom {
-  padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
+  padding-bottom: var(--tab-padding);
 }
 
 /* A phone held sideways puts its camera housing over the page's edge. */
 .safe-area-x {
-  padding-left: max(var(--gutter-x, 0px), env(safe-area-inset-left, 0px));
-  padding-right: max(var(--gutter-x, 0px), env(safe-area-inset-right, 0px));
+  padding-left: max(var(--gutter-x, 0px), var(--safe-area-inset-left));
+  padding-right: max(var(--gutter-x, 0px), var(--safe-area-inset-right));
 }
 
 /* Keep ambient decoration still so the breathing guide owns motion. */
@@ -594,7 +602,7 @@ html[data-keyboard] .mobile-nav {
   padding: 1.5rem;
   transition: border-color 0.16s ease;
   /* Clear of the header and the tab bar when a card scrolls into view. */
-  scroll-margin: calc(env(safe-area-inset-top, 0px) + 4.75rem) 0 calc(var(--tab-bar) + 1rem);
+  scroll-margin: calc(var(--safe-area-inset-top) + 4.75rem) 0 calc(var(--tab-bar) + 1rem);
 }
 @media (min-width: 1024px) {
   .routine-card {
