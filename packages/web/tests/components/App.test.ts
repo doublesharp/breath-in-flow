@@ -128,6 +128,22 @@ describe('App.vue', () => {
     }
   });
 
+  it('consumes a native shortcut once across a same-WebView privacy round trip', async () => {
+    usePreferences().setGoal('RELAX');
+    nativeAppMocks.getLaunchUrl.mockResolvedValue({ url: 'breathinflow://practice/three' });
+    try {
+      for (const expected of ['three', undefined]) {
+        const wrapper = mount(App, { global: { stubs: childStubs } });
+        await flushPromises();
+        const action = wrapper.findComponent({ name: 'BreathingPractice' }).props('shortcut');
+        wrapper.unmount();
+        expect(action).toBe(expected);
+      }
+    } finally {
+      nativeAppMocks.getLaunchUrl.mockResolvedValue(undefined);
+    }
+  });
+
   it('ignores the previous launch URL after a reload but still accepts new shortcuts', async () => {
     usePreferences().setGoal('RELAX');
     const navigation = vi

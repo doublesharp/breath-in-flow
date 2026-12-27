@@ -211,6 +211,16 @@ onMounted(async () => {
   // fresh launch should use it. The listener still accepts new shortcuts.
   const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
   if (navigation?.type === 'reload') return;
+  // The privacy policy and its Back link navigate within the same WebView.
+  // Its session storage survives those navigations, unlike this component.
+  const launchKey = 'breath-in-flow:launch-checked';
+  try {
+    if (sessionStorage.getItem(launchKey)) return;
+    sessionStorage.setItem(launchKey, '1');
+  } catch {
+    // Without a way to remember the launch, avoid replaying it on return.
+    if (document.referrer || navigation?.type === 'back_forward') return;
+  }
   const launch = await NativeApp.getLaunchUrl();
   if (!opened) nativeShortcut(launch?.url);
 });
