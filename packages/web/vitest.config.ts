@@ -2,6 +2,17 @@ import { defineConfig } from 'vitest/config';
 import vue from '@vitejs/plugin-vue';
 import { resolve } from 'path';
 
+// Node's structuredClone returns objects from the host realm. Run IndexedDB
+// and backup round trips in ordinary workers so Date checks stay meaningful.
+const storageTests = [
+  'tests/components/AppSettings.test.ts',
+  'tests/components/HrvPersistenceIntegration.test.ts',
+  'tests/composables/useHrvStorage.test.ts',
+  'tests/composables/useStorage.test.ts',
+  'tests/services/appBackupService.test.ts',
+  'tests/services/backupService.test.ts',
+];
+
 const sensorServiceThresholds = {
   lines: 90,
   branches: 80,
@@ -31,6 +42,8 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': resolve(__dirname, 'src'),
+      // Coverage workspaces run concurrently, so the shared build may still be in progress.
+      '@breath-in-flow/shared': resolve(__dirname, '../shared/src/index.ts'),
     },
   },
   test: {
@@ -44,6 +57,10 @@ export default defineConfig({
     // workers prevents CPU oversubscription from turning those imports into
     // false five-second test timeouts during the full release run.
     maxWorkers: 4,
+    projects: [
+      { test: { name: 'web', pool: 'vmThreads', exclude: storageTests } },
+      { test: { name: 'storage', pool: 'threads', include: storageTests } },
+    ],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html', 'lcov'],

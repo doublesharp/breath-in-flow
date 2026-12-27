@@ -4,6 +4,7 @@ import { clearBackupReminder } from '@/composables/useBackupReminder';
 import { clearUpdateSettings } from '@/composables/useReleaseUpdates';
 import { Capacitor } from '@capacitor/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { waitForUpdate } from '../timing';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import type { VueWrapper } from '@vue/test-utils';
 import AppSettings from '../../src/components/AppSettings.vue';
@@ -183,7 +184,7 @@ describe('AppSettings.vue', () => {
     const save = vi.spyOn(localStorage, 'setItem');
     await wrapper.get('[data-testid="erase-all-data"]').trigger('click');
     await wrapper.get('[data-testid="confirm-erase"]').trigger('click');
-    await vi.waitFor(() =>
+    await waitForUpdate(() =>
       expect(wrapper.get('[data-testid="erase-status"]').text()).toBe('All local data was erased.')
     );
     expect(save, 'other windows start over').toHaveBeenCalledExactlyOnceWith(
@@ -224,14 +225,14 @@ describe('AppSettings.vue', () => {
     try {
       await wrapper.get('[data-testid="erase-all-data"]').trigger('click');
       await wrapper.get('[data-testid="confirm-erase"]').trigger('click');
-      await vi.waitFor(() =>
+      await waitForUpdate(() =>
         expect(wrapper.get('[data-testid="erase-status"]').attributes('role')).toBe('alert')
       );
       expect(wrapper.get('[data-testid="erase-status"]').text()).toContain('try again');
       expect(usePreferences().selectedGoal.value).toBeNull();
       await wrapper.get('[data-testid="erase-all-data"]').trigger('click');
       await wrapper.get('[data-testid="confirm-erase"]').trigger('click');
-      await vi.waitFor(() =>
+      await waitForUpdate(() =>
         expect(wrapper.get('[data-testid="erase-status"]').attributes('role')).toBe('status')
       );
       const counts: number[] = [];
@@ -266,13 +267,13 @@ describe('AppSettings.vue', () => {
       });
 
       const wrapper = mount(AppSettings);
-      await vi.waitFor(() =>
+      await waitForUpdate(() =>
         expect(wrapper.find('[aria-label="Remove reminder at 08:00"]').exists()).toBe(true)
       );
 
       await wrapper.get('[data-testid="erase-all-data"]').trigger('click');
       await wrapper.get('[data-testid="confirm-erase"]').trigger('click');
-      await vi.waitFor(() =>
+      await waitForUpdate(() =>
         expect(wrapper.get('[data-testid="erase-status"]').attributes('role')).toBe('alert')
       );
       expect(wrapper.get('[data-testid="erase-status"]').text()).toContain('try again');
@@ -291,7 +292,7 @@ describe('AppSettings.vue', () => {
 
       await wrapper.get('[data-testid="erase-all-data"]').trigger('click');
       await wrapper.get('[data-testid="confirm-erase"]').trigger('click');
-      await vi.waitFor(() =>
+      await waitForUpdate(() =>
         expect(wrapper.get('[data-testid="erase-status"]').text()).toBe(
           'All local data was erased.'
         )
@@ -308,7 +309,7 @@ describe('AppSettings.vue', () => {
       expect((setButtons[0].element as HTMLButtonElement).disabled).toBe(false);
 
       await setButtons[0].trigger('click');
-      await vi.waitFor(() => expect(wrapper.text()).toContain('Daily reminder set for 08:00.'));
+      await waitForUpdate(() => expect(wrapper.text()).toContain('Daily reminder set for 08:00.'));
       expect(localNotificationsMock.schedule).toHaveBeenCalledWith({
         notifications: [
           expect.objectContaining({
@@ -345,7 +346,7 @@ describe('AppSettings.vue', () => {
       // A slow response from the OS must not hold up journal erasure.
       expect(storage.getAllSessions()).toEqual([]);
       resolvePending({ notifications: [{ id: 1101, extra: { time: '09:30' } }] });
-      await vi.waitFor(() =>
+      await waitForUpdate(() =>
         expect(wrapper.get('[data-testid="erase-status"]').text()).toBe(
           'All local data was erased.'
         )
@@ -360,7 +361,7 @@ describe('AppSettings.vue', () => {
         .find((button) => button.text().trim() === 'Set reminder')!;
       expect((setButton.element as HTMLButtonElement).disabled).toBe(false);
       await setButton.trigger('click');
-      await vi.waitFor(() => expect(wrapper.text()).toContain('Daily reminder set for 09:30.'));
+      await waitForUpdate(() => expect(wrapper.text()).toContain('Daily reminder set for 09:30.'));
     } finally {
       native.mockRestore();
     }
@@ -393,7 +394,7 @@ describe('AppSettings.vue', () => {
       await backups.trigger('click');
       expect(backups.attributes('aria-checked')).toBe('true');
       await updates.trigger('click');
-      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      await waitForUpdate(() => expect(fetchMock).toHaveBeenCalledTimes(1));
       await flushPromises();
       expect(updates.attributes('aria-checked')).toBe('true');
 

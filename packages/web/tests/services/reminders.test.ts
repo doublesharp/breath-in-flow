@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { waitForUpdate } from '../timing';
 import {
   cancelReminders,
   practiceCalendar,
@@ -80,7 +81,7 @@ describe('practice reminders', () => {
     plugin.cancel.mockResolvedValue(undefined);
 
     const saving = saveReminder(1101, '08:00');
-    await vi.waitFor(() => expect(plugin.requestPermissions).toHaveBeenCalledTimes(1));
+    await waitForUpdate(() => expect(plugin.requestPermissions).toHaveBeenCalledTimes(1));
 
     const canceling = cancelReminders();
     resolvePermissions({ display: 'granted' });
@@ -110,7 +111,7 @@ describe('practice reminders', () => {
       plugin.cancel.mockResolvedValue(undefined);
 
       const saving = saveReminder(1101, '08:00');
-      await vi.waitFor(() => expect(plugin.schedule).toHaveBeenCalledTimes(1));
+      await waitForUpdate(() => expect(plugin.schedule).toHaveBeenCalledTimes(1));
 
       const canceling = cancelReminders();
       await Promise.resolve();

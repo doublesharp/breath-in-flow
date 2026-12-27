@@ -16,7 +16,7 @@
     "build": "tsc",
     "dev": "tsc --watch",
     "test": "vitest run",
-    "test:coverage": "vitest run --coverage",
+    "test:coverage": "tsc && vitest run --coverage",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

@@ -1,5 +1,6 @@
 /// <reference types="node" />
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { waitForUpdate } from '../timing';
 import { DOMWrapper, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { defineComponent, inject, nextTick, type Ref } from 'vue';
 import { readFileSync } from 'node:fs';
@@ -52,8 +53,12 @@ function tab(wrapper: VueWrapper, name: string, layout = 'mobile') {
 }
 
 describe('App.vue', () => {
+  // Vue can still be resolving a lazy tab after its wrapper has been unmounted.
+  afterEach(() => vi.dynamicImportSettled());
+
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     reloadPreferencesForTesting();
     vi.clearAllMocks();
     nativeAppMocks.backHandler = undefined;
@@ -213,7 +218,7 @@ describe('App.vue', () => {
     document.documentElement.toggleAttribute('data-held', true);
     scrollTo.mockClear();
     await tab(wrapper, 'Journal').trigger('click');
-    await vi.waitFor(() => expect(wrapper.find('session-history-stub').exists()).toBe(true));
+    await waitForUpdate(() => expect(wrapper.find('session-history-stub').exists()).toBe(true));
     expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0);
     expect(wrapper.get('header').classes()).toContain('translate-y-0');
     document.documentElement.toggleAttribute('data-held', false);
@@ -251,9 +256,9 @@ describe('App.vue', () => {
     const wrapper = mount(FreshApp, { global: { stubs } });
     try {
       await tab(wrapper, 'Journal').trigger('click');
-      await vi.waitFor(() => expect(wrapper.find('session-history-stub').exists()).toBe(true));
+      await waitForUpdate(() => expect(wrapper.find('session-history-stub').exists()).toBe(true));
       wrapper.getComponent({ name: 'SessionHistory' }).vm.$emit('analytics');
-      await vi.waitFor(() =>
+      await waitForUpdate(() =>
         expect(wrapper.get('main [role="alert"]').text()).toContain('could not be loaded')
       );
       expect(wrapper.get('main [role="alert"] button').text()).toBe('Reload');

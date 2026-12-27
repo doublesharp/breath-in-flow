@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { advanceGuide } from '../timing';
 import { ref, nextTick } from 'vue';
 import BreathingPractice from '@/components/BreathingPractice.vue';
 import {
@@ -1095,7 +1096,7 @@ describe('BreathingPractice with real timer and storage', () => {
 
   it('sums up a finished practice and saves typed notes on the way out', async () => {
     await startRealPractice({ repetitions: 2, targetSets: 2, restBetweenSetsSeconds: 1 });
-    await vi.advanceTimersByTimeAsync(9100);
+    await advanceGuide(9_100);
     expect(summary()).toEqual({ Time: '8s', Breaths: '4', Sets: '2' });
     await typeNotes('Quiet room');
     wrapper!.unmount();
@@ -1107,7 +1108,7 @@ describe('BreathingPractice with real timer and storage', () => {
     localStorage.removeItem(SKIP_CHECK_INS_STORAGE_KEY);
     await startRealPractice({ targetSets: 1 });
     await clickCheckInControl('checkin-skip');
-    await vi.advanceTimersByTimeAsync(2100);
+    await advanceGuide(2_100);
     expect(document.body.querySelectorAll('textarea')).toHaveLength(1);
     await clickCheckInControl('feeling-score-4');
     await clickCheckInControl('checkin-submit');
@@ -1157,9 +1158,9 @@ describe('BreathingPractice with real timer and storage', () => {
     const preview = () => document.querySelector<HTMLButtonElement>('.preview-button')!;
     await clickBodyButton('Try one breath');
     expect(preview().textContent).toContain('Inhale');
-    await vi.advanceTimersByTimeAsync(3100);
+    await advanceGuide(3_100);
     expect(preview().textContent).toContain('Exhale');
-    await vi.advanceTimersByTimeAsync(4000);
+    await advanceGuide(4_000);
     expect(preview().textContent).toContain('Try one breath');
     await clickBodyButton('Try one breath');
     document.querySelector<HTMLButtonElement>('[aria-label="Increase Inhale (sec)"]')!.click();
@@ -1169,7 +1170,7 @@ describe('BreathingPractice with real timer and storage', () => {
     await clickBodyButton('Try one breath');
     await clickBodyButton('Use these settings');
     speakMock.mockClear();
-    await vi.advanceTimersByTimeAsync(9000);
+    await advanceGuide(9_000);
     expect(speakMock).not.toHaveBeenCalled();
     expect(useStorage().sessions.value).toHaveLength(0);
   });
@@ -1194,7 +1195,7 @@ describe('BreathingPractice with real timer and storage', () => {
     await vi.advanceTimersByTimeAsync(500);
     await clickCheckInControl('session-header-exit');
     expect(vm.timer.isPaused.value).toBe(true);
-    await vi.advanceTimersByTimeAsync(3000);
+    await advanceGuide(3_000);
     expect(persistedSession().status).toBe('IN_PROGRESS');
     expect(persistedSession().sets).toHaveLength(0);
 
@@ -1223,7 +1224,7 @@ describe('BreathingPractice with real timer and storage', () => {
     expect(setMetronomeEnabled).toHaveBeenLastCalledWith(false);
     expect(voice().getAttribute('aria-pressed')).toBe('true');
 
-    await vi.advanceTimersByTimeAsync(4000);
+    await advanceGuide(4_000);
     expect(speakMock).toHaveBeenLastCalledWith('Full Breath Out', expect.any(Object));
     speakMock.mockClear();
     await clickBodyButton('Voice');
@@ -1231,7 +1232,7 @@ describe('BreathingPractice with real timer and storage', () => {
     await clickBodyButton('Pause');
     await clickBodyButton('Resume');
     expect(setMetronomeEnabled).toHaveBeenLastCalledWith(false);
-    await vi.advanceTimersByTimeAsync(4000);
+    await advanceGuide(4_000);
     expect(speakMock).not.toHaveBeenCalled();
 
     await clickBodyButton('Beat');
@@ -1363,7 +1364,7 @@ describe('BreathingPractice with real timer and storage', () => {
       .spyOn(soundService, 'startAmbience')
       .mockReturnValue({ setVolume: vi.fn(), stop });
     const vm = await startRealPractice({ restBetweenSetsSeconds: 0 });
-    await vi.advanceTimersByTimeAsync(2100);
+    await advanceGuide(2_100);
     expect(vm.timer.phase.value).toBe('SET_COMPLETE');
     expect(start).toHaveBeenCalledOnce();
     expect(stop).not.toHaveBeenCalled();
@@ -1445,7 +1446,7 @@ describe('BreathingPractice with real timer and storage', () => {
     ['deleted the session', () => []],
   ])('keeps a typed note on screen when another window %s', async (_change, change) => {
     await startRealPractice({ targetSets: 1 });
-    await vi.advanceTimersByTimeAsync(2000);
+    await advanceGuide(2_000);
     await saveElsewhere(SESSIONS_STORAGE_KEY, change(persistedSession()));
     const stored = localStorage.getItem(SESSIONS_STORAGE_KEY);
 
@@ -1465,9 +1466,9 @@ describe('BreathingPractice with real timer and storage', () => {
 
   it('saves a whole practice even when another window cleared the Journal partway', async () => {
     const vm = await startRealPractice({ targetSets: 2 });
-    await vi.advanceTimersByTimeAsync(2000);
+    await advanceGuide(2_000);
     await saveElsewhere(SESSIONS_STORAGE_KEY, []);
-    await vi.advanceTimersByTimeAsync(3000);
+    await advanceGuide(3_000);
     expect(vm.timer.phase.value).toBe('SESSION_COMPLETE');
     expect(document.body.textContent).toContain('Saved to your Journal');
     expect(persistedSession()).toMatchObject({
@@ -1604,7 +1605,7 @@ describe('BreathingPractice with real timer and storage', () => {
     'freezes a manual finish with %ss rest when completion cannot be saved, then retries',
     async (rest) => {
       const vm = await startRealPractice({ restBetweenSetsSeconds: rest });
-      await vi.advanceTimersByTimeAsync(2000);
+      await advanceGuide(2_000);
       expect(vm.timer.phase.value).toBe(rest ? 'SET_REST' : 'SET_COMPLETE');
       expect(persistedSession().sets).toHaveLength(1);
       const write = rejectSessionWrites((session) => session.status === 'COMPLETED');
@@ -1617,7 +1618,7 @@ describe('BreathingPractice with real timer and storage', () => {
       const cues = speakMock.mock.calls.length;
 
       // Nothing starts again while the problem is on screen.
-      await vi.advanceTimersByTimeAsync(11000);
+      await advanceGuide(11_000);
       expect(vm.timer.currentSet.value).toBe(1);
       expect(vm.timer.phase.value).toBe('SESSION_COMPLETE');
       expect(soundService.playClick).toHaveBeenCalledTimes(clicks);
@@ -1649,7 +1650,7 @@ describe('BreathingPractice with real timer and storage', () => {
   it('offers a way out when a finished session cannot be saved', async () => {
     const vm = await startRealPractice({ targetSets: 1 });
     const write = rejectSessionWrites((session) => session.status === 'COMPLETED');
-    await vi.advanceTimersByTimeAsync(2000);
+    await advanceGuide(2_000);
     expect(vm.timer.phase.value).toBe('SESSION_COMPLETE');
     await clickBodyButton('OK');
     await clickBodyButton('Try saving again');
@@ -1680,7 +1681,7 @@ describe('BreathingPractice with real timer and storage', () => {
     expect(vm.timer.isPaused.value).toBe(true);
     await clickBodyButton('Resume');
 
-    await vi.advanceTimersByTimeAsync(2000);
+    await advanceGuide(2_000);
     expect(vm.timer.phase.value).toBe('SESSION_COMPLETE');
     const saved = persistedSession();
     expect(saved.sets).toHaveLength(1);
@@ -1697,7 +1698,7 @@ describe('BreathingPractice with real timer and storage', () => {
 
   it('saves the latest partial progress when cancellation is retried after continuing', async () => {
     const vm = await startRealPractice({ repetitions: 3, targetSets: 1 });
-    await vi.advanceTimersByTimeAsync(2000);
+    await advanceGuide(2_000);
     const write = rejectSessionWrites((session) => session.status === 'CANCELLED');
     await clickCheckInControl('session-header-exit');
     await clickBodyButton('Save and finish');
@@ -1705,7 +1706,7 @@ describe('BreathingPractice with real timer and storage', () => {
     await clickBodyButton('OK');
     await clickBodyButton('Resume');
 
-    await vi.advanceTimersByTimeAsync(2000);
+    await advanceGuide(2_000);
     write.mockRestore();
     await clickCheckInControl('session-header-exit');
     await clickBodyButton('Save and finish');
@@ -1723,7 +1724,7 @@ describe('BreathingPractice with real timer and storage', () => {
 
   it('retains a completed replacement when saving over partial progress also fails', async () => {
     const vm = await startRealPractice({ repetitions: 2, targetSets: 1 });
-    await vi.advanceTimersByTimeAsync(2000);
+    await advanceGuide(2_000);
     const cancelWrite = rejectSessionWrites((session) => session.status === 'CANCELLED');
     await clickCheckInControl('session-header-exit');
     await clickBodyButton('Save and finish');
@@ -1734,7 +1735,7 @@ describe('BreathingPractice with real timer and storage', () => {
     );
     await clickBodyButton('Resume');
 
-    await vi.advanceTimersByTimeAsync(2000);
+    await advanceGuide(2_000);
     expect(vm.timer.phase.value).toBe('SESSION_COMPLETE');
     expect(vm.currentSession).not.toBeNull();
     expect(persistedSession()).toMatchObject({
@@ -1807,7 +1808,7 @@ describe('BreathingPractice with real timer and storage', () => {
       secondExtendedHoldMode: 'TIMED',
       secondExtendedHoldDuration: 1,
     });
-    await vi.advanceTimersByTimeAsync(3000);
+    await advanceGuide(3_000);
     expect(vm.timer.phase.value).toBe('INHALE');
     const write = rejectSessionWrites((session) => session.status === 'CANCELLED');
     await clickCheckInControl('session-header-exit');
@@ -1818,7 +1819,7 @@ describe('BreathingPractice with real timer and storage', () => {
     await clickBodyButton('OK');
     await clickBodyButton('Resume');
 
-    await vi.advanceTimersByTimeAsync(2000);
+    await advanceGuide(2_000);
     expect(vm.timer.phase.value).toBe('SESSION_COMPLETE');
     expect(persistedSession().sets[0].extendedHolds).toHaveLength(2);
     expect(vm.currentSession?.sets[0].extendedHolds).toHaveLength(2);

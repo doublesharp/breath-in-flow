@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { advanceGuide } from '../timing';
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import ResonanceAssessment, {
   buildAssessmentTrials,
@@ -316,8 +317,7 @@ describe('ResonanceAssessment', () => {
     expect(wrapper.text().replace(/\s+/g, ' ')).toContain('5.5 breaths/min · 4.4s in · 6.5s out');
     expect(timeLeft(wrapper).text()).toBe('1:06 left');
 
-    await vi.advanceTimersByTimeAsync(67_000);
-    await flushPromises();
+    await advanceGuide(67_000);
     expect(phaseHeading(wrapper).text()).toBe('Trial 1 of 5');
   });
 
@@ -477,8 +477,7 @@ describe('ResonanceAssessment', () => {
     await wrapper.find('[data-testid="start-btn"]').trigger('click');
     await flushPromises();
 
-    await vi.advanceTimersByTimeAsync(125_000);
-    await flushPromises();
+    await advanceGuide(125_000);
     expect(ppgService.start).toHaveBeenCalledOnce();
     expect(lastLifecycleOptions).toBeDefined();
 
@@ -496,14 +495,12 @@ describe('ResonanceAssessment', () => {
     const wrapper = mount(ResonanceAssessment);
     await wrapper.find('[data-testid="start-btn"]').trigger('click');
     await flushPromises();
-    await vi.advanceTimersByTimeAsync(125_000);
-    await flushPromises();
+    await advanceGuide(125_000);
     expect(ppgService.start).toHaveBeenCalledOnce();
 
     const afterSleep = performance.now() + 3_600_000;
     vi.spyOn(performance, 'now').mockImplementation(() => afterSleep);
-    await vi.advanceTimersByTimeAsync(100);
-    await flushPromises();
+    await advanceGuide(100);
 
     expect(ppgService.stop).toHaveBeenCalledOnce();
     expect(saveAssessment).not.toHaveBeenCalled();
@@ -521,7 +518,7 @@ describe('ResonanceAssessment', () => {
     const wrapper = mount(ResonanceAssessment);
     await wrapper.find('[data-testid="start-btn"]').trigger('click');
     await flushPromises();
-    await vi.advanceTimersByTimeAsync(125_000);
+    await advanceGuide(125_000);
 
     expect(ppgService.start).toHaveBeenCalledOnce();
     await lastLifecycleOptions?.onInactive();
@@ -734,7 +731,7 @@ describe('ResonanceAssessment', () => {
     await flushPromises();
     if (when === 'finds no pulse') {
       expect(wrapper.text()).toContain('Keep your fingertip over the rear camera');
-      await vi.advanceTimersByTimeAsync(10_000);
+      await advanceGuide(10_000);
     }
     if (when === 'stops partway') {
       const { onError } = vi.mocked(ppgService.start).mock.calls.at(-1)![0] as PPGCallbacks;
@@ -748,9 +745,9 @@ describe('ResonanceAssessment', () => {
     expect(wrapper.text()).not.toContain('Keep your fingertip over the rear camera');
     expect(buttonNamed(wrapper, 'Pause')).toBeDefined();
 
-    await vi.advanceTimersByTimeAsync((when === 'finds no pulse' ? 110 : 120) * 1_000 - 500);
+    await advanceGuide((when === 'finds no pulse' ? 110 : 120) * 1_000 - 500);
     expect(state.phase).toBe('TRIAL_BREATHING');
-    await vi.advanceTimersByTimeAsync(1_000);
+    await advanceGuide(1_000);
     expect(state.phase).toBe('TRIAL_REST');
     expect(wrapper.text()).toContain('That trial did not produce enough clean beats');
 
@@ -815,7 +812,7 @@ describe('ResonanceAssessment', () => {
       let sawFinishingState = false;
       while (elapsedSeconds < 132 && state.phase === 'TRIAL_BREATHING') {
         elapsedSeconds += 1;
-        await vi.advanceTimersByTimeAsync(1_000);
+        await advanceGuide(1_000);
         if (state.phase !== 'TRIAL_BREATHING') break;
         const interval =
           1_000 + Math.sin(phaseOffset + 2 * Math.PI * (rate / 60) * (beatTimestamp / 1_000)) * 45;
@@ -852,7 +849,7 @@ describe('ResonanceAssessment', () => {
   it('times the plotted beats from the first paced breath, so inhales are shaded where they happened', async () => {
     const wrapper = mount(ResonanceAssessment);
     const state = stateOf(wrapper);
-    await vi.advanceTimersByTimeAsync(3_000);
+    await advanceGuide(3_000);
     await state.startTrial(1);
     const pacingStartedAt = performance.now();
     const callbacks = vi.mocked(ppgService.start).mock.calls.at(-1)![0] as {
@@ -870,7 +867,7 @@ describe('ResonanceAssessment', () => {
         quality: 0.9,
         provenance: { source: 'ppg', method: 'peak-detected' },
       });
-      await vi.advanceTimersByTimeAsync(1_000);
+      await advanceGuide(1_000);
     }
     const analysis = state.trialAnalyses[1]!;
     await showPhase(wrapper, 'SCORING');
@@ -927,14 +924,6 @@ describe('ResonanceAssessment', () => {
   });
 
   it('advances a manual assessment through warmup, trial, rest, and the next trial', async () => {
-    // This test observes phase transitions, not every animation frame. Render
-    // once per virtual second while still executing every 100 ms timer tick.
-    const advanceSeconds = async (seconds: number) => {
-      for (let second = 0; second < seconds; second++) {
-        vi.advanceTimersByTime(1_000);
-        await flushPromises();
-      }
-    };
     const wrapper = mount(ResonanceAssessment);
     await chooseSensor(wrapper, 'none');
     await wrapper.get('[data-testid="start-btn"]').trigger('click');
@@ -943,17 +932,14 @@ describe('ResonanceAssessment', () => {
     expect(phaseHeading(wrapper).text()).toBe('Warm-up');
     expect(requestSensorPermissions).not.toHaveBeenCalled();
 
-    await advanceSeconds(130);
-    await flushPromises();
+    await advanceGuide(130_000);
     expect(wrapper.text()).toContain('Trial 1 of 5');
     expect(wrapper.find('[data-testid="breathing-visualizer"]').exists()).toBe(true);
 
-    await advanceSeconds(140);
-    await flushPromises();
+    await advanceGuide(140_000);
     expect(wrapper.text()).toContain('Rest quietly');
 
-    await advanceSeconds(121);
-    await flushPromises();
+    await advanceGuide(121_000);
     expect(wrapper.text()).toContain('Trial 2 of 5');
   });
 

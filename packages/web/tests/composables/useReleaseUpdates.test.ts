@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { waitForUpdate } from '../timing';
 import {
   clearUpdateSettings,
   downloadsUrl,
@@ -38,7 +39,7 @@ describe('GitHub updates', () => {
   it('throttles automatic checks, remembers a dismissal and announces a different update', async () => {
     getRelease.mockResolvedValue(release('v1.1.0'));
     updates.setEnabled(true);
-    await vi.waitFor(() => expect(updates.showNotice.value).toBe(true));
+    await waitForUpdate(() => expect(updates.showNotice.value).toBe(true));
     updates.dismiss();
     await updates.check(true);
     expect(getRelease).toHaveBeenCalledTimes(1);
@@ -85,7 +86,7 @@ describe('GitHub updates', () => {
     try {
       getRelease.mockResolvedValueOnce(release('v0.1.0'));
       expect(updates.setEnabled(true)).toBe(true);
-      await vi.waitFor(() => expect(updates.checking.value).toBe(false));
+      await waitForUpdate(() => expect(updates.checking.value).toBe(false));
       expect(getRelease).toHaveBeenCalledTimes(1);
 
       await updates.check(true);
@@ -117,7 +118,7 @@ describe('GitHub updates', () => {
     try {
       getRelease.mockResolvedValueOnce(release('v0.1.0'));
       updates.setEnabled(true);
-      await vi.waitFor(() => expect(updates.checking.value).toBe(false));
+      await waitForUpdate(() => expect(updates.checking.value).toBe(false));
       expect(getRelease).toHaveBeenCalledTimes(1);
 
       vi.setSystemTime(Date.now() + 86_400_001);
@@ -158,7 +159,7 @@ describe('GitHub updates', () => {
 
     getRelease.mockResolvedValueOnce(release('v0.1.0'));
     expect(updates.setEnabled(true)).toBe(true);
-    await vi.waitFor(() => expect(updates.checking.value).toBe(false));
+    await waitForUpdate(() => expect(updates.checking.value).toBe(false));
     expect(updates.enabled.value).toBe(true);
 
     const remove = vi.spyOn(localStorage, 'removeItem').mockImplementation(() => {

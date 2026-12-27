@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { waitForUpdate } from '../timing';
 
 // Mock Capacitor and Torch plugin before importing service
 vi.mock('@capacitor/core', () => ({
@@ -267,7 +268,7 @@ describe('ppgService', () => {
       const ownerCallbacks = { onRawSignal: vi.fn() };
 
       const pending = ppgService.start({ callbacks: ownerCallbacks, torchEnabled: false });
-      await vi.waitFor(() => expect(play).toHaveBeenCalledOnce());
+      await waitForUpdate(() => expect(play).toHaveBeenCalledOnce());
       ppgService.stop();
 
       expect(track.stop).toHaveBeenCalledOnce();
@@ -307,7 +308,7 @@ describe('ppgService', () => {
           stop: () => ppgService.stop(),
         },
       });
-      await vi.waitFor(() => expect(play).toHaveBeenCalledOnce());
+      await waitForUpdate(() => expect(play).toHaveBeenCalledOnce());
 
       session.interrupt('App backgrounded during camera startup.');
 
@@ -365,7 +366,7 @@ describe('ppgService', () => {
       const newCallbacks = { onRawSignal: vi.fn() };
 
       const oldPending = ppgService.start({ callbacks: oldCallbacks, torchEnabled: false });
-      await vi.waitFor(() => expect(oldVideo.play).toHaveBeenCalledOnce());
+      await waitForUpdate(() => expect(oldVideo.play).toHaveBeenCalledOnce());
       ppgService.stop();
       const retry = ppgService.start({ callbacks: newCallbacks, torchEnabled: false });
       const retryOwnsANewGeneration = retry !== oldPending;
@@ -420,7 +421,7 @@ describe('ppgService', () => {
       const ownerCallbacks = { onRawSignal: vi.fn() };
 
       const pending = ppgService.start({ callbacks: ownerCallbacks });
-      await vi.waitFor(() => expect(track.applyConstraints).toHaveBeenCalledOnce());
+      await waitForUpdate(() => expect(track.applyConstraints).toHaveBeenCalledOnce());
       ppgService.stop();
 
       expect(track.stop).toHaveBeenCalledOnce();

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { waitForUpdate } from '../timing';
 
 const nativeMocks = vi.hoisted(() => ({
   isAvailable: vi.fn(),
@@ -124,7 +125,7 @@ describe('PPG native torch lifecycle', () => {
     });
 
     const pending = ppgService.start({ callbacks: ownerCallbacks });
-    await vi.waitFor(() => expect(nativeMocks.enable).toHaveBeenCalledOnce());
+    await waitForUpdate(() => expect(nativeMocks.enable).toHaveBeenCalledOnce());
     ppgService.stop();
 
     expect(nativeMocks.disable).toHaveBeenCalledOnce();
@@ -199,7 +200,7 @@ describe('PPG native torch lifecycle', () => {
     const newCallbacks = { onRawSignal: vi.fn() };
 
     const oldPending = ppgService.start({ callbacks: oldCallbacks });
-    await vi.waitFor(() => expect(nativeMocks.enable).toHaveBeenCalledOnce());
+    await waitForUpdate(() => expect(nativeMocks.enable).toHaveBeenCalledOnce());
     ppgService.stop();
     expect(nativeMocks.disable).toHaveBeenCalledOnce();
 
@@ -218,7 +219,7 @@ describe('PPG native torch lifecycle', () => {
     );
 
     resolveOldDisable();
-    await vi.waitFor(() => expect(nativeMocks.enable).toHaveBeenCalledTimes(3));
+    await waitForUpdate(() => expect(nativeMocks.enable).toHaveBeenCalledTimes(3));
     resolveOldEnable();
     await expect(oldPending).resolves.toMatchObject({ ok: false, reason: 'start-failed' });
 
@@ -291,7 +292,7 @@ describe('PPG native torch lifecycle', () => {
     expect((ppgService as unknown as NativeTorchService).torchEnabled).toBe(true);
 
     resolveOldDisable();
-    await vi.waitFor(() => expect(nativeMocks.enable).toHaveBeenCalledTimes(3));
+    await waitForUpdate(() => expect(nativeMocks.enable).toHaveBeenCalledTimes(3));
 
     expect((ppgService as unknown as NativeTorchService).torchEnabled).toBe(true);
     ppgService.stop();
