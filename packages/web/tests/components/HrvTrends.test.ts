@@ -475,6 +475,22 @@ describe('HrvTrends', () => {
     );
   });
 
+  it('separates average pulse when a reading uses the corrected sensor timing', () => {
+    const measurements = [2, 3, 4].map((algorithmVersion) =>
+      makeMeasurement({
+        id: String(algorithmVersion),
+        daysAgo: 5 - algorithmVersion,
+        algorithmVersion,
+        eligibility: { ...frequencyEligibility, availableMetrics: ['average-pulse'] },
+      })
+    );
+    const wrapper = mount(HrvTrends, { props: { measurements, days: 30 } });
+    expect(wrapper.get('[data-testid="hr-comparable-count"]').text()).toMatch(/^1 /);
+    expect(wrapper.get('[data-testid="algorithm-version-notice"]').text()).toContain(
+      'Average pulse'
+    );
+  });
+
   it('isolates RMSSD and LF share by algorithmVersion while keeping average pulse continuous', () => {
     const measurements = [
       makeMeasurement({
@@ -514,7 +530,7 @@ describe('HrvTrends', () => {
     const notice = wrapper.find('[data-testid="algorithm-version-notice"]');
     expect(notice.exists()).toBe(true);
     expect(notice.text()).toContain('pulse-timing version');
-    expect(notice.text()).toContain('Average pulse rate continues across versions');
+    expect(notice.text()).not.toContain('Average pulse');
   });
 
   it('shows the algorithm version notice only when excluded readings fall within the selected range', async () => {

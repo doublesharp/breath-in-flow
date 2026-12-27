@@ -41,6 +41,7 @@ describe('HrvMetricsDashboard', () => {
       frequencyDomain: { available: false, reason: 'protocol-not-supported' },
       poincare: { available: false, reason: 'protocol-not-supported' },
     });
+    expect(wrapper.get('[data-label="SDNN"]').text()).toContain('Short recording');
     expect(wrapper.get('[data-testid="short-protocol-note"]').text()).toContain('Full Analysis');
     expect(wrapper.find('[data-testid="frequency-section"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="poincare-section"]').exists()).toBe(false);

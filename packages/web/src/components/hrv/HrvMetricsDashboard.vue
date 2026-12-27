@@ -18,7 +18,11 @@
           hint: 'Lowest to highest',
           value: `${Math.round(time.minHR)}–${Math.round(time.maxHR)} BPM`,
         },
-        { label: 'SDNN', hint: 'Spread of all intervals', value: `${time.sdnn.toFixed(1)} ms` },
+        {
+          label: 'SDNN',
+          hint: isShortRecording ? 'Short recording · Spread of all intervals' : 'Spread of all intervals',
+          value: `${time.sdnn.toFixed(1)} ms`,
+        },
         { label: 'pNN50', hint: 'Beats that shifted more than 50 ms', value: `${time.pnn50.toFixed(1)}%` },
         { label: 'Mean interval', hint: 'Time between beats', value: `${Math.round(time.meanRR)} ms` },
       ]"
@@ -68,7 +72,7 @@
             Each dot compares one interval with the next. Dots farther from the dashed line changed more from beat to
             beat.
           </p>
-          <PoincarePlot class="mt-4" :rr-intervals="analysis.raw.rrIntervals" />
+          <PoincarePlot class="mt-4" :points="analysis.poincare.value.points" />
         </template>
         <p v-else class="chart-summary" role="status">
           {{ poincareUnavailableMessage(analysis.poincare.reason) }}
@@ -80,12 +84,17 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { FrequencyDomainUnavailableReason, HRVAnalysis, PoincareUnavailableReason } from '@breath-in-flow/shared';
+import type {
+  FrequencyDomainUnavailableReason,
+  HRVAnalysis,
+  MeasurementEligibility,
+  PoincareUnavailableReason,
+} from '@breath-in-flow/shared';
 import FrequencySpectrum from './FrequencySpectrum.vue';
 import MetricRows from './MetricRows.vue';
 import PoincarePlot from './PoincarePlot.vue';
 
-const props = defineProps<{ analysis: HRVAnalysis }>();
+const props = defineProps<{ analysis: HRVAnalysis; eligibility?: MeasurementEligibility | null }>();
 
 const time = computed(() => props.analysis.timeDomain);
 
@@ -95,6 +104,13 @@ const isShortProtocol = computed(
     !props.analysis.frequencyDomain.available &&
     props.analysis.frequencyDomain.reason === 'protocol-not-supported' &&
     !props.analysis.poincare.available
+);
+
+const isShortRecording = computed(
+  () =>
+    props.eligibility?.warnings.includes('short-recording-sdnn') ||
+    props.eligibility?.availableMetrics.includes('sdnn-short-recording') ||
+    isShortProtocol.value
 );
 
 function frequencyUnavailableMessage(reason: FrequencyDomainUnavailableReason): string {

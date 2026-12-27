@@ -65,8 +65,12 @@ function hasComparableAlgorithmVersion(
   anchor: HrvMeasurement,
   metric: ComparableMetric
 ): boolean {
-  if (metric === 'average-pulse') return true;
-  return getAlgorithmVersion(measurement) === getAlgorithmVersion(anchor);
+  const version = getAlgorithmVersion(measurement);
+  const anchorVersion = getAlgorithmVersion(anchor);
+  // Version 4 changed sensor timing and fusion, affecting pulse as well as variability.
+  return (
+    version === anchorVersion || (metric === 'average-pulse' && version < 4 && anchorVersion < 4)
+  );
 }
 
 function matchesAnchorCohort(
@@ -123,7 +127,6 @@ export function hasDifferentAlgorithmVersionMeasurements(
   metric: ComparableMetric,
   type?: HrvMeasurement['type']
 ): boolean {
-  if (metric === 'average-pulse') return false;
   const anchor = getLatestEligibleAnchor(measurements, metric, type);
   if (!anchor) return false;
   return measurements.some(

@@ -42,7 +42,13 @@ const windowStart = computed(() =>
   latest.value ? Math.max(props.hrData[0].time, latest.value.time - props.duration) : 0
 );
 // One beat before the window lets the line enter from the edge instead of starting inside it.
-const visible = computed(() => props.hrData.filter((point) => point.time >= windowStart.value - 2));
+const visible = computed(() => {
+  const points = props.hrData;
+  const cutoff = windowStart.value - 2;
+  let start = points.length;
+  while (start > 0 && points[start - 1].time >= cutoff) start--;
+  return points.slice(start);
+});
 const isWeak = (point: HrDataPoint) => point.quality < 0.4;
 
 function draw() {

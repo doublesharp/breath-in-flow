@@ -38,6 +38,23 @@ describe('HrTachogram', () => {
     expect(wrapper.get('[data-testid="current-pulse"]').text()).toBe('62 BPM');
   });
 
+  it('skips old points when drawing a long recording', async () => {
+    const points = beats(3_600);
+    const seen = vi.fn();
+    Object.defineProperty(points[1200], 'time', {
+      get: () => {
+        seen();
+        return 1300;
+      },
+    });
+    const wrapper = mount(HrTachogram, { props: { hrData: points, duration: 60 } });
+    drawFrame();
+    seen.mockClear();
+    await wrapper.setProps({ duration: 30 });
+    drawFrame();
+    expect(seen).not.toHaveBeenCalled();
+  });
+
   it('dots the line where the signal was weak and explains why', async () => {
     const wrapper = mount(HrTachogram, { props: { hrData: beats(5) } });
     const ctx = wrapper.get('canvas').element.getContext('2d')!;

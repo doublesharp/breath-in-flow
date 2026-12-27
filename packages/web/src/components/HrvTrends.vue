@@ -26,9 +26,8 @@
         Compare readings collected with the same protocol, duration, sensor, and conditions.
       </p>
       <p v-if="hasSeparatedAlgorithmVersions" data-testid="algorithm-version-notice">
-        Pulse variability (RMSSD) and frequency trends only compare readings from the same pulse-timing version, so
-        earlier readings are kept separate rather than showing a false change. Average pulse rate continues across
-        versions.
+        Readings with a different pulse-timing version are kept separate when the calculation changes.
+        <span v-if="hasSeparatedPulse">Average pulse trends also start fresh with the new sensor timing.</span>
       </p>
     </div>
 
@@ -132,9 +131,16 @@ const charts = computed(() => {
   ].filter((chart) => chart.points.length > 0);
 });
 
+const shownMeasurements = computed(() =>
+  props.measurements.filter((measurement) => isInRange(measurement.completedAt))
+);
+const hasSeparatedPulse = computed(() =>
+  hasDifferentAlgorithmVersionMeasurements(shownMeasurements.value, 'average-pulse')
+);
 const hasSeparatedAlgorithmVersions = computed(() => {
-  const shown = props.measurements.filter((measurement) => isInRange(measurement.completedAt));
+  const shown = shownMeasurements.value;
   return (
+    hasSeparatedPulse.value ||
     hasDifferentAlgorithmVersionMeasurements(shown, 'rmssd') ||
     hasDifferentAlgorithmVersionMeasurements(shown, 'frequency-domain') ||
     hasDifferentAlgorithmVersionMeasurements(shown, 'rmssd', 'morning-readiness')

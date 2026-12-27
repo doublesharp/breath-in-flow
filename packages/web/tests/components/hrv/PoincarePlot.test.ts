@@ -7,7 +7,15 @@ describe('PoincarePlot', () => {
 
   it('plots each interval against the next on one shared scale', () => {
     vi.mocked(arc).mockClear();
-    const wrapper = mount(PoincarePlot, { props: { rrIntervals: [900, 1_000, 900, 900] } });
+    const wrapper = mount(PoincarePlot, {
+      props: {
+        points: [
+          { previousInterval: 900, nextInterval: 1000 },
+          { previousInterval: 1000, nextInterval: 900 },
+          { previousInterval: 900, nextInterval: 900 },
+        ],
+      },
+    });
 
     const [rising, falling, steady] = vi.mocked(arc).mock.calls;
     expect(arc).toHaveBeenCalledTimes(3);
@@ -23,10 +31,10 @@ describe('PoincarePlot', () => {
 
   it('draws nothing without a pair and redraws at the new size when the window is resized', async () => {
     vi.mocked(fillText).mockClear();
-    const wrapper = mount(PoincarePlot, { props: { rrIntervals: [850] } });
+    const wrapper = mount(PoincarePlot, { props: { points: [] } });
     expect(fillText).not.toHaveBeenCalled();
 
-    await wrapper.setProps({ rrIntervals: [850, 870] });
+    await wrapper.setProps({ points: [{ previousInterval: 850, nextInterval: 870 }] });
     vi.mocked(fillText).mockClear();
     window.dispatchEvent(new Event('resize'));
     await vi.waitFor(() => expect(fillText).toHaveBeenCalled());

@@ -60,6 +60,17 @@ function makeMeasurement(
 }
 
 describe('measurement trends', () => {
+  it('separates corrected pulse timing from prior versions even when the anchor is older', () => {
+    const series = [1, 2, 3, 4, 4].map((algorithmVersion, index) =>
+      makeMeasurement(String(index), '2026-07-0' + (index + 1) + 'T08:00:00Z', { algorithmVersion })
+    );
+    expect(getComparableMeasurements(series, series[2], 'average-pulse')).toEqual(
+      series.slice(0, 3)
+    );
+    expect(getLatestComparableMeasurements(series, 'average-pulse')).toEqual(series.slice(3));
+    expect(hasDifferentAlgorithmVersionMeasurements(series, 'average-pulse')).toBe(true);
+  });
+
   it('returns all eligible comparable records in chronological order', () => {
     const anchor = makeMeasurement('anchor', '2026-07-08T08:00:00Z', {
       analysis: {
