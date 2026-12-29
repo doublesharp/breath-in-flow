@@ -23,7 +23,8 @@ import {
 const props = defineProps<{ spectrum: SpectralPoint[]; lfPeak: number; hfPeak: number }>();
 
 const canvasEl = ref<HTMLCanvasElement | null>(null);
-const formatHz = (frequency: number) => `${frequency.toFixed(2)} Hz`;
+const peakDecimals = computed(() => (props.lfPeak.toFixed(2) === props.hfPeak.toFixed(2) ? 3 : 2));
+const formatHz = (frequency: number) => `${frequency.toFixed(peakDecimals.value)} Hz`;
 const summary = computed(
   () => `Frequency spectrum. The LF peak is at ${formatHz(props.lfPeak)} and the HF peak at ${formatHz(props.hfPeak)}.`
 );
@@ -41,7 +42,7 @@ function draw() {
   const { ctx, width, height } = surface;
   const plot = { left: 16, top: 52, width: width - 32, height: height - 80 };
   const bottom = plot.top + plot.height;
-  const strongest = Math.max(...shown.map((point) => point.power)) || 1;
+  const strongest = shown.reduce((max, { power }) => Math.max(max, power), 0) || 1;
   const x = (frequency: number) => plot.left + (frequency / HIGHEST_FREQUENCY) * plot.width;
   const y = (power: number) => bottom - (power / strongest) * plot.height;
 
@@ -63,18 +64,23 @@ function draw() {
   drawWash(ctx, points, bottom);
   drawLine(ctx, points);
 
-  for (const frequency of [props.lfPeak, props.hfPeak]) {
+  const peaks = [props.lfPeak, props.hfPeak].map((frequency) => {
     const nearest = shown.reduce((best, point) =>
       Math.abs(point.frequency - frequency) < Math.abs(best.frequency - frequency) ? point : best
     );
-    const peak: Point = [x(nearest.frequency), y(nearest.power)];
-    drawDot(ctx, peak);
-    // Nothing rises above a peak, so its label never crosses the line there.
-    drawLabel(ctx, formatHz(frequency), [peak[0], peak[1] - 14], { strong: true });
-  }
+    return { label: formatHz(frequency), x: x(nearest.frequency), y: y(nearest.power) };
+  });
+  // Peaks on either side of the LF/HF boundary can be less than a pixel apart.
+  const gap = peaks[1].x - peaks[0].x;
+  const offset = Math.max(0, (64 - gap) / 2);
+  peaks.forEach((peak, index) => {
+    drawDot(ctx, [peak.x, peak.y]);
+    const labelX = Math.max(28, Math.min(width - 28, peak.x + (index ? offset : -offset)));
+    drawLabel(ctx, peak.label, [labelX, peak.y - 14], { strong: true });
+  });
 }
 
-watch(() => props, draw, { deep: true });
+watch([() => props.spectrum, () => props.lfPeak, () => props.hfPeak], draw);
 onMounted(draw);
 useRedrawOnResize(draw);
 </script>

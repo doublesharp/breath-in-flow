@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ASSESSMENT_TRIALS } from '@breath-in-flow/shared';
-import { ttsService } from '@/services/ttsService';
+
+let ttsService: typeof import('@/services/ttsService').ttsService;
 
 const { nativeGetVoicesMock, nativeSpeakMock, nativeStopMock } = vi.hoisted(() => ({
   nativeGetVoicesMock: vi.fn(),
@@ -70,28 +71,6 @@ const utteranceCtor = vi.fn(function (this: SpeechSynthesisUtterance, text: stri
   (this as SpeechSynthesisUtterance).text = text;
 });
 
-type TtsServiceInternals = {
-  voicesCache: SpeechSynthesisVoice[];
-  nativeVoicesCache: SpeechSynthesisVoice[];
-  nativeVoiceIndexByUri: Map<string, number>;
-  loadingPromise: Promise<SpeechSynthesisVoice[]> | null;
-  hasWebSpeech: boolean;
-  hasNativeTts: boolean;
-  detectionDone: boolean;
-};
-
-function resetServiceState() {
-  const service = ttsService as unknown as TtsServiceInternals;
-  service.voicesCache = [];
-  service.nativeVoicesCache = [];
-  service.nativeVoiceIndexByUri = new Map();
-  service.loadingPromise = null;
-  service.hasWebSpeech = false;
-  service.hasNativeTts = false;
-  service.detectionDone = false;
-  ttsService.voicesReady.value = false;
-}
-
 function installSpeechSynthesis() {
   vi.stubGlobal('speechSynthesis', {
     getVoices: getVoicesMock,
@@ -107,20 +86,11 @@ function installSpeechSynthesis() {
 }
 
 describe('ttsService', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    vi.resetModules();
     vi.resetAllMocks();
-    speakMock.mockReset();
-    cancelMock.mockReset();
-    getVoicesMock.mockReturnValue(mockVoices);
-    utteranceCtor.mockClear();
-    addEventListenerMock.mockReset();
-    removeEventListenerMock.mockReset();
-    nativeGetVoicesMock.mockReset();
-    nativeSpeakMock.mockReset();
-    resetServiceState();
+    ({ ttsService } = await import('@/services/ttsService'));
     installSpeechSynthesis();
-    ttsService.setEnabled(false);
-    ttsService.setVoiceByUri(null);
     audioInstances = [];
     vi.stubGlobal(
       'Audio',
@@ -140,28 +110,35 @@ describe('ttsService', () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
-  it('does not speak when disabled', () => {
-    ttsService.speak('hello');
+  it('does not start clips or synthesize guidance when disabled', async () => {
+    await ttsService.speak('Hold');
+    await ttsService.speak('hello');
+    expect(audioInstances).toHaveLength(0);
+    expect(nativeSpeakMock).not.toHaveBeenCalled();
     expect(speakMock).not.toHaveBeenCalled();
   });
 
   it('speaks using selected voice when enabled', async () => {
     ttsService.setEnabled(true);
     await ttsService.loadVoices();
-    ttsService.setVoiceByUri('voice-en-us');
-    ttsService.speak('hello world');
+    ttsService.setVoiceByUri('voice-es');
+    cancelMock.mockClear();
+    await ttsService.speak('hello world');
 
-    expect(cancelMock).toHaveBeenCalled();
-    expect(speakMock).toHaveBeenCalled();
+    expect(cancelMock).toHaveBeenCalledOnce();
+    expect(cancelMock).toHaveBeenCalledBefore(speakMock);
+    expect(speakMock).toHaveBeenCalledOnce();
     const utterance = speakMock.mock.calls[0][0] as SpeechSynthesisUtterance;
-    expect(utterance.voice?.voiceURI).toBe('voice-en-us');
+    expect(utterance.voice?.voiceURI).toBe('voice-es');
   });
 
-  it('falls back to first available voice when none selected', async () => {
+  it('prefers an English voice for fallback even when it is listed second', async () => {
+    getVoicesMock.mockReturnValue([mockVoices[1], mockVoices[0]]);
     ttsService.setEnabled(true);
     await ttsService.loadVoices();
     ttsService.speak('fallback');
@@ -183,13 +160,16 @@ describe('ttsService', () => {
       'voice-en-us',
       'voice-es',
     ]);
-    expect(ttsService.getVoices()).toEqual(loaded);
+    await expect(ttsService.loadVoices()).resolves.toEqual(loaded);
+    expect(getVoicesMock).toHaveBeenCalledOnce();
   });
 
   it('waits for asynchronously published web voices and removes its listener', async () => {
     vi.useFakeTimers();
     getVoicesMock.mockReturnValue([]);
     const pendingVoices = ttsService.loadVoices();
+    const concurrent = ttsService.loadVoices();
+    expect(addEventListenerMock).toHaveBeenCalledOnce();
     const handler = addEventListenerMock.mock.calls[0]?.[1] as (() => void) | undefined;
     expect(handler).toBeTypeOf('function');
 
@@ -197,8 +177,8 @@ describe('ttsService', () => {
     handler?.();
 
     await expect(pendingVoices).resolves.toEqual([...kokoroVoices, ...mockVoices]);
+    await expect(concurrent).resolves.toEqual([...kokoroVoices, ...mockVoices]);
     expect(removeEventListenerMock).toHaveBeenCalledWith('voiceschanged', handler);
-    expect(ttsService.voicesReady.value).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -213,84 +193,127 @@ describe('ttsService', () => {
     expect(removeEventListenerMock).toHaveBeenCalledWith('voiceschanged', expect.any(Function));
   });
 
-  it('loads and de-duplicates native voices when Web Speech is unavailable', async () => {
-    vi.stubGlobal('speechSynthesis', undefined);
-    vi.stubGlobal('SpeechSynthesisUtterance', undefined);
-    nativeGetVoicesMock.mockResolvedValue({
-      voices: [mockVoices[0], mockVoices[0], mockVoices[1]],
+  describe('native speech', () => {
+    beforeEach(() => {
+      vi.stubGlobal('speechSynthesis', undefined);
+      vi.stubGlobal('SpeechSynthesisUtterance', undefined);
     });
 
-    await expect(ttsService.loadVoices()).resolves.toEqual([...kokoroVoices, ...mockVoices]);
-    expect(ttsService.getVoices()).toEqual([...kokoroVoices, ...mockVoices]);
-    expect(ttsService.hasNativeSupport()).toBe(true);
-  });
+    it('loads and de-duplicates native voices when Web Speech is unavailable', async () => {
+      nativeGetVoicesMock.mockResolvedValue({
+        voices: [mockVoices[0], mockVoices[0], mockVoices[1]],
+      });
 
-  it('reports native voice discovery failure without claiming native support', async () => {
-    vi.stubGlobal('speechSynthesis', undefined);
-    vi.stubGlobal('SpeechSynthesisUtterance', undefined);
-    nativeGetVoicesMock.mockRejectedValue(new Error('native voices unavailable'));
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-
-    await expect(ttsService.loadVoices()).resolves.toEqual(kokoroVoices);
-
-    expect(ttsService.hasNativeSupport()).toBe(false);
-    expect(ttsService.voicesReady.value).toBe(true);
-    expect(warn).toHaveBeenCalledWith(
-      'Native TTS getSupportedVoices failed, falling back to Web Speech:',
-      expect.objectContaining({ message: 'native voices unavailable' })
-    );
-  });
-
-  it('speaks natively with the selected voice index and language', async () => {
-    vi.stubGlobal('speechSynthesis', undefined);
-    vi.stubGlobal('SpeechSynthesisUtterance', undefined);
-    nativeGetVoicesMock.mockResolvedValue({ voices: mockVoices });
-    nativeSpeakMock.mockResolvedValue(undefined);
-    ttsService.setEnabled(true);
-    await ttsService.loadVoices();
-    ttsService.setVoiceByUri('voice-es');
-
-    await ttsService.speak('Respira suavemente', { targetDurationSeconds: 3 });
-
-    expect(ttsService.getSelectedVoiceUri()).toBe('voice-es');
-    expect(nativeSpeakMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        text: 'Respira suavemente',
-        lang: 'es-ES',
-        voice: 1,
-        category: 'ambient',
-      })
-    );
-  });
-
-  it('preserves the native plugin index when duplicate voices are hidden from the picker', async () => {
-    vi.stubGlobal('speechSynthesis', undefined);
-    vi.stubGlobal('SpeechSynthesisUtterance', undefined);
-    nativeGetVoicesMock.mockResolvedValue({
-      voices: [mockVoices[0], mockVoices[0], mockVoices[1]],
+      await expect(ttsService.loadVoices()).resolves.toEqual([...kokoroVoices, ...mockVoices]);
+      expect(ttsService.hasNativeSupport()).toBe(true);
     });
-    nativeSpeakMock.mockResolvedValue(undefined);
-    ttsService.setEnabled(true);
-    await ttsService.loadVoices();
-    ttsService.setVoiceByUri('voice-es');
 
-    await ttsService.speak('Respira');
+    it('drops stale indices and languages on a failed refresh and restores the selected URI on retry', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      nativeGetVoicesMock
+        .mockResolvedValueOnce({ voices: mockVoices })
+        .mockRejectedValueOnce(new Error('native voices unavailable'))
+        .mockResolvedValueOnce({ voices: [mockVoices[1], mockVoices[0]] });
+      ttsService.setEnabled(true);
+      ttsService.setVoiceByUri('voice-es');
+      await ttsService.loadVoices();
+      await expect(ttsService.loadVoices()).resolves.toEqual(kokoroVoices);
+      expect(ttsService.hasNativeSupport()).toBe(false);
+      expect(warn).toHaveBeenCalledOnce();
+      await ttsService.speak('Test');
+      expect(nativeSpeakMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ voice: undefined, lang: navigator.language })
+      );
 
-    expect(nativeSpeakMock).toHaveBeenCalledWith(expect.objectContaining({ voice: 2 }));
-  });
+      await ttsService.loadVoices();
+      await ttsService.speak('Respira');
+      expect(nativeSpeakMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ voice: 0, lang: 'es-ES' })
+      );
+    });
 
-  it('contains native playback failures and leaves the exercise running', async () => {
-    vi.stubGlobal('speechSynthesis', undefined);
-    vi.stubGlobal('SpeechSynthesisUtterance', undefined);
-    nativeSpeakMock.mockRejectedValue(new Error('speaker unavailable'));
-    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    ttsService.setEnabled(true);
-
-    await expect(ttsService.speak('Continue breathing')).resolves.toBeUndefined();
-    expect(error).toHaveBeenCalledWith(
-      'Native TTS failed',
-      expect.objectContaining({ message: 'speaker unavailable' })
+    it.each([
+      ['device', 999, 2],
+      ['device', 1000, 1],
+      ['clip fallback', 999, 2],
+      ['clip fallback', 1100, 1],
+    ] as const)(
+      'checks the original deadline for a %s cue after %i ms of native cancellation',
+      async (path, elapsed, calls) => {
+        vi.useFakeTimers();
+        ttsService.setEnabled(true);
+        let finishSpeaking!: () => void;
+        let finishStopping!: () => void;
+        nativeSpeakMock.mockReturnValueOnce(
+          new Promise<void>((resolve) => {
+            finishSpeaking = resolve;
+          })
+        );
+        nativeStopMock.mockReturnValueOnce(
+          new Promise<void>((resolve) => {
+            finishStopping = resolve;
+          })
+        );
+        const first = ttsService.speak('Previous cue');
+        const next = ttsService.speak(path === 'device' ? 'Next cue' : 'Hold', {
+          targetDurationSeconds: 1,
+        });
+        await vi.advanceTimersByTimeAsync(200);
+        if (path === 'clip fallback') audioInstances[0].onerror!();
+        expect(nativeStopMock).toHaveBeenCalledOnce();
+        expect(nativeSpeakMock).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(elapsed - 200);
+        finishStopping();
+        finishSpeaking();
+        await Promise.all([first, next]);
+        expect(nativeSpeakMock).toHaveBeenCalledTimes(calls);
+      }
     );
+
+    it('speaks natively with the selected voice index and language', async () => {
+      nativeGetVoicesMock.mockResolvedValue({ voices: mockVoices });
+      nativeSpeakMock.mockResolvedValue(undefined);
+      ttsService.setEnabled(true);
+      await ttsService.loadVoices();
+      ttsService.setVoiceByUri('voice-es');
+
+      await ttsService.speak('Respira suavemente', { targetDurationSeconds: 3 });
+
+      expect(nativeSpeakMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: 'Respira suavemente',
+          lang: 'es-ES',
+          voice: 1,
+          category: 'ambient',
+        })
+      );
+    });
+
+    it('preserves the native plugin index when duplicate voices are hidden from the picker', async () => {
+      nativeGetVoicesMock.mockResolvedValue({
+        voices: [mockVoices[0], mockVoices[0], mockVoices[1]],
+      });
+      nativeSpeakMock.mockResolvedValue(undefined);
+      ttsService.setEnabled(true);
+      await ttsService.loadVoices();
+      ttsService.setVoiceByUri('voice-es');
+
+      await ttsService.speak('Respira');
+
+      expect(nativeSpeakMock).toHaveBeenCalledWith(expect.objectContaining({ voice: 2 }));
+    });
+
+    it('contains native playback failures and leaves the exercise running', async () => {
+      nativeSpeakMock.mockRejectedValue(new Error('speaker unavailable'));
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      ttsService.setEnabled(true);
+
+      await expect(ttsService.speak('Continue breathing')).resolves.toBeUndefined();
+      expect(error).toHaveBeenCalledWith(
+        'Native TTS failed',
+        expect.objectContaining({ message: 'speaker unavailable' })
+      );
+    });
   });
 
   it('does not enqueue empty guidance text', async () => {

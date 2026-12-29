@@ -24,6 +24,7 @@ export class BreathingTimer {
   private pausedPhase: BreathingPhase | null = null;
   private phaseStartTime = 0;
   private pausedElapsedMs = 0;
+  private pendingTransition?: (startedAt: number) => void;
 
   constructor(config: BreathingConfig, callbacks: BreathingTimerCallbacks = {}) {
     this.config = BreathingConfigSchema.parse(config);
@@ -44,9 +45,6 @@ export class BreathingTimer {
 
     this.state = {
       ...INITIAL_TIMER_STATE,
-      phase: 'INHALE',
-      currentTime: this.config.inhaleTime,
-      totalPhaseTime: this.config.inhaleTime,
       currentRepetition: 1,
       currentSet: 1,
       isRunning: true,
@@ -77,6 +75,13 @@ export class BreathingTimer {
     this.state.phase = this.pausedPhase;
     this.pausedPhase = null;
     this.phaseStartTime = performance.now() - this.pausedElapsedMs;
+    if (this.pendingTransition) {
+      const advance = this.pendingTransition;
+      this.pendingTransition = undefined;
+      advance(performance.now());
+      this.startInterval();
+      return;
+    }
     if (this.hasActivePhase()) this.startInterval();
     this.callbacks.onPhaseChange?.(this.state.phase, this.state);
   }
@@ -85,6 +90,7 @@ export class BreathingTimer {
     this.stopInterval();
     this.state = { ...INITIAL_TIMER_STATE };
     this.pausedPhase = null;
+    this.pendingTransition = undefined;
     this.phaseStartTime = 0;
     this.pausedElapsedMs = 0;
     this.callbacks.onPhaseChange?.('IDLE', this.state);
@@ -92,25 +98,15 @@ export class BreathingTimer {
 
   // For tolerance mode - user indicates they can't hold anymore
   endExtendedHold(): void {
-    if (
-      this.state.phase !== 'EXTENDED_INHALE_HOLD' &&
-      this.state.phase !== 'EXTENDED_EXHALE_HOLD'
-    ) {
-      return;
-    }
-
-    this.updateTime(performance.now());
-    const holdType = this.state.phase === 'EXTENDED_INHALE_HOLD' ? 'INHALE' : 'EXHALE';
-    const duration = this.state.extendedHoldElapsed;
-
-    this.callbacks.onExtendedHoldEnd?.(duration, holdType, this.state);
-
-    this.handlePostExtendedHold();
+    if (this.pendingTransition || !this.isExtendedHoldPhase()) return;
+    const now = performance.now();
+    this.updateTime(now);
+    this.finishExtendedHold(now);
   }
 
   // Skip to next phase (useful for testing or user control)
   skipPhase(): void {
-    if (!this.state.isRunning || this.state.isPaused) return;
+    if (this.pendingTransition || !this.state.isRunning || this.state.isPaused) return;
     if (this.isExtendedHoldPhase()) {
       this.endExtendedHold();
       return;
@@ -219,46 +215,49 @@ export class BreathingTimer {
 
       case 'EXTENDED_INHALE_HOLD':
       case 'EXTENDED_EXHALE_HOLD':
-        // Timed mode complete
-        const holdType = phase === 'EXTENDED_INHALE_HOLD' ? 'INHALE' : 'EXHALE';
-        this.callbacks.onExtendedHoldEnd?.(this.state.extendedHoldElapsed, holdType, this.state);
-        this.handlePostExtendedHold(startedAt);
-        break;
-
-      case 'SET_COMPLETE':
-        // Wait for user to start next set or auto-continue
+        this.finishExtendedHold(startedAt);
         break;
 
       case 'SET_REST':
         this.startNextSet(startedAt);
         break;
-
-      default:
-        break;
     }
   }
 
+  // Reserve the transition before notifying so a nested skip cannot report the
+  // same completion twice. Stop clears it and resume consumes a paused one.
+  private notifyCompletion(
+    startedAt: number,
+    notify: (session: TimerState) => void,
+    advance: (startedAt: number) => void
+  ): void {
+    this.pendingTransition = advance;
+    try {
+      notify(this.state);
+    } catch (error) {
+      if (this.pendingTransition === advance) this.pendingTransition = undefined;
+      throw error;
+    }
+    if (this.pendingTransition !== advance || this.state.isPaused) return;
+    this.pendingTransition = undefined;
+    advance(startedAt);
+  }
+
   private handleRepetitionEnd(startedAt: number): void {
-    this.callbacks.onRepetitionComplete?.(this.state.currentRepetition, this.state);
+    this.notifyCompletion(
+      startedAt,
+      (state) => this.callbacks.onRepetitionComplete?.(state.currentRepetition, state),
+      (at) => {
+        if (this.state.currentRepetition >= this.config.repetitions) {
+          if (this.config.extendedHoldEnabled) this.startExtendedHold(at);
+          else this.completeSet(at);
+          return;
+        }
 
-    // Check if we need to do extended hold
-    if (
-      this.config.extendedHoldEnabled &&
-      this.state.currentRepetition >= this.config.repetitions
-    ) {
-      this.startExtendedHold(startedAt);
-      return;
-    }
-
-    // Check if we've completed all repetitions
-    if (this.state.currentRepetition >= this.config.repetitions) {
-      this.completeSet(startedAt);
-      return;
-    }
-
-    // Start next repetition
-    this.state.currentRepetition++;
-    this.setPhase('INHALE', this.config.inhaleTime, startedAt);
+        this.state.currentRepetition++;
+        this.setPhase('INHALE', this.config.inhaleTime, at);
+      }
+    );
   }
 
   private startExtendedHold(startedAt: number): void {
@@ -279,16 +278,24 @@ export class BreathingTimer {
       this.setPhase('INHALE', this.config.inhaleTime, startedAt);
       return;
     }
-    this.setPhase(
-      holdType === 'INHALE' ? 'EXTENDED_INHALE_HOLD' : 'EXTENDED_EXHALE_HOLD',
-      mode === 'TIMED' ? duration : 0,
-      startedAt
-    );
-    this.callbacks.onExtendedHoldStart?.(holdType, this.state);
+    const phase = holdType === 'INHALE' ? 'EXTENDED_INHALE_HOLD' : 'EXTENDED_EXHALE_HOLD';
+    const session = this.state;
+    this.setPhase(phase, mode === 'TIMED' ? duration : 0, startedAt);
+    if (this.state === session && session.phase === phase) {
+      this.callbacks.onExtendedHoldStart?.(holdType, session);
+    }
   }
 
-  private handlePostExtendedHold(startedAt = performance.now()): void {
-    // Check if we need a second extended hold
+  private finishExtendedHold(startedAt: number): void {
+    const holdType = this.state.phase === 'EXTENDED_INHALE_HOLD' ? 'INHALE' : 'EXHALE';
+    this.notifyCompletion(
+      startedAt,
+      (state) => this.callbacks.onExtendedHoldEnd?.(state.extendedHoldElapsed, holdType, state),
+      (at) => this.handlePostExtendedHold(at)
+    );
+  }
+
+  private handlePostExtendedHold(startedAt: number): void {
     if (this.state.isFirstExtendedHold && this.config.secondExtendedHoldEnabled) {
       this.state.isFirstExtendedHold = false;
 
@@ -308,9 +315,14 @@ export class BreathingTimer {
   }
 
   private completeSet(startedAt: number): void {
-    this.callbacks.onSetComplete?.(this.state.currentSet, this.state);
+    this.notifyCompletion(
+      startedAt,
+      (state) => this.callbacks.onSetComplete?.(state.currentSet, state),
+      (at) => this.handlePostSet(at)
+    );
+  }
 
-    // Check if session is complete
+  private handlePostSet(startedAt: number): void {
     if (this.config.targetSets > 0 && this.state.currentSet >= this.config.targetSets) {
       this.completeSession(startedAt);
       return;
@@ -319,8 +331,8 @@ export class BreathingTimer {
     if (this.config.restBetweenSetsSeconds > 0) {
       this.setPhase('SET_REST', this.config.restBetweenSetsSeconds, startedAt);
     } else {
-      this.setPhase('SET_COMPLETE', 0, startedAt);
       this.stopInterval();
+      this.setPhase('SET_COMPLETE', 0, startedAt);
     }
   }
 
@@ -336,9 +348,10 @@ export class BreathingTimer {
 
   private completeSession(startedAt: number): void {
     this.stopInterval();
-    this.state.isRunning = false;
+    const session = this.state;
+    session.isRunning = false;
     this.setPhase('SESSION_COMPLETE', 0, startedAt);
-    this.callbacks.onSessionComplete?.(this.state);
+    if (this.state === session) this.callbacks.onSessionComplete?.(session);
   }
 
   private setPhase(phase: BreathingPhase, duration: number, startedAt = performance.now()): void {
@@ -353,8 +366,6 @@ export class BreathingTimer {
     this.stopInterval();
   }
 }
-
-// Utility functions
 
 /** Shows a countdown, which reaches zero only when the time is up. */
 export function formatTime(seconds: number): string {

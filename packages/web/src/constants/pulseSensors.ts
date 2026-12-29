@@ -19,7 +19,7 @@ const phoneSensors: PulseSensorOption[] = [
     reminder: 'Keep your fingertip over the rear camera and stay still.',
     steps: [
       'Rest a fingertip over the rear camera lens.',
-      'The flash turns on to light your finger. It can feel warm.',
+      'If you use the flash, your finger may feel warm.',
       'Press lightly, without squeezing, and relax your hand.',
       'Stay still until the timer ends.',
     ],
@@ -43,7 +43,7 @@ const phoneSensors: PulseSensorOption[] = [
     steps: [
       'Lie back and place the phone screen-down on your chest.',
       'Rest a fingertip over the rear camera lens.',
-      'The flash turns on to light your finger. It can feel warm.',
+      'If you use the flash, your finger may feel warm.',
       'Breathe normally and stay still until the timer ends.',
     ],
   },
@@ -80,4 +80,23 @@ export const getPulseSensors = (): PulseSensorOption[] =>
 export function oneSensorNotice(missing: ('ppg' | 'scg')[]): string {
   const working = missing.includes('scg') ? 'the camera' : 'the chest sensor';
   return `One sensor is unavailable. Continuing with ${working} only.`;
+}
+
+/** Resolves the active sensor mode when dual sensing degrades to a single working source. */
+export function resolveEffectiveSensor<T extends PulseSensor | 'none'>(
+  selected: T,
+  degradedSources: readonly ('ppg' | 'scg')[]
+): T extends 'dual' ? PulseSensor : T;
+export function resolveEffectiveSensor(
+  selected: PulseSensor | 'none',
+  degradedSources: readonly ('ppg' | 'scg')[]
+): PulseSensor | 'none' {
+  if (selected !== 'dual') return selected;
+  if (degradedSources.includes('ppg') && !degradedSources.includes('scg')) {
+    return 'accelerometer';
+  }
+  if (degradedSources.includes('scg') && !degradedSources.includes('ppg')) {
+    return 'camera';
+  }
+  return selected;
 }

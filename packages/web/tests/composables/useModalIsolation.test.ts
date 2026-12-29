@@ -14,6 +14,7 @@ const Harness = defineComponent({
   setup() {
     const open = ref(false);
     const escapeSafe = ref(true);
+    const busy = ref(false);
     const showActions = ref(true);
     const phase = ref<'first' | 'second'>('first');
     const dialogRef = ref<HTMLElement | null>(null);
@@ -31,14 +32,14 @@ const Harness = defineComponent({
       canEscape: () => escapeSafe.value,
     });
 
-    return { open, escapeSafe, showActions, phase, dialogRef, backgroundRef, close };
+    return { open, busy, escapeSafe, showActions, phase, dialogRef, backgroundRef, close };
   },
   template: `
     <div>
       <main ref="backgroundRef" data-testid="background">
-        <button data-testid="trigger" @click="open = true">Open</button>
+        <button data-testid="trigger" :disabled="busy" @click="open = true">Open</button>
       </main>
-      <div v-if="open" ref="dialogRef" role="dialog">
+      <div v-if="open" ref="dialogRef" role="dialog" tabindex="-1">
         <template v-if="showActions">
           <button data-testid="initial" data-focus-phase="first">First</button>
           <button v-if="phase === 'second'" data-testid="phase-second" data-focus-phase="second">Second phase</button>
@@ -160,6 +161,25 @@ async function openHarness() {
   return { wrapper, trigger };
 }
 
+async function openDialog(options: ModalIsolationOptions, initiallyOpen = false) {
+  const wrapper = mount(
+    defineComponent({
+      setup() {
+        const open = ref(initiallyOpen);
+        const dialogRef = ref<HTMLElement | null>(null);
+        useModalIsolation(dialogRef, open, options);
+        return { open, dialogRef };
+      },
+      template: `<div v-if="open" ref="dialogRef" role="dialog"><button>Inside</button></div>`,
+    }),
+    { attachTo: document.body }
+  );
+  if (!initiallyOpen) wrapper.vm.open = true;
+  await nextTick();
+  await nextTick();
+  return wrapper;
+}
+
 describe('useModalIsolation', () => {
   it('moves focus into the dialog and isolates the background while open', async () => {
     const { wrapper } = await openHarness();
@@ -198,6 +218,51 @@ describe('useModalIsolation', () => {
     expect(document.activeElement).toBe(last);
   });
 
+  it('skips controls inside inert or hidden ancestors when trapping Tab focus', async () => {
+    const wrapper = mount(
+      defineComponent({
+        setup() {
+          const open = ref(true);
+          const dialogRef = ref<HTMLElement | null>(null);
+          useModalIsolation(dialogRef, open);
+          return { open, dialogRef };
+        },
+        template: `
+          <div ref="dialogRef" role="dialog">
+            <div inert><button data-testid="inert-child">Inert</button></div>
+            <div aria-hidden="true"><button data-testid="hidden-child">Hidden</button></div>
+            <button data-testid="only-active">Cancel</button>
+          </div>
+        `,
+      }),
+      { attachTo: document.body }
+    );
+    await nextTick();
+    await nextTick();
+
+    const active = wrapper.get<HTMLElement>('[data-testid="only-active"]').element;
+    expect(document.activeElement).toBe(active);
+
+    const shiftTab = new KeyboardEvent('keydown', {
+      key: 'Tab',
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    document.dispatchEvent(shiftTab);
+    expect(shiftTab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(active);
+
+    const forwardTab = new KeyboardEvent('keydown', {
+      key: 'Tab',
+      bubbles: true,
+      cancelable: true,
+    });
+    document.dispatchEvent(forwardTab);
+    expect(forwardTab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(active);
+  });
+
   it('restores focus and background attributes when the dialog closes', async () => {
     const { wrapper, trigger } = await openHarness();
 
@@ -208,6 +273,31 @@ describe('useModalIsolation', () => {
     expect(document.activeElement).toBe(trigger.element);
     expect(background.attributes('inert')).toBeUndefined();
     expect(background.attributes('aria-hidden')).toBeUndefined();
+  });
+
+  it('restores focus after the closing render re-enables its trigger', async () => {
+    const { wrapper, trigger } = await openHarness();
+    wrapper.vm.busy = true;
+    await nextTick();
+    expect(trigger.element).toHaveProperty('disabled', true);
+    wrapper.vm.busy = false;
+    wrapper.vm.open = false;
+    await nextTick();
+    await nextTick();
+    expect(document.activeElement).toBe(trigger.element);
+  });
+
+  it('does not let delayed trigger restoration steal focus from a replacement dialog', async () => {
+    const replacement = mount(Harness, { attachTo: document.body });
+    const { wrapper } = await openHarness();
+    wrapper.vm.busy = true;
+    await nextTick();
+    replacement.vm.open = true;
+    wrapper.vm.busy = false;
+    wrapper.vm.open = false;
+    await nextTick();
+    await nextTick();
+    expect(document.activeElement).toBe(replacement.get('[data-testid="initial"]').element);
   });
 
   it('returns to a tapped control in browsers that leave focus on the page', async () => {
@@ -247,10 +337,11 @@ describe('useModalIsolation', () => {
     await nextTick();
 
     const dialog = wrapper.get<HTMLElement>('[role="dialog"]').element;
-    document.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
-    );
-
+    dialog.blur();
+    expect(document.activeElement).not.toBe(dialog);
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    document.dispatchEvent(tab);
+    expect(tab.defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(dialog);
   });
 
@@ -272,7 +363,7 @@ describe('useModalIsolation', () => {
   it('stops later Escape listeners on the same event target after handling', async () => {
     const { wrapper } = await openHarness();
     const laterListener = vi.fn();
-    document.addEventListener('keydown', laterListener);
+    document.addEventListener('keydown', laterListener, true);
     const escape = new KeyboardEvent('keydown', {
       key: 'Escape',
       bubbles: true,
@@ -280,7 +371,7 @@ describe('useModalIsolation', () => {
     });
 
     document.dispatchEvent(escape);
-    document.removeEventListener('keydown', laterListener);
+    document.removeEventListener('keydown', laterListener, true);
 
     expect(
       (wrapper.vm as unknown as { close: ReturnType<typeof vi.fn> }).close
@@ -322,26 +413,26 @@ describe('useModalIsolation', () => {
       close: ReturnType<typeof vi.fn>;
     };
 
-    // Nested dialog is top of the stack, so it alone consumes Escape.
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(nestedVm.close).toHaveBeenCalledOnce();
     expect(parentVm.close).not.toHaveBeenCalled();
 
-    // Once the nested dialog closes, Escape falls back to the parent.
-    nestedVm.open = false;
     await nextTick();
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(parentVm.close).toHaveBeenCalledOnce();
   });
 
   it('removes its key listener and restores isolation when unmounted', async () => {
+    const added = vi.spyOn(document, 'addEventListener');
     const removeListener = vi.spyOn(document, 'removeEventListener');
     const { wrapper } = await openHarness();
     const background = wrapper.get('[data-testid="background"]').element;
 
     wrapper.unmount();
 
-    expect(removeListener).toHaveBeenCalledWith('keydown', expect.any(Function), true);
+    const listener = added.mock.calls.find(([type]) => type === 'keydown')!;
+    expect(listener).toEqual(['keydown', expect.any(Function), true]);
+    expect(removeListener).toHaveBeenCalledWith(...listener);
     expect(background.hasAttribute('inert')).toBe(false);
     expect(background.hasAttribute('aria-hidden')).toBe(false);
   });
@@ -349,21 +440,7 @@ describe('useModalIsolation', () => {
   it('isolates the page behind a dialog that is already open when it mounts', async () => {
     const page = document.createElement('button');
     document.body.append(page);
-    const wrapper = mount(
-      defineComponent({
-        setup() {
-          const open = ref(true);
-          const dialogRef = ref<HTMLElement | null>(null);
-          useModalIsolation(dialogRef, open);
-          return { open, dialogRef };
-        },
-        template: `<div v-if="open" ref="dialogRef" role="dialog"><button>Inside</button></div>`,
-      }),
-      { attachTo: document.body }
-    );
-    await nextTick();
-    await nextTick();
-
+    const wrapper = await openDialog({}, true);
     expect(page.hasAttribute('inert')).toBe(true);
     expect(document.activeElement).toBe(wrapper.get('button').element);
   });
@@ -440,17 +517,16 @@ describe('useModalIsolation', () => {
     await nextTick();
     expect(held()).toBe(true);
     expect(scrollTo).not.toHaveBeenCalled();
+    app.scrollTop = 235;
 
     vm.second = false;
     await nextTick();
     expect(held()).toBe(false);
-    expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 480);
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 235);
     // The page may have moved while nobody listened, so the header looks again once it scrolls normally.
     expect(placeTold).toHaveBeenCalledExactlyOnceWith(expect.any(Event));
     expect(placeTold).toHaveReturnedWith(false);
     window.removeEventListener('scroll', placeTold);
-    app.remove();
-    vi.restoreAllMocks();
   });
 
   it('returns focus to the page when one dialog replaces another in the same update', async () => {
@@ -487,25 +563,6 @@ describe('useModalIsolation', () => {
   });
 
   describe('system Back', () => {
-    async function openDialog(options: ModalIsolationOptions) {
-      const wrapper = mount(
-        defineComponent({
-          setup() {
-            const open = ref(false);
-            const dialogRef = ref<HTMLElement | null>(null);
-            useModalIsolation(dialogRef, open, options);
-            return { open, dialogRef };
-          },
-          template: `<div v-if="open" ref="dialogRef" role="dialog"><button>Inside</button></div>`,
-        }),
-        { attachTo: document.body }
-      );
-      (wrapper.vm as unknown as { open: boolean }).open = true;
-      await nextTick();
-      await nextTick();
-      return wrapper;
-    }
-
     it('is left to the caller when no dialog is open or the dialog has no Back action', async () => {
       expect(goBackInModal()).toBe(false);
       await openDialog({});
@@ -519,8 +576,7 @@ describe('useModalIsolation', () => {
       expect(goBackInModal()).toBe(true);
       expect(onEscape).toHaveBeenCalledOnce();
 
-      // The newest dialog owns Back.
-      await openDialog({ onBack });
+      await openDialog({ onBack, onEscape });
       expect(goBackInModal()).toBe(true);
       expect(onBack).toHaveBeenCalledOnce();
       expect(onEscape).toHaveBeenCalledOnce();

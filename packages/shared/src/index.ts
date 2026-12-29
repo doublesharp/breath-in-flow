@@ -1,4 +1,3 @@
-// Configuration
 export { AppConfig } from './config.js';
 
 // Schemas and types
@@ -21,7 +20,6 @@ export {
   FeelingScoreSchema,
   SessionCheckInSchema,
   SessionSchema,
-  CreateSessionSchema,
   TimerStateSchema,
   DEFAULT_BREATHING_CONFIG,
   INITIAL_TIMER_STATE,
@@ -51,7 +49,6 @@ export type {
   FeelingScore,
   SessionCheckIn,
   Session,
-  CreateSession,
   TimerState,
   PhaseInfo,
   AssessmentSymptom,
@@ -62,7 +59,6 @@ export type {
   AssessmentResult,
 } from './schemas.js';
 
-// Timer
 export {
   BreathingTimer,
   formatTime,
@@ -84,8 +80,6 @@ export {
 
 export type { BackupEnvelopeShape } from './familyTesting.js';
 
-// DSP utilities
 export * from './dsp/index.js';
 
-// HRV Analysis Engine
 export * from './hrv/index.js';

@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { installMediaDevices } from './cameraFixture';
 
 const capacitorState = vi.hoisted(() => ({
   isNativePlatform: vi.fn(() => false),
@@ -17,27 +19,27 @@ import {
   requestSensorPermissions,
 } from '../../src/services/permissionService';
 
-function mockMediaDevices(getUserMedia: () => Promise<MediaStream>): void {
-  Object.defineProperty(navigator, 'mediaDevices', {
-    value: { getUserMedia },
-    configurable: true,
-  });
-}
-
-function mockCameraPermissionState(state: PermissionState): void {
-  Object.defineProperty(navigator, 'permissions', {
-    value: {
-      query: vi.fn().mockResolvedValue({ state }),
-    },
-    configurable: true,
-  });
-}
-
 describe('permissionService', () => {
   beforeEach(() => {
     capacitorState.isNativePlatform.mockReturnValue(false);
     vi.restoreAllMocks();
-    mockCameraPermissionState('prompt');
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('unblocks a cancelled preflight and releases a camera granted later', async () => {
+    let grant!: (stream: MediaStream) => void;
+    installMediaDevices(() => new Promise((resolve) => (grant = resolve)));
+    const controller = new AbortController();
+    const pending = requestSensorPermissions('camera', controller.signal);
+    controller.abort();
+    await expect(pending).resolves.toEqual({ camera: 'unknown', motion: 'unknown' });
+    const stop = vi.fn();
+    grant({ getTracks: () => [{ stop }] } as unknown as MediaStream);
+    await Promise.resolve();
+    expect(stop).toHaveBeenCalledOnce();
   });
 
   it('requests camera permission immediately and releases the preflight stream', async () => {
@@ -49,7 +51,7 @@ describe('permissionService', () => {
           resolveStream = resolve;
         })
     );
-    mockMediaDevices(getUserMedia);
+    installMediaDevices(getUserMedia);
 
     const resultPromise = requestSensorPermissions('camera');
 
@@ -61,13 +63,12 @@ describe('permissionService', () => {
   });
 
   it('releases every track acquired during camera preflight', async () => {
-    mockCameraPermissionState('granted');
     const stopVideo = vi.fn();
     const stopAudio = vi.fn();
     const getUserMedia = vi.fn().mockResolvedValue({
       getTracks: () => [{ stop: stopVideo }, { stop: stopAudio }],
     } as unknown as MediaStream);
-    mockMediaDevices(getUserMedia);
+    installMediaDevices(getUserMedia);
 
     const result = await requestSensorPermissions('camera');
 
@@ -77,10 +78,9 @@ describe('permissionService', () => {
   });
 
   it('marks camera permission denied when acquisition is rejected by the user', async () => {
-    mockCameraPermissionState('denied');
     const error = Object.assign(new Error('camera permission denied'), { name: 'NotAllowedError' });
     const getUserMedia = vi.fn().mockRejectedValue(error);
-    mockMediaDevices(getUserMedia);
+    installMediaDevices(getUserMedia);
 
     const result = await requestSensorPermissions('camera');
 
@@ -91,7 +91,7 @@ describe('permissionService', () => {
   it('keeps non-permission camera startup errors distinct from denial', async () => {
     const error = Object.assign(new Error('camera busy'), { name: 'NotReadableError' });
     const getUserMedia = vi.fn(() => Promise.reject(error));
-    mockMediaDevices(getUserMedia);
+    installMediaDevices(getUserMedia);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     const result = await requestSensorPermissions('camera');
@@ -117,7 +117,7 @@ describe('permissionService', () => {
     const stop = vi.fn(() => {
       throw new Error('track already ended');
     });
-    mockMediaDevices(
+    installMediaDevices(
       vi.fn().mockResolvedValue({ getTracks: () => [{ stop }] } as unknown as MediaStream)
     );
 
@@ -129,7 +129,7 @@ describe('permissionService', () => {
   });
 
   it('keeps a non-Error camera rejection distinct from denial', async () => {
-    mockMediaDevices(vi.fn().mockRejectedValue('camera unavailable'));
+    installMediaDevices(vi.fn().mockRejectedValue('camera unavailable'));
 
     await expect(requestSensorPermissions('camera')).resolves.toEqual({
       camera: 'unknown',
@@ -137,12 +137,13 @@ describe('permissionService', () => {
     });
   });
 
-  it('grants motion permission on native Capacitor platforms', async () => {
+  it('does not assume a native shell supplies motion events', async () => {
     capacitorState.isNativePlatform.mockReturnValue(true);
+    vi.stubGlobal('DeviceMotionEvent', undefined);
 
     const result = await requestSensorPermissions('accelerometer');
 
-    expect(result).toEqual({ camera: 'unknown', motion: 'granted' });
+    expect(result).toEqual({ camera: 'unknown', motion: 'unknown' });
   });
 
   it('uses browser DeviceMotion permission requests when available', async () => {
@@ -215,7 +216,7 @@ describe('permissionService', () => {
           resolveCameraStream = resolve;
         })
     );
-    mockMediaDevices(getUserMedia);
+    installMediaDevices(getUserMedia);
 
     const resultPromise = requestSensorPermissions('dual');
 

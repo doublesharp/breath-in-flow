@@ -1,8 +1,9 @@
+import { RESTART_SIGNAL_KEY } from '@/constants/storageKeys';
+import { createRng, randomInt } from '../../../shared/tests/random';
 import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
 import {
   useStorage,
   resetStorageForTesting,
-  restartOtherWindows,
   type PracticeStorageSnapshot,
 } from '../../src/composables/useStorage';
 import type {
@@ -17,7 +18,6 @@ import {
   MAX_SESSION_NOTES_LENGTH,
 } from '@breath-in-flow/shared';
 
-// Mock localStorage
 const localStorageMock = (() => {
   let store: Record<string, string> = {};
   return {
@@ -38,7 +38,6 @@ Object.defineProperty(globalThis, 'localStorage', {
   value: localStorageMock,
 });
 
-// Helper function to create a valid test config input
 function createTestConfigInput(
   overrides: Partial<CreateBreathingConfig> = {}
 ): CreateBreathingConfig {
@@ -64,18 +63,6 @@ function createTestConfigInput(
     ttsEnabled: false,
     ...overrides,
   };
-}
-
-function createRng(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 0x100000000;
-  };
-}
-
-function randomInt(rng: () => number, min: number, max: number): number {
-  return Math.floor(rng() * (max - min + 1)) + min;
 }
 
 describe('useStorage', () => {
@@ -266,18 +253,7 @@ describe('useStorage', () => {
 
       const allSessions = storage.getAllSessions();
 
-      expect(allSessions.length).toBeGreaterThanOrEqual(2);
-    });
-
-    it('should get recent sessions with limit', () => {
-      const storage = useStorage();
-      for (let i = 0; i < 15; i++) {
-        storage.createSession(testConfig);
-      }
-
-      const recentSessions = storage.getRecentSessions(5);
-
-      expect(recentSessions.length).toBe(5);
+      expect(allSessions).toHaveLength(2);
     });
 
     it('should update a session', () => {
@@ -309,35 +285,6 @@ describe('useStorage', () => {
       expect(updated).toBeDefined();
       expect(updated?.sets.length).toBe(1);
       expect(updated?.completedSets).toBe(1);
-    });
-
-    it('should add extended hold to set', () => {
-      const storage = useStorage();
-      const session = storage.createSession(testConfig);
-      expect(session.id).toBeDefined();
-
-      const set = {
-        setNumber: 1,
-        completedRepetitions: 5,
-        startedAt: new Date(),
-        completedAt: new Date(),
-        extendedHolds: [],
-      };
-      storage.addSetToSession(session.id!, set);
-
-      const hold = {
-        type: 'EXHALE' as const,
-        mode: 'TOLERANCE' as const,
-        targetDuration: 0,
-        actualDuration: 45,
-        completedAt: new Date(),
-      };
-
-      const updated = storage.addExtendedHoldToSet(session.id!, 0, hold);
-
-      expect(updated).toBeDefined();
-      expect(updated?.sets[0].extendedHolds.length).toBe(1);
-      expect(updated?.sets[0].extendedHolds[0].actualDuration).toBe(45);
     });
 
     it('should complete a session', () => {
@@ -474,7 +421,6 @@ describe('useStorage', () => {
         })
       );
 
-      // Create and complete a session with sets and holds
       const session = storage.createSession(config);
       expect(session.id).toBeDefined();
 
@@ -677,15 +623,16 @@ describe('useStorage', () => {
     it('starts over when another window erases or replaces everything', () => {
       const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {});
       onTestFinished(() => reload.mockRestore());
-      const signals = vi.spyOn(localStorageMock, 'setItem');
-      restartOtherWindows();
-      const [key, newValue] = signals.mock.lastCall!;
-      expect(localStorageMock.getItem(key), 'the signal leaves nothing behind').toBeNull();
-
-      window.dispatchEvent(
-        new StorageEvent('storage', { key: 'breath-in-flow-sessions', newValue })
-      );
-      window.dispatchEvent(new StorageEvent('storage', { key, newValue: null }));
+      const storage = useStorage();
+      const session = storage.createSession(createTestConfigInput());
+      const key = RESTART_SIGNAL_KEY;
+      const newValue = 'new-generation';
+      localStorageMock.removeItem('breath-in-flow-sessions');
+      localStorageMock.setItem(key, newValue);
+      // The save can run before the browser delivers the storage event.
+      expect(() => storage.restoreSession(session)).toThrow();
+      expect(localStorageMock.getItem('breath-in-flow-sessions')).toBeNull();
+      window.dispatchEvent(new StorageEvent('storage', { key, newValue: 'pending:123:token' }));
       expect(reload).not.toHaveBeenCalled();
       window.dispatchEvent(new StorageEvent('storage', { key, newValue }));
       expect(reload).toHaveBeenCalledOnce();
@@ -736,11 +683,10 @@ describe('useStorage', () => {
         'Failed to load breath-in-flow-configs from storage:',
         expect.any(Error)
       );
-      expect(storage.exportPracticeState()).toEqual({
-        configs: [],
-        sessions: [],
-        soundTheme: 'wood',
-      });
+      expect(storage.getAllConfigs()).toEqual([]);
+      expect(storage.getAllSessions()).toEqual([]);
+      expect(storage.soundTheme.value).toBe('wood');
+      expect(() => storage.exportPracticeState()).toThrow('Storage error');
     });
 
     it('throws and rolls back in-memory state when a durable write fails', () => {
@@ -1101,55 +1047,6 @@ describe('useStorage', () => {
       expect(storage.getAllSessions()[0].id).toBe(sessionId);
     });
 
-    it('handles localStorage.getItem throwing (load failure) without throwing', async () => {
-      vi.resetModules();
-
-      const mockLS = {
-        getItem: vi.fn(() => {
-          throw new Error('fail');
-        }),
-        setItem: vi.fn(),
-        removeItem: vi.fn(),
-        clear: vi.fn(),
-      };
-
-      Object.defineProperty(globalThis, 'localStorage', {
-        value: mockLS,
-      });
-
-      // Importing should not throw because loadFromStorage catches errors
-      const mod = await import('../../src/composables/useStorage');
-      const storage = mod.useStorage();
-
-      expect(storage.getAllConfigs().length).toBeGreaterThanOrEqual(0);
-      expect(storage.getAllSessions().length).toBeGreaterThanOrEqual(0);
-    });
-
-    it('handles invalid JSON in localStorage for configs', async () => {
-      vi.resetModules();
-
-      const mockLS = {
-        getItem: vi.fn((key: string) => {
-          if (key === 'breath-in-flow-configs') {
-            return '{invalid json}';
-          }
-          return null;
-        }),
-        setItem: vi.fn(),
-        removeItem: vi.fn(),
-        clear: vi.fn(),
-      };
-
-      Object.defineProperty(globalThis, 'localStorage', {
-        value: mockLS,
-      });
-
-      const mod = await import('../../src/composables/useStorage');
-      const storage = mod.useStorage();
-
-      expect(storage.getAllConfigs().length).toBeGreaterThanOrEqual(0);
-    });
-
     it('continues loading other storage buckets when one bucket is corrupt', async () => {
       vi.resetModules();
 
@@ -1302,70 +1199,6 @@ describe('useStorage', () => {
 
       expect(result).toBeDefined();
       expect(result?.sets.length).toBe(1);
-    });
-
-    it('addExtendedHoldToSet returns undefined when session not found', () => {
-      const storage = useStorage();
-      resetStorageForTesting();
-
-      const hold: ExtendedHoldRecord = {
-        type: 'EXHALE',
-        mode: 'TIMED',
-        actualDuration: 30,
-        completedAt: new Date(),
-      };
-
-      const result = storage.addExtendedHoldToSet('nonexistent-id', 0, hold);
-
-      expect(result).toBeUndefined();
-    });
-
-    it('addExtendedHoldToSet returns undefined when set index not found', () => {
-      const storage = useStorage();
-      resetStorageForTesting();
-
-      const config = createTestConfigInput();
-      const session = storage.createSession(config);
-
-      const hold: ExtendedHoldRecord = {
-        type: 'EXHALE',
-        mode: 'TIMED',
-        actualDuration: 30,
-        completedAt: new Date(),
-      };
-
-      const result = storage.addExtendedHoldToSet(session.id!, 99, hold); // Invalid set index
-
-      expect(result).toBeUndefined();
-    });
-
-    it('addExtendedHoldToSet successfully adds hold to existing set', () => {
-      const storage = useStorage();
-      resetStorageForTesting();
-
-      const config = createTestConfigInput();
-      const session = storage.createSession(config);
-
-      const mockSet: SessionSet = {
-        setNumber: 1,
-        completedRepetitions: 5,
-        extendedHolds: [],
-        startedAt: new Date(),
-      };
-
-      storage.addSetToSession(session.id!, mockSet);
-
-      const hold: ExtendedHoldRecord = {
-        type: 'EXHALE',
-        mode: 'TIMED',
-        actualDuration: 30,
-        completedAt: new Date(),
-      };
-
-      const result = storage.addExtendedHoldToSet(session.id!, 0, hold);
-
-      expect(result).toBeDefined();
-      expect(result?.sets[0].extendedHolds.length).toBe(1);
     });
 
     it('skips only the session with a null date field from otherwise valid stored records', async () => {
@@ -1678,6 +1511,43 @@ describe('useStorage', () => {
 
       expect(storage.getAllConfigs()).toEqual([original]);
       expect(storage.getSoundTheme()).toBe('subtle');
+    });
+
+    it('refreshes from localStorage before mutating sessions and before exporting state', () => {
+      const storage = useStorage();
+      const session = storage.createSession(createTestConfigInput({ name: 'Multi-window' }));
+      const setOne = {
+        setNumber: 1,
+        completedRepetitions: 4,
+        extendedHolds: [],
+        startedAt: new Date('2026-06-01T10:00:00Z'),
+        completedAt: new Date('2026-06-01T10:01:00Z'),
+      };
+
+      // Simulate another window updating checkIn and soundTheme before a storage event arrives.
+      const stored = JSON.parse(localStorageMock.getItem('breath-in-flow-sessions')!);
+      stored[0].checkIn = { before: 2 };
+      localStorageMock.setItem('breath-in-flow-sessions', JSON.stringify(stored));
+      localStorageMock.setItem('breath-in-flow-sound-theme', 'water');
+
+      // setSessionCheckIn must merge into the fresh localStorage checkIn instead of wiping `before`.
+      storage.setSessionCheckIn(session.id!, { after: 4 });
+      expect(storage.getSession(session.id!)?.checkIn).toEqual({ before: 2, after: 4 });
+
+      const storedWithNote = JSON.parse(localStorageMock.getItem('breath-in-flow-sessions')!);
+      storedWithNote[0].notes = 'from other tab';
+      localStorageMock.setItem('breath-in-flow-sessions', JSON.stringify(storedWithNote));
+      storage.addSetToSession(session.id!, setOne);
+      expect(storage.getSession(session.id!)?.notes).toBe('from other tab');
+      expect(storage.getSession(session.id!)?.sets).toHaveLength(1);
+
+      // exportPracticeState must read persisted storage rather than stale refs.
+      expect(storage.exportPracticeState().soundTheme).toBe('water');
+
+      // Removing SOUND_THEME_STORAGE_KEY in another window resets soundTheme to 'wood'.
+      localStorageMock.removeItem('breath-in-flow-sound-theme');
+      window.dispatchEvent(new StorageEvent('storage', { key: 'breath-in-flow-sound-theme' }));
+      expect(storage.getSoundTheme()).toBe('wood');
     });
   });
 });

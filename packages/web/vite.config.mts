@@ -2,29 +2,20 @@ import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import tailwindcss from '@tailwindcss/vite';
 import electron from 'vite-plugin-electron';
-import { resolve, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 
 const isProduction = process.env.NODE_ENV === 'production';
-const configDir = dirname(fileURLToPath(import.meta.url));
 
-// https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
   const isElectron = mode === 'electron' || process.env.BUILD_TARGET === 'electron';
   return {
     plugins: [
       vue(),
       tailwindcss(),
-      // Only include Electron plugins when building for Electron
       ...(isElectron
         ? [
             electron([
               {
-                // Main process entry point
-                entry: 'electron/main.ts',
-                onstart(options) {
-                  options.startup();
-                },
                 vite: {
                   build: {
                     outDir: 'dist-electron/main',
@@ -33,17 +24,11 @@ export default defineConfig(({ mode }) => {
                       formats: ['cjs'],
                       fileName: () => 'main.js',
                     },
-                    rollupOptions: {
-                      external: ['electron'],
-                    },
                   },
                 },
               },
               {
-                // Preload script
-                entry: 'electron/preload.ts',
                 onstart(options) {
-                  // Reload the renderer process
                   options.reload();
                 },
                 vite: {
@@ -54,9 +39,6 @@ export default defineConfig(({ mode }) => {
                       formats: ['cjs'],
                       fileName: () => 'preload.js',
                     },
-                    rollupOptions: {
-                      external: ['electron'],
-                    },
                   },
                 },
               },
@@ -66,7 +48,7 @@ export default defineConfig(({ mode }) => {
     ],
     resolve: {
       alias: {
-        '@': resolve(configDir, 'src'),
+        '@': resolve(import.meta.dirname, 'src'),
       },
     },
     server: {
@@ -88,11 +70,10 @@ export default defineConfig(({ mode }) => {
     build: {
       outDir: 'dist',
       sourcemap: !isProduction,
-      // Electron-specific build settings
       ...(isElectron && {
         rollupOptions: {
           input: {
-            main: resolve(configDir, 'index.html'),
+            main: resolve(import.meta.dirname, 'index.html'),
           },
         },
       }),

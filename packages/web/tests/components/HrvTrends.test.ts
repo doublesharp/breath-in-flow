@@ -1,116 +1,15 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import HrvTrends from '../../src/components/HrvTrends.vue';
 import type { HrvMeasurement } from '../../src/composables/useHrvStorage';
 
-// Canvas getContext stub — JSDOM / happy-dom doesn't implement canvas
-beforeEach(() => {
-  HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue({
-    clearRect: vi.fn(),
-    fillRect: vi.fn(),
-    fillText: vi.fn(),
-    beginPath: vi.fn(),
-    closePath: vi.fn(),
-    moveTo: vi.fn(),
-    lineTo: vi.fn(),
-    stroke: vi.fn(),
-    fill: vi.fn(),
-    arc: vi.fn(),
-    save: vi.fn(),
-    restore: vi.fn(),
-    rect: vi.fn(),
-    clip: vi.fn(),
-    setTransform: vi.fn(),
-    createLinearGradient: vi.fn().mockReturnValue({
-      addColorStop: vi.fn(),
-    }),
-    translate: vi.fn(),
-    rotate: vi.fn(),
-    setLineDash: vi.fn(),
-    scale: vi.fn(),
-    strokeStyle: '',
-    fillStyle: '',
-    lineWidth: 1,
-    lineJoin: '',
-    font: '',
-    textAlign: '',
-  });
-});
+import { makeMeasurement } from './hrv/fixtures';
+import { resizeCanvas } from './hrv/canvas';
 
 afterEach(() => {
-  vi.restoreAllMocks();
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
 });
-
-function makeMeasurement(
-  overrides: Partial<HrvMeasurement> & { daysAgo?: number } = {}
-): HrvMeasurement {
-  const { daysAgo = 0, ...rest } = overrides;
-  const completedAt = new Date(Date.now() - daysAgo * 86400000);
-  return {
-    id: `m-${Math.random()}`,
-    type: 'quick-check',
-    startedAt: new Date(completedAt.getTime() - 300000),
-    completedAt,
-    durationSeconds: 300,
-    sensorMode: 'none',
-    eligibility: {
-      eligible: true,
-      reasons: [],
-      warnings: [],
-      availableMetrics: ['average-pulse', 'rmssd', 'pnn50', 'sdnn-short-recording'],
-      artifactPercentage: 1,
-      meanQuality: 0.95,
-      detectedBeatCount: 200,
-      observedDurationSeconds: 300,
-    },
-    analysis: {
-      timeDomain: {
-        meanRR: 900,
-        sdnn: 45,
-        rmssd: 35,
-        pnn50: 20,
-        meanHR: 67,
-        minHR: 55,
-        maxHR: 80,
-        hrRange: 25,
-      },
-      frequencyDomain: {
-        available: true,
-        value: {
-          lfPowerNorm: 60,
-          hfPowerNorm: 40,
-          lfHfRatio: 1.5,
-          lfPeak: 0.1,
-          hfPeak: 0.25,
-          spectrum: [],
-        },
-      },
-      poincare: { available: true, value: { points: [] } },
-      resonance: {
-        available: true,
-        value: {
-          peakToTroughAmplitude: 12,
-          waveformSmoothness: 0.8,
-          phaseSynchrony: 0.75,
-          lfPeakCount: 1,
-          lfPeakAmplitude: 60,
-        },
-      },
-      quality: {
-        totalSamples: 200,
-        artifactsDetected: 2,
-        artifactPercentage: 1,
-        meanSignalQuality: 0.95,
-      },
-      raw: {
-        rrIntervals: [],
-        timestamps: [],
-        instantaneousHR: [],
-      },
-    },
-    ...rest,
-  };
-}
 
 const frequencyEligibility = {
   ...makeMeasurement().eligibility!,
@@ -189,15 +88,15 @@ describe('HrvTrends', () => {
     const fullAnalysis = makeMeasurement({
       id: 'full-analysis',
       type: 'full-analysis',
-      startedAt: new Date('2026-07-18T11:55:00.000Z'),
-      completedAt: new Date('2026-07-18T12:00:00.000Z'),
+      startedAt: new Date(2026, 6, 18, 11, 55),
+      completedAt: new Date(2026, 6, 18, 12),
       eligibility: frequencyEligibility,
     });
     const morningReadiness = makeMeasurement({
       id: 'morning-readiness',
       type: 'morning-readiness',
-      startedAt: new Date('2026-07-17T11:55:00.000Z'),
-      completedAt: new Date('2026-07-17T12:00:00.000Z'),
+      startedAt: new Date(2026, 6, 17, 11, 55),
+      completedAt: new Date(2026, 6, 17, 12),
     });
     const wrapper = mount(HrvTrends, {
       props: { measurements: [fullAnalysis, morningReadiness], days: 0 },
@@ -259,6 +158,11 @@ describe('HrvTrends', () => {
       ['10/31', '11/1', '11/2', '11/3'],
     ],
   ])('labels %s with local dates on the axis and in the table', async (_case, dates, labels) => {
+    vi.stubEnv('TZ', 'America/Los_Angeles');
+    const { DateTimeFormat } = Intl;
+    vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function (_locale, options) {
+      return new DateTimeFormat('en-US', options);
+    } as typeof Intl.DateTimeFormat);
     const measurements = dates.map((completedAt) => makeMeasurement({ completedAt }));
     const wrapper = mount(HrvTrends, { props: { measurements, days: 0 } });
     await flushPromises();
@@ -316,7 +220,6 @@ describe('HrvTrends', () => {
       .get<HTMLCanvasElement>('[data-testid="rmssd-canvas"]')
       .element.getContext('2d')!;
     const calls = vi.mocked(context.fillText).mock.calls.filter(([text]) => text.includes('/'));
-    // The mocked context is shared by both charts, which draw the same dates.
     const positions = [...new Set(calls.map(([, x]) => Math.round(x)))];
     expect(positions.length).toBeGreaterThan(2);
     for (let i = 1; i < positions.length; i++) {
@@ -327,16 +230,53 @@ describe('HrvTrends', () => {
   it('redraws at the new size when the window is resized', async () => {
     const wrapper = mount(HrvTrends, { props: { measurements: [makeMeasurement()] } });
     await flushPromises();
-    const context = wrapper
-      .get<HTMLCanvasElement>('[data-testid="rmssd-canvas"]')
-      .element.getContext('2d')!;
-    vi.mocked(context.fillText).mockClear();
-    window.dispatchEvent(new Event('resize'));
-    await vi.waitFor(() => expect(context.fillText).toHaveBeenCalled());
+    const canvas = wrapper.get<HTMLCanvasElement>('[data-testid="rmssd-canvas"]').element;
+    const { arc } = canvas.getContext('2d')!;
+    expect(vi.mocked(arc).mock.calls.at(-1)?.slice(0, 2)).toEqual([213, 93]);
+    await resizeCanvas(canvas);
+    expect(vi.mocked(arc).mock.calls.at(-1)?.slice(0, 2)).toEqual([263, 143]);
+  });
+
+  it('shows distinct pulse labels even when all readings are the same', () => {
+    const wrapper = mount(HrvTrends, { props: { measurements: [makeMeasurement()] } });
+    const canvas = wrapper.get<HTMLCanvasElement>('[data-testid="hr-canvas"]').element;
+    const labels = vi
+      .mocked(canvas.getContext('2d')!.fillText)
+      .mock.calls.filter(([, x]) => x === 36)
+      .map(([text]) => text);
+    expect(labels).toEqual(['66', '67', '68']);
+  });
+
+  it('explains why saved readings cannot be plotted and omits the range selector', () => {
+    const excluded = makeMeasurement();
+    excluded.eligibility!.warnings = ['elevated-artifacts'];
+    const wrapper = mount(HrvTrends, { props: { measurements: [excluded] } });
+    expect(wrapper.text()).toContain('Recent results');
+    expect(wrapper.text()).toContain('clear pulse data');
+    expect(wrapper.find('[data-testid="time-range-selector"]').exists()).toBe(false);
+    expect(wrapper.find('canvas').exists()).toBe(false);
+  });
+
+  it('includes today and six earlier local days throughout the day, including after remount', () => {
+    const measurements = [
+      new Date(2026, 6, 16, 12),
+      new Date(2026, 6, 17),
+      new Date(2026, 6, 23),
+      new Date(2026, 6, 24),
+    ].map((completedAt) => makeMeasurement({ completedAt }));
+    vi.useFakeTimers({ toFake: ['Date'] });
+    for (const hour of [0, 18]) {
+      vi.setSystemTime(new Date(2026, 6, 23, hour));
+      const wrapper = mount(HrvTrends, { props: { measurements, days: 7 } });
+      expect(wrapper.findAll('#rmssd-trend-data time').map((time) => time.text())).toEqual([
+        '2026-07-17',
+        '2026-07-23',
+      ]);
+      wrapper.unmount();
+    }
   });
 
   it('shows one empty message per chart when the filtered range has no measurements', async () => {
-    // Measurements from 60 days ago — won't appear in default 30-day view
     const measurements = [makeMeasurement({ daysAgo: 60 })];
     const wrapper = mount(HrvTrends, {
       props: { measurements },
@@ -368,11 +308,7 @@ describe('HrvTrends', () => {
   });
 
   it('shows the reading under the finger, and keeps it up after the finger lifts', async () => {
-    const reading = (daysAgo: number, rmssd: number) => {
-      const measurement = makeMeasurement({ daysAgo });
-      measurement.analysis.timeDomain.rmssd = rmssd;
-      return measurement;
-    };
+    const reading = (daysAgo: number, rmssd: number) => makeMeasurement({ daysAgo, rmssd });
     const wrapper = mount(HrvTrends, {
       props: { measurements: [reading(1, 52), reading(6, 41), reading(3, 47)] },
     });
@@ -408,13 +344,25 @@ describe('HrvTrends', () => {
   });
 
   it('adds an average line and its legend after seven readings', async () => {
-    const measurements = Array.from({ length: 6 }, (_, day) => makeMeasurement({ daysAgo: day }));
-    const wrapper = mount(HrvTrends, { props: { measurements } });
+    const measurements = [10, 20, 30, 40, 50, 60, 70, 80].map((rmssd, day) =>
+      makeMeasurement({ daysAgo: 7 - day, rmssd })
+    );
+    const wrapper = mount(HrvTrends, { props: { measurements: measurements.slice(0, 6) } });
     const chart = wrapper.get('[data-testid="rmssd-chart-container"]');
+    const ctx = chart.get('canvas').element.getContext('2d')!;
     expect(chart.text()).not.toContain('Average of the last');
-
-    await wrapper.setProps({ measurements: [...measurements, makeMeasurement({ daysAgo: 6 })] });
+    expect(ctx.setLineDash).not.toHaveBeenCalled();
+    await wrapper.setProps({ measurements: measurements.slice(0, 7) });
     expect(chart.text()).toContain('Average of the last 7 readings');
+    await wrapper.setProps({ measurements });
+    expect(vi.mocked(ctx.setLineDash).mock.calls.slice(-2)).toEqual([[[6, 3]], [[]]]);
+    const y = (value: number) => 172 - ((value - 3) / 84) * 158;
+    expect(vi.mocked(ctx.moveTo).mock.calls.at(-1)?.[1]).toBeCloseTo(y(10));
+    const averages = vi
+      .mocked(ctx.lineTo)
+      .mock.calls.slice(-7)
+      .map(([, at]) => at);
+    expect(averages).toEqual([15, 20, 25, 30, 35, 40, 50].map((value) => expect.closeTo(y(value))));
   });
 
   it('gives morning readings their own chart unless the first chart already shows them', async () => {

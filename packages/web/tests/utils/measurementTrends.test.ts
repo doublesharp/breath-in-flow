@@ -59,6 +59,45 @@ function makeMeasurement(
   };
 }
 
+function withRmssd(id: string, completedAt: string, rmssd: number, algorithmVersion?: number) {
+  const measurement = makeMeasurement(id, completedAt, { algorithmVersion });
+  measurement.analysis.timeDomain.rmssd = rmssd;
+  return measurement;
+}
+
+function fullAnalysis(
+  id: string,
+  completedAt: string,
+  algorithmVersion?: number,
+  breathingRateBPM?: number
+) {
+  const measurement = makeMeasurement(id, completedAt, {
+    type: 'full-analysis',
+    durationSeconds: 300,
+    algorithmVersion,
+    breathingRateBPM,
+  });
+  measurement.analysis.frequencyDomain = {
+    available: true,
+    value: {
+      lfPowerNorm: 58,
+      hfPowerNorm: 42,
+      lfHfRatio: 1.38,
+      lfPeak: 0.1,
+      hfPeak: 0.25,
+      spectrum: [],
+    },
+  };
+  measurement.eligibility!.availableMetrics = [
+    'average-pulse',
+    'rmssd',
+    'pnn50',
+    'sdnn',
+    'frequency-domain',
+  ];
+  return measurement;
+}
+
 describe('measurement trends', () => {
   it('separates corrected pulse timing from prior versions even when the anchor is older', () => {
     const series = [1, 2, 3, 4, 4].map((algorithmVersion, index) =>
@@ -72,15 +111,7 @@ describe('measurement trends', () => {
   });
 
   it('returns all eligible comparable records in chronological order', () => {
-    const anchor = makeMeasurement('anchor', '2026-07-08T08:00:00Z', {
-      analysis: {
-        ...makeMeasurement('base', '2026-07-01T08:00:00Z').analysis,
-        timeDomain: {
-          ...makeMeasurement('base', '2026-07-01T08:00:00Z').analysis.timeDomain,
-          rmssd: 45,
-        },
-      },
-    });
+    const anchor = withRmssd('anchor', '2026-07-08T08:00:00Z', 45);
     const measurements = [
       anchor,
       makeMeasurement('comparable-6', '2026-07-07T08:00:00Z'),
@@ -115,35 +146,17 @@ describe('measurement trends', () => {
   it('requires three comparable measurements before producing a directional insight', () => {
     const twoComparable = [
       makeMeasurement('older', '2026-07-01T08:00:00Z'),
-      makeMeasurement('latest', '2026-07-02T08:00:00Z', {
-        analysis: {
-          ...makeMeasurement('base', '2026-07-01T08:00:00Z').analysis,
-          timeDomain: {
-            ...makeMeasurement('base', '2026-07-01T08:00:00Z').analysis.timeDomain,
-            rmssd: 60,
-          },
-        },
-      }),
-      makeMeasurement('other-type', '2026-07-03T08:00:00Z', { type: 'full-analysis' }),
+      withRmssd('latest', '2026-07-02T08:00:00Z', 60),
     ];
-
     expect(buildWithinPersonInsights(twoComparable)).toEqual([]);
-
-    expect(
-      buildWithinPersonInsights([
-        ...twoComparable,
-        makeMeasurement('middle', '2026-07-01T12:00:00Z'),
-      ])
-    ).toEqual([]);
-
     const insights = buildWithinPersonInsights([
-      ...twoComparable.filter((measurement) => measurement.type === 'quick-check'),
+      ...twoComparable,
       makeMeasurement('middle', '2026-07-01T12:00:00Z'),
     ]);
     expect(insights).toHaveLength(1);
     expect(insights[0]).toMatchObject({ id: 'rmssd-comparison', direction: 'higher' });
     expect(insights[0].message).toBe(
-      'Your latest RMSSD was higher than your recent comparable readings.'
+      'Your latest eligible Quick Check measured 60.0 ms, higher than the average of your 2 earlier comparable readings.'
     );
   });
 
@@ -179,15 +192,7 @@ describe('measurement trends', () => {
       makeMeasurement('unknown-eligibility', '2026-07-02T08:00:00Z', {
         eligibility: undefined,
       }),
-      makeMeasurement('latest', '2026-07-03T08:00:00Z', {
-        analysis: {
-          ...makeMeasurement('base', '2026-07-01T08:00:00Z').analysis,
-          timeDomain: {
-            ...makeMeasurement('base', '2026-07-01T08:00:00Z').analysis.timeDomain,
-            rmssd: 60,
-          },
-        },
-      }),
+      withRmssd('latest', '2026-07-03T08:00:00Z', 60),
     ];
 
     expect(getComparableMeasurements(measurements, measurements[2]).map(({ id }) => id)).toEqual([
@@ -239,43 +244,23 @@ describe('measurement trends', () => {
   });
 
   it('excludes non-finite RMSSD values even when eligibility lists the metric', () => {
-    const invalid = makeMeasurement('invalid', '2026-07-02T08:00:00Z', {
-      analysis: {
-        ...makeMeasurement('base', '2026-07-01T08:00:00Z').analysis,
-        timeDomain: {
-          ...makeMeasurement('base', '2026-07-01T08:00:00Z').analysis.timeDomain,
-          rmssd: Number.NaN,
-        },
-      },
-    });
+    const older = makeMeasurement('older', '2026-07-01T08:00:00Z');
+    const invalid = withRmssd('invalid', '2026-07-02T08:00:00Z', Number.NaN);
     const anchor = makeMeasurement('anchor', '2026-07-03T08:00:00Z');
 
     expect(getComparableMeasurements([invalid, anchor], anchor)).toEqual([anchor]);
-    expect(buildWithinPersonInsights([invalid, anchor])).toEqual([]);
+    expect(buildWithinPersonInsights([older, invalid, anchor])).toEqual([]);
   });
 
   it.each([
     [0, 'similar'],
     [50, 'higher'],
   ] as const)('compares RMSSD %s accurately against a zero baseline', (latestRmssd, direction) => {
-    const zeroAnalysis = {
-      ...makeMeasurement('base', '2026-07-01T08:00:00Z').analysis,
-      timeDomain: {
-        ...makeMeasurement('base', '2026-07-01T08:00:00Z').analysis.timeDomain,
-        rmssd: 0,
-      },
-    };
     const measurements = [
-      makeMeasurement('older', '2026-07-01T08:00:00Z', { analysis: zeroAnalysis }),
-      makeMeasurement('middle', '2026-07-02T08:00:00Z', { analysis: zeroAnalysis }),
-      makeMeasurement('latest', '2026-07-03T08:00:00Z', {
-        analysis: {
-          ...zeroAnalysis,
-          timeDomain: { ...zeroAnalysis.timeDomain, rmssd: latestRmssd },
-        },
-      }),
+      withRmssd('older', '2026-07-01T08:00:00Z', 0),
+      withRmssd('middle', '2026-07-02T08:00:00Z', 0),
+      withRmssd('latest', '2026-07-03T08:00:00Z', latestRmssd),
     ];
-
     expect(buildWithinPersonInsights(measurements)[0]).toMatchObject({ direction });
   });
   it('does not use later readings as an older reading’s baseline', () => {
@@ -289,72 +274,24 @@ describe('measurement trends', () => {
     expect(buildWithinPersonInsights(measurements)).toEqual([]);
   });
 
-  it('isolates RMSSD and frequency-domain comparisons by algorithmVersion while keeping average pulse continuous', () => {
-    const frequencyAnalysis = {
-      ...makeMeasurement('base', '2026-07-01T08:00:00Z').analysis,
-      frequencyDomain: {
-        available: true as const,
-        value: {
-          lfPowerNorm: 58,
-          hfPowerNorm: 42,
-          lfHfRatio: 1.38,
-          lfPeak: 0.1,
-          hfPeak: 0.25,
-          spectrum: [],
-        },
-      },
-    };
-    const frequencyEligibility = {
-      ...makeMeasurement('base', '2026-07-01T08:00:00Z').eligibility!,
-      availableMetrics: [
-        'average-pulse',
-        'rmssd',
-        'pnn50',
-        'sdnn',
-        'frequency-domain',
-      ] as NonNullable<HrvMeasurement['eligibility']>['availableMetrics'],
-    };
+  it('keeps the first eligible anchor on ties and omits simultaneous readings from its baseline', () => {
+    const anchor = makeMeasurement('latest', '2026-07-03T08:00:00Z');
+    const tied = makeMeasurement('peer', '2026-07-03T08:00:00Z');
+    const earlier = makeMeasurement('earlier', '2026-07-02T08:00:00Z');
+    expect(buildWithinPersonInsights([anchor, tied, earlier])).toEqual([]);
+    const other = fullAnalysis('other', '2026-07-03T08:00:00Z');
+    expect(getLatestComparableMeasurements([anchor, earlier, other], 'rmssd')).toEqual([
+      earlier,
+      anchor,
+    ]);
+  });
 
-    const legacyUndefined = makeMeasurement('legacy-undef', '2026-07-01T08:00:00Z', {
-      type: 'full-analysis',
-      durationSeconds: 300,
-      breathingRateBPM: undefined,
-      algorithmVersion: undefined,
-      analysis: frequencyAnalysis,
-      eligibility: frequencyEligibility,
-    });
-    const explicitV1 = makeMeasurement('v1-explicit', '2026-07-02T08:00:00Z', {
-      type: 'full-analysis',
-      durationSeconds: 300,
-      breathingRateBPM: undefined,
-      algorithmVersion: 1,
-      analysis: frequencyAnalysis,
-      eligibility: frequencyEligibility,
-    });
-    const v2 = makeMeasurement('v2-reading', '2026-07-03T08:00:00Z', {
-      type: 'full-analysis',
-      durationSeconds: 300,
-      breathingRateBPM: undefined,
-      algorithmVersion: 2,
-      analysis: frequencyAnalysis,
-      eligibility: frequencyEligibility,
-    });
-    const v3Older = makeMeasurement('v3-older', '2026-07-04T08:00:00Z', {
-      type: 'full-analysis',
-      durationSeconds: 300,
-      breathingRateBPM: undefined,
-      algorithmVersion: 3,
-      analysis: frequencyAnalysis,
-      eligibility: frequencyEligibility,
-    });
-    const v3Latest = makeMeasurement('v3-latest', '2026-07-05T08:00:00Z', {
-      type: 'full-analysis',
-      durationSeconds: 300,
-      breathingRateBPM: undefined,
-      algorithmVersion: 3,
-      analysis: frequencyAnalysis,
-      eligibility: frequencyEligibility,
-    });
+  it('isolates RMSSD and frequency-domain comparisons by algorithmVersion while keeping average pulse continuous', () => {
+    const legacyUndefined = fullAnalysis('legacy-undef', '2026-07-01T08:00:00Z');
+    const explicitV1 = fullAnalysis('v1-explicit', '2026-07-02T08:00:00Z', 1);
+    const v2 = fullAnalysis('v2-reading', '2026-07-03T08:00:00Z', 2);
+    const v3Older = fullAnalysis('v3-older', '2026-07-04T08:00:00Z', 3);
+    const v3Latest = fullAnalysis('v3-latest', '2026-07-05T08:00:00Z', 3);
     const all = [v3Latest, v2, legacyUndefined, v3Older, explicitV1];
 
     // Missing algorithmVersion is treated as version 1.
@@ -366,7 +303,6 @@ describe('measurement trends', () => {
       getComparableMeasurements(all, legacyUndefined, 'frequency-domain').map(({ id }) => id)
     ).toEqual(['legacy-undef', 'v1-explicit']);
 
-    // v3 anchor isolates RMSSD and frequency-domain from v1 and v2.
     expect(getComparableMeasurements(all, v3Latest, 'rmssd').map(({ id }) => id)).toEqual([
       'v3-older',
       'v3-latest',
@@ -375,7 +311,6 @@ describe('measurement trends', () => {
       getComparableMeasurements(all, v3Latest, 'frequency-domain').map(({ id }) => id)
     ).toEqual(['v3-older', 'v3-latest']);
 
-    // Average pulse rate stays continuous across algorithm versions.
     expect(getComparableMeasurements(all, v3Latest, 'average-pulse').map(({ id }) => id)).toEqual([
       'legacy-undef',
       'v1-explicit',
@@ -404,19 +339,6 @@ describe('measurement trends', () => {
   });
 
   it('requires matching algorithmVersion in within-person RMSSD insights', () => {
-    const withRmssd = (id: string, completedAt: string, rmssd: number, algorithmVersion?: number) =>
-      makeMeasurement(id, completedAt, {
-        algorithmVersion,
-        analysis: {
-          ...makeMeasurement('base', completedAt).analysis,
-          timeDomain: {
-            ...makeMeasurement('base', completedAt).analysis.timeDomain,
-            rmssd,
-          },
-        },
-      });
-
-    // Two older v2 readings + one newer v3 reading must not produce a false drop.
     expect(buildWithinPersonInsights([])).toEqual([]);
     const mixed = [
       withRmssd('v2-1', '2026-07-01T08:00:00Z', 65, 2),
@@ -425,7 +347,6 @@ describe('measurement trends', () => {
     ];
     expect(buildWithinPersonInsights(mixed)).toEqual([]);
 
-    // Missing algorithmVersion matches explicit version 1.
     const legacyV1 = [
       withRmssd('legacy-1', '2026-07-01T08:00:00Z', 30, undefined),
       withRmssd('legacy-2', '2026-07-02T08:00:00Z', 30, undefined),
@@ -443,40 +364,12 @@ describe('measurement trends', () => {
   });
 
   it('detects when eligible comparable readings were excluded solely due to algorithmVersion', () => {
-    const frequencyAnalysis = {
-      ...makeMeasurement('base', '2026-07-01T08:00:00Z').analysis,
-      frequencyDomain: {
-        available: true as const,
-        value: {
-          lfPowerNorm: 55,
-          hfPowerNorm: 45,
-          lfHfRatio: 1.22,
-          lfPeak: 0.1,
-          hfPeak: 0.25,
-          spectrum: [],
-        },
-      },
-    };
-    const frequencyEligibility = {
-      ...makeMeasurement('base', '2026-07-01T08:00:00Z').eligibility!,
-      availableMetrics: [
-        'average-pulse',
-        'rmssd',
-        'pnn50',
-        'sdnn',
-        'frequency-domain',
-      ] as NonNullable<HrvMeasurement['eligibility']>['availableMetrics'],
-    };
-
-    // Empty / no eligible anchor.
     expect(hasDifferentAlgorithmVersionMeasurements([], 'rmssd')).toBe(false);
 
     const v2Quick = makeMeasurement('v2-quick', '2026-07-01T08:00:00Z', { algorithmVersion: 2 });
     const v3Quick = makeMeasurement('v3-quick', '2026-07-02T08:00:00Z', { algorithmVersion: 3 });
 
-    // Excluded solely due to algorithmVersion for RMSSD.
     expect(hasDifferentAlgorithmVersionMeasurements([v2Quick, v3Quick], 'rmssd')).toBe(true);
-    // Average pulse never excludes readings by algorithmVersion.
     expect(hasDifferentAlgorithmVersionMeasurements([v2Quick, v3Quick], 'average-pulse')).toBe(
       false
     );
@@ -515,7 +408,6 @@ describe('measurement trends', () => {
       )
     ).toBe(false);
 
-    // Respects optional type filter and frequency-domain metric.
     const v2Morning = makeMeasurement('v2-morning', '2026-07-01T08:00:00Z', {
       type: 'morning-readiness',
       algorithmVersion: 2,
@@ -527,20 +419,8 @@ describe('measurement trends', () => {
     const newerV3Quick = makeMeasurement('newer-v3-quick', '2026-07-03T08:00:00Z', {
       algorithmVersion: 3,
     });
-    const v2Full = makeMeasurement('v2-full', '2026-07-01T08:00:00Z', {
-      type: 'full-analysis',
-      durationSeconds: 300,
-      algorithmVersion: 2,
-      analysis: frequencyAnalysis,
-      eligibility: frequencyEligibility,
-    });
-    const v3Full = makeMeasurement('v3-full', '2026-07-02T08:00:00Z', {
-      type: 'full-analysis',
-      durationSeconds: 300,
-      algorithmVersion: 3,
-      analysis: frequencyAnalysis,
-      eligibility: frequencyEligibility,
-    });
+    const v2Full = fullAnalysis('v2-full', '2026-07-01T08:00:00Z', 2, 5.5);
+    const v3Full = fullAnalysis('v3-full', '2026-07-02T08:00:00Z', 3, 5.5);
 
     expect(
       hasDifferentAlgorithmVersionMeasurements(

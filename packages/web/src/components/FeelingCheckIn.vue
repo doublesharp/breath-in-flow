@@ -50,7 +50,7 @@
             data-testid="checkin-skip-always"
             class="mt-1 h-4 w-4 accent-sage"
             :checked="skipEveryTime"
-            @change="emit('update:skipEveryTime', ($event.target as HTMLInputElement).checked)"
+            @change="updateSkipPreference"
           />
           <span>
             <span class="font-medium text-primary">Don’t ask again</span>
@@ -73,7 +73,7 @@
         <button v-if="startFailed" data-testid="checkin-cancel" class="btn-ghost" @click="emit('cancel')">
           Cancel
         </button>
-        <button data-testid="checkin-skip" class="btn-secondary" @click="skip">Skip</button>
+        <button data-testid="checkin-skip" class="btn-secondary" @click="emit('skip')">Skip</button>
         <button data-testid="checkin-submit" class="btn-primary" :disabled="selectedScore === null" @click="submit">
           {{ submitLabel }}
         </button>
@@ -83,7 +83,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue';
+import { ref, computed, nextTick, toRef, watch } from 'vue';
 import type { FeelingScore } from '@breath-in-flow/shared';
 import FlowIcon from './FlowIcon.vue';
 import { useModalIsolation } from '../composables/useModalIsolation';
@@ -92,10 +92,10 @@ import { feelings } from '../utils/feelings';
 const props = defineProps<{
   open: boolean;
   stage: 'before' | 'after';
-  initialScore?: FeelingScore;
   errorMessage?: string;
   startFailed?: boolean;
   skipEveryTime?: boolean;
+  initialScore?: FeelingScore;
 }>();
 
 const emit = defineEmits<{
@@ -107,12 +107,11 @@ const emit = defineEmits<{
 
 const options = ([1, 2, 3, 4, 5] as const).map((score) => ({ score, ...feelings[score] }));
 
-const selectedScore = ref<FeelingScore | null>(props.initialScore ?? null);
+const selectedScore = ref<FeelingScore | null>(null);
 
 const title = computed(() => (props.stage === 'before' ? 'How do you feel right now?' : 'How did that feel?'));
 const submitLabel = computed(() => (props.stage === 'before' ? 'Continue' : 'Save'));
 
-// Reset the form each time the prompt opens so a new session starts clean.
 watch(
   () => props.open,
   (open) => {
@@ -124,28 +123,21 @@ function submit() {
   if (selectedScore.value !== null) emit('submit', selectedScore.value);
 }
 
-function skip() {
-  emit('skip');
+async function updateSkipPreference(event: Event) {
+  const checkbox = event.target as HTMLInputElement;
+  emit('update:skipEveryTime', checkbox.checked);
+  await nextTick();
+  checkbox.checked = !!props.skipEveryTime;
 }
 
 const dialogRef = ref<HTMLElement | null>(null);
 const titleRef = ref<HTMLElement | null>(null);
-const isolationActive = ref(false);
 
-useModalIsolation(dialogRef, isolationActive, {
+useModalIsolation(dialogRef, toRef(props, 'open'), {
   initialFocus: () => titleRef.value,
   // Skipping starts a session. After a failed start, Escape must leave without retrying.
   onEscape: () => (props.startFailed ? emit('cancel') : emit('skip')),
   // System Back leaves the prompt. Before a session, skipping would start one.
   onBack: () => emit('cancel'),
-});
-watch(
-  () => props.open,
-  (open) => {
-    isolationActive.value = open;
-  }
-);
-onMounted(() => {
-  isolationActive.value = props.open;
 });
 </script>

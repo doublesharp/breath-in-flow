@@ -2,19 +2,23 @@
  * Basic statistical functions for DSP operations.
  */
 
-export function mean(data: number[]): number {
+export function mean(data: readonly number[]): number {
   if (data.length === 0) return 0;
   return data.reduce((sum, val) => sum + val, 0) / data.length;
 }
 
-export function standardDeviation(data: number[]): number {
+export function standardDeviation(data: readonly number[]): number {
   if (data.length < 2) return 0;
   const avg = mean(data);
-  const squaredDiffs = data.map((val) => (val - avg) ** 2);
-  return Math.sqrt(mean(squaredDiffs));
+  let sumSqDiff = 0;
+  for (let i = 0; i < data.length; i++) {
+    const diff = data[i] - avg;
+    sumSqDiff += diff * diff;
+  }
+  return Math.sqrt(sumSqDiff / data.length);
 }
 
-export function median(data: number[]): number {
+export function median(data: readonly number[]): number {
   if (data.length === 0) return 0;
   const sorted = [...data].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
@@ -27,26 +31,23 @@ export function rms(data: number[]): number {
   return Math.sqrt(sumOfSquares / data.length);
 }
 
+function movingStatistic(
+  data: number[],
+  windowSize: number,
+  statistic: (window: number[]) => number
+): number[] {
+  if (windowSize <= 0) return [];
+  const halfWindow = Math.floor(windowSize / 2);
+  return data.map((_, i) => {
+    const start = Math.max(0, i - halfWindow);
+    return statistic(data.slice(start, start + windowSize));
+  });
+}
+
 export function movingAverage(data: number[], windowSize: number): number[] {
-  if (data.length === 0 || windowSize <= 0) return [];
-  const result: number[] = [];
-  for (let i = 0; i < data.length; i++) {
-    const start = Math.max(0, i - Math.floor(windowSize / 2));
-    const end = Math.min(data.length, start + windowSize);
-    const window = data.slice(start, end);
-    result.push(mean(window));
-  }
-  return result;
+  return movingStatistic(data, windowSize, mean);
 }
 
 export function movingStandardDeviation(data: number[], windowSize: number): number[] {
-  if (data.length === 0 || windowSize <= 0) return [];
-  const result: number[] = [];
-  for (let i = 0; i < data.length; i++) {
-    const start = Math.max(0, i - Math.floor(windowSize / 2));
-    const end = Math.min(data.length, start + windowSize);
-    const window = data.slice(start, end);
-    result.push(standardDeviation(window));
-  }
-  return result;
+  return movingStatistic(data, windowSize, standardDeviation);
 }

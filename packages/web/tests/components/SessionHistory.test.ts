@@ -6,6 +6,8 @@ import {
   type ExtendedHoldRecord,
   type Session,
 } from '@breath-in-flow/shared';
+import { SESSIONS_STORAGE_KEY } from '@/constants/storageKeys';
+import { goBackInModal } from '@/composables/useModalIsolation';
 import SessionHistory from '@/components/SessionHistory.vue';
 import { resetStorageForTesting, useStorage } from '@/composables/useStorage';
 
@@ -70,6 +72,24 @@ const details = () =>
     .findAll('.metric-rows > div')
     .map((row) => [row.get('dt').text(), row.get('dd').text().trim()]);
 
+function delayJournalWrite() {
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => (release = resolve));
+  const request = vi.fn((_key: string, write: () => void) => ready.then(write));
+  vi.stubGlobal('navigator', { locks: { request } });
+  return async () => {
+    expect(request).toHaveBeenCalledExactlyOnceWith(SESSIONS_STORAGE_KEY, expect.any(Function));
+    release();
+    await flushPromises();
+  };
+}
+
+async function tryDismissing(dialog: Pick<DOMWrapper<Element>, 'trigger'>) {
+  await dialog.trigger('click');
+  await dialog.trigger('keydown', { key: 'Escape' });
+  expect(goBackInModal()).toBe(true);
+}
+
 function failWrites() {
   const setItem = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
     throw new DOMException('Full', 'QuotaExceededError');
@@ -86,6 +106,7 @@ describe('SessionHistory.vue', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it('moves the Journal window to the new day after the app wakes', async () => {
@@ -241,12 +262,84 @@ describe('SessionHistory.vue', () => {
     expect(storage.getAllSessions()[0].notes).toBe('After');
   });
 
+  it('finishes Practice again once after a retry, with no chance to discard a queued write', async () => {
+    const { configSnapshot } = addSession('Evening');
+    const wrapper = mountJournal();
+    await rows()[0].trigger('click');
+    await notes().setValue('Typed here');
+    const allowWrites = failWrites();
+    await button('Practice again').trigger('click');
+    allowWrites();
+    const finish = delayJournalWrite();
+    await button('Try again').trigger('click');
+    expect(notes().element.readOnly).toBe(true);
+    expect(button('Try again').attributes('disabled')).toBeDefined();
+    expect(button('Close without saving').attributes('disabled')).toBeDefined();
+    await tryDismissing(sheet());
+    expect(wrapper.emitted('repeat')).toBeUndefined();
+    await finish();
+    expect(wrapper.emitted('repeat')).toEqual([[configSnapshot]]);
+    expect(storage.getAllSessions()[0].notes).toBe('Typed here');
+  });
+
+  it('keeps the editor open when a session disappears during the update', async () => {
+    addSession('Evening');
+    const wrapper = mountJournal();
+    await rows()[0].trigger('click');
+    await notes().setValue('Still needed');
+    const getItem = localStorage.getItem.bind(localStorage);
+    let reads = 0;
+    vi.spyOn(localStorage, 'getItem').mockImplementation((key) => {
+      if (key === SESSIONS_STORAGE_KEY && ++reads === 2) localStorage.removeItem(key);
+      return getItem(key);
+    });
+    await button('Practice again').trigger('click');
+    expect(wrapper.emitted('repeat')).toBeUndefined();
+    expect(notes().element.value).toBe('Still needed');
+    expect(page.get('[role="alert"]').text()).toContain('deleted in another window');
+  });
+
+  it('keeps the delete confirmation open until a queued deletion finishes', async () => {
+    addSession('Evening');
+    mountJournal();
+    await rows()[0].trigger('click');
+    await button('Delete session').trigger('click');
+    const finish = delayJournalWrite();
+    await button('Delete').trigger('click');
+    await tryDismissing(sheet());
+    expect(button('Keep').attributes('disabled')).toBeDefined();
+    expect(button('Delete').attributes('disabled')).toBeDefined();
+    expect(rowNames()).toEqual(['Evening']);
+    await finish();
+    expect(sheet().exists()).toBe(false);
+    expect(rows()).toHaveLength(0);
+  });
+
+  it('waits for the journal lock before clearing and ignores dismissal while busy', async () => {
+    addSession('Evening');
+    mountJournal();
+    await button('Clear journal').trigger('click');
+    const dialog = page.get('[role="alertdialog"]');
+    const finish = delayJournalWrite();
+    await dialog.get('.btn-danger').trigger('click');
+    await tryDismissing(dialog);
+    expect(button('Cancel').attributes('disabled')).toBeDefined();
+    expect(dialog.get('.btn-danger').attributes('disabled')).toBeDefined();
+    expect(rowNames()).toEqual(['Evening']);
+    await finish();
+    expect(page.find('[role="alertdialog"]').exists()).toBe(false);
+    expect(rows()).toHaveLength(0);
+  });
+
   it('does not replace notes that changed in another window', async () => {
-    const { id } = addSession('Evening', { notes: 'Before' });
+    const session = addSession('Evening', { notes: 'Before' });
     mountJournal();
     await rows()[0].trigger('click');
     await notes().setValue('Typed here');
-    storage.updateSession(id!, { notes: 'Typed elsewhere' });
+    localStorage.setItem(
+      SESSIONS_STORAGE_KEY,
+      JSON.stringify([{ ...session, notes: 'Typed elsewhere' }])
+    );
     await button('Done').trigger('click');
     expect(page.get('[role="alert"]').text()).toContain('changed in another window');
     expect(notes().element.value).toBe('Typed here');
@@ -254,11 +347,11 @@ describe('SessionHistory.vue', () => {
   });
 
   it('keeps an open session, and what is being typed, when another window deletes it', async () => {
-    const { id } = addSession('Evening');
+    addSession('Evening');
     mountJournal();
     await rows()[0].trigger('click');
     await notes().setValue('Typed here');
-    storage.deleteSession(id!);
+    localStorage.removeItem(SESSIONS_STORAGE_KEY);
     await flushPromises();
     expect(notes().element.value).toBe('Typed here');
     await button('Done').trigger('click');
@@ -378,7 +471,6 @@ describe('SessionHistory.vue', () => {
     expect(rows()).toHaveLength(6);
     expect(routine.element.value).toBe('');
 
-    // A filter that is in use stays, even when its last session goes.
     await routine.setValue('Evening');
     for (const session of storage.getAllSessions().slice(1, 3)) storage.deleteSession(session.id!);
     await flushPromises();
@@ -409,5 +501,22 @@ describe('SessionHistory.vue', () => {
     expect(rowNames()[119]).toBe('Practice 1');
     expect(document.activeElement).toBe(rows()[100].element);
     expect(more().exists()).toBe(false);
+  });
+
+  it('cancels delete confirmation on backdrop click and allows clearing whitespace-only notes', async () => {
+    addSession('Evening', { notes: '   ' });
+    mountJournal();
+    await rows()[0].trigger('click');
+    await button('Delete session').trigger('click');
+    expect(sheet().text()).toContain('Delete this session and its notes?');
+    await sheet().trigger('click');
+    await flushPromises();
+    expect(sheet().exists()).toBe(true);
+    expect(sheet().text()).not.toContain('Delete this session and its notes?');
+
+    await notes().setValue('');
+    await button('Done').trigger('click');
+    await flushPromises();
+    expect(storage.getAllSessions()[0].notes).toBeUndefined();
   });
 });

@@ -7,7 +7,6 @@ import { soundService } from '../../src/services/soundService';
 vi.mock('../../src/services/soundService', () => ({
   soundService: {
     setTheme: vi.fn(),
-    getTheme: vi.fn(() => 'wood'),
     playClick: vi.fn(),
     playPhaseChange: vi.fn(),
     setEnabled: vi.fn(),

@@ -34,7 +34,8 @@ describe('preprocessIBI', () => {
     const timestamps = makeTimestamps(intervals);
     const result = preprocessIBI(intervals, timestamps);
     expect(result.artifactIndices).toContain(2);
-    expect(result.artifactCount).toBeGreaterThan(0);
+    expect(result.artifactCount).toBe(1);
+    expect(result.cleanedIntervals[2]).toBe(800);
   });
 
   it('flags interval above 2000ms (range check)', () => {
@@ -52,16 +53,6 @@ describe('preprocessIBI', () => {
     expect(result.artifactIndices).toContain(2);
   });
 
-  it('replaces flagged interval with interpolated value (range check)', () => {
-    // interval at index 2 is 100ms (too short), neighbors are 800ms
-    const intervals = [800, 800, 100, 800, 800];
-    const timestamps = makeTimestamps(intervals);
-    const result = preprocessIBI(intervals, timestamps);
-    // Interpolated value should be between the neighbor values
-    expect(result.cleanedIntervals[2]).toBeGreaterThan(100);
-    expect(result.cleanedIntervals[2]).toBeCloseTo(800, 0);
-  });
-
   it('replaces ectopic beat with interpolated value', () => {
     const intervals = [800, 800, 800, 1300, 800, 800, 800];
     const timestamps = makeTimestamps(intervals);
@@ -71,7 +62,8 @@ describe('preprocessIBI', () => {
   });
 
   it('handles empty input', () => {
-    const result = preprocessIBI([], []);
+    const result = preprocessIBI([], [5]);
+    expect(result.cleanedTimestamps).toEqual([]);
     expect(result.cleanedIntervals).toHaveLength(0);
     expect(result.artifactCount).toBe(0);
     expect(result.artifactIndices).toHaveLength(0);
@@ -81,10 +73,31 @@ describe('preprocessIBI', () => {
     const intervals = [800, 810, 50, 820, 800];
     const timestamps = makeTimestamps(intervals);
     const result = preprocessIBI(intervals, timestamps);
-    expect(result.cleanedIntervals[0]).toBe(800);
-    expect(result.cleanedIntervals[1]).toBe(810);
-    expect(result.cleanedIntervals[3]).toBe(820);
-    expect(result.cleanedIntervals[4]).toBe(800);
+    expect(result.cleanedIntervals).toEqual([800, 810, 815, 820, 800]);
+  });
+
+  it('interpolates adjacent artifacts across unequal neighbors', () => {
+    const intervals = [800, 100, 100, 860];
+    expect(preprocessIBI(intervals, makeTimestamps(intervals)).cleanedIntervals).toEqual([
+      800, 820, 840, 860,
+    ]);
+  });
+
+  it('keeps fully flagged segments isolated from neighbors on either side', () => {
+    const intervals = [800, 100, 100, 100, 100, 860];
+    const result = preprocessIBI(intervals, [0, 100, 1000, 1100, 2000, 2860]);
+    expect(result.artifactIndices).toEqual([1, 2, 3, 4]);
+    expect(result.cleanedIntervals).toEqual([800, 800, 100, 100, 860, 860]);
+  });
+
+  it('interpolates a long dropout between two valid samples', () => {
+    const intervals = new Array<number>(140_001).fill(100);
+    intervals[0] = 800;
+    intervals[140_000] = 860;
+    const result = preprocessIBI(intervals, makeTimestamps(intervals));
+    expect(result.artifactCount).toBe(139_999);
+    expect(result.cleanedIntervals[70_000]).toBe(830);
+    expect(result.cleanedIntervals.at(-1)).toBe(860);
   });
 
   it('handles artifact at start of series', () => {
@@ -92,8 +105,7 @@ describe('preprocessIBI', () => {
     const timestamps = makeTimestamps(intervals);
     const result = preprocessIBI(intervals, timestamps);
     expect(result.artifactIndices).toContain(0);
-    // Should be corrected with next valid value
-    expect(result.cleanedIntervals[0]).not.toBe(100);
+    expect(result.cleanedIntervals[0]).toBe(800);
   });
 
   it('handles artifact at end of series', () => {
@@ -101,7 +113,7 @@ describe('preprocessIBI', () => {
     const timestamps = makeTimestamps(intervals);
     const result = preprocessIBI(intervals, timestamps);
     expect(result.artifactIndices).toContain(4);
-    expect(result.cleanedIntervals[4]).not.toBe(100);
+    expect(result.cleanedIntervals[4]).toBe(800);
   });
 });
 

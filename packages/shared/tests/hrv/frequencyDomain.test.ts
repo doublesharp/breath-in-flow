@@ -36,7 +36,6 @@ function generateSinusoidalRR(
 
 function availableFrequency(rrIntervals: number[], timestamps: number[]) {
   const result = computeFrequencyDomainMetrics(rrIntervals, timestamps);
-  expect(result.available).toBe(true);
   if (!result.available) throw new Error(`expected available metrics, received ${result.reason}`);
   return result.value;
 }
@@ -91,18 +90,14 @@ describe('linearDetrend', () => {
     const timestamps = [0, 1, 2, 3, 4];
     const values = timestamps.map((t) => 2 + 3 * t);
     const detrended = linearDetrend(values, timestamps);
-    for (const v of detrended) {
-      expect(Math.abs(v)).toBeLessThan(1e-8);
-    }
+    expect(detrended).toEqual([0, 0, 0, 0, 0]);
   });
 
   it('leaves a zero-mean constant series unchanged', () => {
     const timestamps = [0, 1, 2, 3, 4];
     const values = [0, 0, 0, 0, 0];
     const detrended = linearDetrend(values, timestamps);
-    for (const v of detrended) {
-      expect(Math.abs(v)).toBeLessThan(1e-10);
-    }
+    expect(detrended).toEqual([0, 0, 0, 0, 0]);
   });
 
   it('reduces VLF power in a linearly trending RR series', () => {
@@ -122,7 +117,6 @@ describe('linearDetrend', () => {
     const meanRR = rrIntervals.reduce((a, b) => a + b, 0) / rrIntervals.length;
     const centeredRR = rrIntervals.map((rr) => rr - meanRR);
 
-    // VLF band frequencies
     const vlfFreqs: number[] = [];
     for (let f = FREQUENCY_BANDS.VLF.low; f <= FREQUENCY_BANDS.VLF.high; f += 0.001) {
       vlfFreqs.push(Math.round(f * 1000) / 1000);
@@ -135,13 +129,36 @@ describe('linearDetrend', () => {
     const vlfBefore = psdBefore.reduce((a, b) => a + b, 0);
     const vlfAfter = psdAfter.reduce((a, b) => a + b, 0);
 
-    // Detrending should meaningfully reduce VLF power
     expect(vlfAfter).toBeLessThan(vlfBefore * 0.1);
   });
 
   it('handles single-element input gracefully', () => {
     const result = linearDetrend([42], [0]);
-    expect(result).toHaveLength(1);
+    expect(result).toEqual([42]);
+  });
+
+  it('matches zero-based detrending and spectral metrics when given Unix epoch timestamps', () => {
+    const { rrIntervals, timestamps } = generateSinusoidalRR(1_000, 50, 0.1, 120);
+    const epochOffset = 1_770_000_000_000;
+    const epochTimestamps = timestamps.map((t) => epochOffset + t);
+
+    const relDetrend = linearDetrend(
+      rrIntervals,
+      timestamps.map((t) => t / 1_000)
+    );
+    const epochDetrend = linearDetrend(
+      rrIntervals,
+      epochTimestamps.map((t) => t / 1_000)
+    );
+    for (let i = 0; i < relDetrend.length; i++) {
+      expect(epochDetrend[i]).toBeCloseTo(relDetrend[i], 6);
+    }
+
+    const relMetrics = availableFrequency(rrIntervals, timestamps);
+    const epochMetrics = availableFrequency(rrIntervals, epochTimestamps);
+    expect(epochMetrics.lfPowerNorm).toBeCloseTo(relMetrics.lfPowerNorm, 4);
+    expect(epochMetrics.hfPowerNorm).toBeCloseTo(relMetrics.hfPowerNorm, 4);
+    expect(epochMetrics.lfPeak).toBeCloseTo(relMetrics.lfPeak, 4);
   });
 });
 
@@ -155,10 +172,8 @@ describe('hanningWindow', () => {
     const N = 64;
     const values = new Array(N).fill(1);
     const windowed = hanningWindow(values);
-    // First and last elements should be near zero
     expect(Math.abs(windowed[0])).toBeLessThan(0.01);
     expect(Math.abs(windowed[N - 1])).toBeLessThan(0.01);
-    // Middle element should be near 1
     expect(windowed[Math.floor(N / 2)]).toBeGreaterThan(0.9);
   });
 
@@ -184,7 +199,7 @@ describe('hanningWindow', () => {
 
   it('handles length-1 input', () => {
     const result = hanningWindow([5]);
-    expect(result).toHaveLength(1);
+    expect(result).toEqual([5]);
   });
 });
 
@@ -205,8 +220,8 @@ describe('computeFrequencyDomainMetrics', () => {
     const lf = integrateFrequencyBand(frequencies, power, 0.04, 0.15, 0.001, false);
     const hf = integrateFrequencyBand(frequencies, power, 0.15, 0.4, 0.001, true);
 
-    expect(lf).toBeCloseTo(0.001);
-    expect(hf).toBeCloseTo(0.011);
+    expect(lf).toBeCloseTo(0.001, 12);
+    expect(hf).toBeCloseTo(0.011, 12);
   });
 
   it('returns only an unavailable reason when a spectrum cannot be computed', () => {
@@ -222,13 +237,20 @@ describe('computeFrequencyDomainMetrics', () => {
     const { rrIntervals, timestamps } = generateSinusoidalRR(1000, 50, 0.1, 300);
     const result = computeFrequencyDomainMetrics(rrIntervals, timestamps);
 
-    expect(result.available).toBe(true);
     expect(result).toHaveProperty('value');
     expect(result).not.toHaveProperty('lfPower');
     expect(result).not.toHaveProperty('hfPower');
     expect(result).not.toHaveProperty('totalPower');
 
     if (!result.available) throw new Error('expected available frequency metrics');
+    expect(Object.keys(result.value).sort()).toEqual([
+      'hfPeak',
+      'hfPowerNorm',
+      'lfHfRatio',
+      'lfPeak',
+      'lfPowerNorm',
+      'spectrum',
+    ]);
     expect(result.value.lfPowerNorm + result.value.hfPowerNorm).toBeCloseTo(100, 1);
     expect(result.value.spectrum.reduce((sum, point) => sum + point.power, 0)).toBeCloseTo(100, 5);
   });
@@ -311,59 +333,23 @@ describe('computeFrequencyDomainMetrics', () => {
   });
 
   it('detects dominant LF peak for 0.1 Hz oscillation (6 BPM breathing)', () => {
-    // 0.1 Hz oscillation, 150 beats at base RR 1000ms
     const { rrIntervals, timestamps } = generateSinusoidalRR(1000, 50, 0.1, 150);
     const result = availableFrequency(rrIntervals, timestamps);
-
-    // LF should be dominant band
+    expect(result.lfPeak).toBe(0.1);
     expect(result.lfPowerNorm).toBeGreaterThan(result.hfPowerNorm);
-
-    // LF peak should be near 0.1 Hz
-    expect(result.lfPeak).toBeGreaterThan(FREQUENCY_BANDS.LF.low);
-    expect(result.lfPeak).toBeLessThan(FREQUENCY_BANDS.LF.high);
-    expect(result.lfPeak).toBeCloseTo(0.1, 1);
-  });
-
-  it('returns spectrum with correct structure', () => {
-    const { rrIntervals, timestamps } = generateSinusoidalRR(1000, 30, 0.1, 100);
-    const result = availableFrequency(rrIntervals, timestamps);
-
-    expect(result.spectrum.length).toBeGreaterThan(0);
-    // Frequencies should span from 0.003 to ~0.4 Hz
-    const freqs = result.spectrum.map((p) => p.frequency);
-    expect(Math.min(...freqs)).toBeCloseTo(0.003, 2);
-    expect(Math.max(...freqs)).toBeCloseTo(0.4, 1);
-  });
-
-  it('computes normalized LF/HF powers that sum to 100', () => {
-    const { rrIntervals, timestamps } = generateSinusoidalRR(1000, 50, 0.1, 150);
-    const result = availableFrequency(rrIntervals, timestamps);
-
-    expect(result.lfPowerNorm + result.hfPowerNorm).toBeCloseTo(100, 1);
-  });
-
-  it('lfHfRatio matches the normalized LF/HF relationship', () => {
-    const { rrIntervals, timestamps } = generateSinusoidalRR(1000, 50, 0.1, 150);
-    const result = availableFrequency(rrIntervals, timestamps);
-
-    if (result.hfPowerNorm > 0) {
-      expect(result.lfHfRatio).toBeCloseTo(result.lfPowerNorm / result.hfPowerNorm, 3);
-    }
-  });
-
-  it('keeps normalized band percentages within their user-facing range', () => {
-    const { rrIntervals, timestamps } = generateSinusoidalRR(1000, 50, 0.1, 150);
-    const result = availableFrequency(rrIntervals, timestamps);
-
-    expect(result.lfPowerNorm).toBeGreaterThanOrEqual(0);
+    expect(result.lfPowerNorm + result.hfPowerNorm).toBeCloseTo(100, 10);
+    expect(result.hfPowerNorm).toBeGreaterThan(0);
+    expect(result.lfHfRatio).toBeCloseTo(result.lfPowerNorm / result.hfPowerNorm, 3);
     expect(result.lfPowerNorm).toBeLessThanOrEqual(100);
-    expect(result.hfPowerNorm).toBeGreaterThanOrEqual(0);
     expect(result.hfPowerNorm).toBeLessThanOrEqual(100);
   });
 
-  it('returns an unavailable reason for very short input', () => {
-    const result = computeFrequencyDomainMetrics([800, 810, 790], [0, 800, 1610]);
-    expect(result).toEqual({ available: false, reason: 'insufficient-data' });
+  it('reports every frequency from 0.003 through 0.400 Hz at 0.001 Hz spacing', () => {
+    const { rrIntervals, timestamps } = generateSinusoidalRR(1000, 30, 0.1, 100);
+    const result = availableFrequency(rrIntervals, timestamps);
+    expect(result.spectrum.map((p) => p.frequency)).toEqual(
+      Array.from({ length: 398 }, (_, i) => (i + 3) / 1000)
+    );
   });
 
   it('returns an unavailable reason for mismatched timestamps', () => {
@@ -393,11 +379,8 @@ describe('computeFrequencyDomainMetrics', () => {
     const { rrIntervals, timestamps } = generateSinusoidalRR(800, 40, 0.25, 200);
     const result = availableFrequency(rrIntervals, timestamps);
 
-    // HF should be dominant
     expect(result.hfPowerNorm).toBeGreaterThan(result.lfPowerNorm);
-    // HF peak should be in HF band
-    expect(result.hfPeak).toBeGreaterThanOrEqual(FREQUENCY_BANDS.HF.low);
-    expect(result.hfPeak).toBeLessThanOrEqual(FREQUENCY_BANDS.HF.high);
+    expect(result.hfPeak).toBe(0.25);
   });
 
   it('detrending reduces VLF artefact: trending series has lower VLF ratio than without detrend', () => {
@@ -415,18 +398,21 @@ describe('computeFrequencyDomainMetrics', () => {
 
     const result = availableFrequency(rrIntervals, timestamps);
 
-    // After detrending the 0.1 Hz signal should still be the dominant LF peak
+    const meanRR = rrIntervals.reduce((sum, v) => sum + v, 0) / numBeats;
+    const centered = rrIntervals.map((rr) => rr - meanRR);
+    const baseline = lombScargle(
+      timestamps.map((ms) => ms / 1000),
+      hanningWindow(centered),
+      result.spectrum.map((p) => p.frequency)
+    );
+    const total = baseline.reduce((sum, v) => sum + v, 0);
+    const vlf = result.spectrum.filter((p) => p.frequency < FREQUENCY_BANDS.VLF.high);
+    const before = (100 * baseline.slice(0, vlf.length).reduce((sum, v) => sum + v, 0)) / total;
+    const after = vlf.reduce((sum, point) => sum + point.power, 0);
+    expect(before).toBeGreaterThan(7);
+    expect(after).toBeLessThan(before * 0.01);
     expect(result.lfPowerNorm).toBeGreaterThan(result.hfPowerNorm);
-    expect(result.lfPeak).toBeCloseTo(0.1, 1);
-  });
-
-  it('0.1 Hz peak still detected after detrending and windowing', () => {
-    const { rrIntervals, timestamps } = generateSinusoidalRR(1000, 50, 0.1, 150);
-    const result = availableFrequency(rrIntervals, timestamps);
-
-    // Detrending + windowing must not destroy the primary oscillation
-    expect(result.lfPeak).toBeCloseTo(0.1, 1);
-    expect(result.lfPowerNorm).toBeGreaterThan(0);
+    expect(result.lfPeak).toBe(0.1);
   });
 });
 

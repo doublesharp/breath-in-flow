@@ -31,40 +31,24 @@ async function requestCameraPermission(): Promise<PermissionStatus> {
   }
 }
 
-/**
- * Check if DeviceMotion is available and permitted.
- * iOS 13+ requires explicit permission request.
- * Android Capacitor WebView may not have DeviceMotionEvent — use @capacitor/motion instead.
- */
+/** Return the iOS 13+ DeviceMotion permission requester when the browser exposes one. */
+export function getIosMotionPermissionRequester(): (() => Promise<string>) | null {
+  if (typeof DeviceMotionEvent === 'undefined') return null;
+  const requester = (DeviceMotionEvent as unknown as { requestPermission?: () => Promise<string> })
+    .requestPermission;
+  return typeof requester === 'function' ? () => requester.call(DeviceMotionEvent) : null;
+}
+
+// The installed Capacitor Motion plugin also listens for browser events.
 async function requestMotionPermission(): Promise<PermissionStatus> {
-  // iOS 13+ requires explicit permission
-  if (
-    typeof window !== 'undefined' &&
-    'DeviceMotionEvent' in window &&
-    typeof (DeviceMotionEvent as unknown as { requestPermission?: () => Promise<string> })
-      .requestPermission === 'function'
-  ) {
-    try {
-      const permission = await (
-        DeviceMotionEvent as unknown as { requestPermission: () => Promise<string> }
-      ).requestPermission();
-      return permission === 'granted' ? 'granted' : 'denied';
-    } catch {
-      return 'denied';
-    }
+  if (typeof DeviceMotionEvent === 'undefined') return 'unknown';
+  const request = getIosMotionPermissionRequester();
+  if (!request) return 'granted';
+  try {
+    return (await request()) === 'granted' ? 'granted' : 'denied';
+  } catch {
+    return 'denied';
   }
-
-  // On native Capacitor, @capacitor/motion handles this — always available
-  if (Capacitor.isNativePlatform()) {
-    return 'granted';
-  }
-
-  // Desktop/web — check if DeviceMotionEvent exists
-  if (typeof window !== 'undefined' && 'DeviceMotionEvent' in window) {
-    return 'granted';
-  }
-
-  return 'unknown';
 }
 
 /**
@@ -72,8 +56,12 @@ async function requestMotionPermission(): Promise<PermissionStatus> {
  * Returns an object with the status of each permission.
  */
 export async function requestSensorPermissions(
-  mode: 'camera' | 'accelerometer' | 'dual'
+  mode: 'camera' | 'accelerometer' | 'dual',
+  signal?: AbortSignal
 ): Promise<{ camera: PermissionStatus; motion: PermissionStatus }> {
+  const cancelled = { camera: 'unknown', motion: 'unknown' } as const;
+  if (signal?.aborted) return cancelled;
+
   // Start gesture-gated motion access before yielding to any camera permission
   // promise. In dual mode this keeps both checks in the same user-activation turn.
   const motionPermission =
@@ -85,8 +73,23 @@ export async function requestSensorPermissions(
       ? requestCameraPermission()
       : Promise.resolve<PermissionStatus>('unknown');
 
-  const [camera, motion] = await Promise.all([cameraPermission, motionPermission]);
-  return { camera, motion };
+  const permissions = Promise.all([cameraPermission, motionPermission]).then(
+    ([camera, motion]) => ({ camera, motion })
+  );
+  if (!signal) return permissions;
+  // Browser prompts cannot be cancelled. Release the caller now and let the
+  // request above dispose of any camera stream that arrives later.
+  let abort!: () => void;
+  const interruption = new Promise<typeof cancelled>((resolve) => {
+    abort = () => resolve(cancelled);
+    signal.addEventListener('abort', abort, { once: true });
+    if (signal.aborted) abort();
+  });
+  try {
+    return await Promise.race([permissions, interruption]);
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
 }
 
 /** Explain which access is off and how to turn it on for this platform. */

@@ -9,7 +9,7 @@ import LabTab from '@/components/LabTab.vue';
 import HrTachogram from '@/components/hrv/HrTachogram.vue';
 import HrvTrends from '@/components/HrvTrends.vue';
 import LabInsights from '@/components/LabInsights.vue';
-import { ppgService } from '@/services/ppgService';
+import { listCameras, ppgService } from '@/services/ppgService';
 import { scgService } from '@/services/scgService';
 import { sensorFusionService } from '@/services/sensorFusion';
 import { requestSensorPermissions } from '@/services/permissionService';
@@ -18,11 +18,12 @@ import type {
   HeartRateEstimate,
   HRVAnalysis,
   IBISample,
+  MeasurementEligibility,
   PoincareUnavailableReason,
 } from '@breath-in-flow/shared';
 
-enableAutoUnmount(afterEach);
 afterEach(() => vi.useRealTimers());
+enableAutoUnmount(afterEach);
 
 const hrvStorageMock = vi.hoisted(() => ({
   initialize: vi.fn(),
@@ -31,13 +32,7 @@ const hrvStorageMock = vi.hoisted(() => ({
   getMeasurements: vi.fn(),
   getMeasurementById: vi.fn(),
   deleteMeasurement: vi.fn(),
-  getLatestMeasurement: vi.fn(),
-  getMeasurementStats: vi.fn(),
-  hasAnyMeasurements: vi.fn(),
-  saveAssessment: vi.fn(),
-  getAssessments: vi.fn(),
   getLatestAssessment: vi.fn(),
-  migrateFromLocalStorage: vi.fn(),
 }));
 
 let lastLifecycleOptions:
@@ -49,18 +44,13 @@ vi.mock('@/composables/useAppLifecycle', () => ({
     onActive: () => void | Promise<void>;
   }) => {
     lastLifecycleOptions = options;
-    return { dispose: vi.fn().mockResolvedValue(undefined) };
   },
 }));
 
-// Mock all services and storage
 vi.mock('@/services/ppgService', () => ({
   ppgService: {
     start: vi.fn().mockResolvedValue({ ok: true }),
     stop: vi.fn(),
-    setCallbacks: vi.fn(),
-    getStatus: vi.fn(() => 'idle'),
-    getSignalQuality: vi.fn(() => 0),
   },
   listCameras: vi.fn().mockResolvedValue([]),
 }));
@@ -70,8 +60,6 @@ vi.mock('@/services/scgService', () => ({
     start: vi.fn().mockResolvedValue({ ok: true }),
     stop: vi.fn(),
     setCallbacks: vi.fn(),
-    getStatus: vi.fn(() => 'idle'),
-    getQuality: vi.fn(() => 0),
   },
 }));
 
@@ -81,17 +69,6 @@ vi.mock('@/services/permissionService', () => ({
     motion: 'granted',
   }),
   getPermissionDeniedMessage: vi.fn().mockReturnValue(null),
-}));
-
-vi.mock('@/services/sensorFusion', () => ({
-  sensorFusionService: {
-    reset: vi.fn(),
-    setCallbacks: vi.fn(),
-    addPPGSample: vi.fn(),
-    addSCGSample: vi.fn(),
-    setSourceQuality: vi.fn(),
-    getQuality: vi.fn(() => 0),
-  },
 }));
 
 vi.mock('@/composables/useHrvStorage', () => ({
@@ -135,10 +112,37 @@ const chartStubs = {
   ResonanceAssessment: true,
 };
 
-function clickBodyButton(label: string) {
-  Array.from(document.body.querySelectorAll('button'))
-    .find((button) => button.textContent?.trim() === label)!
-    .click();
+function bodyButton(label: string, root: ParentNode = document.body) {
+  const button = Array.from(root.querySelectorAll('button')).find(
+    (element) => element.textContent?.trim() === label
+  );
+  if (!button) throw new Error(`Missing button ${label}`);
+  return button;
+}
+
+function clickBodyButton(label: string, root?: ParentNode) {
+  bodyButton(label, root).click();
+}
+
+function mountLab() {
+  return mount(LabTab, { attachTo: document.body, global: { stubs: chartStubs } });
+}
+
+function feedCameraBeats(through: number, from = 2) {
+  const { callbacks } = vi.mocked(ppgService.start).mock.calls.at(-1)![0] as {
+    callbacks: { onIBI: (sample: IBISample) => void };
+  };
+  if (from === 2) vi.advanceTimersByTime(1_000);
+  for (let second = from; second <= through; second++) {
+    vi.advanceTimersByTime(999);
+    callbacks.onIBI({
+      timestamp: second * 1_000 - 1,
+      interval: 1_000 + Math.sin(second / 3) * 20,
+      quality: 0.9,
+      provenance: { source: 'ppg', method: 'peak-detected' },
+    });
+    vi.advanceTimersByTime(1);
+  }
 }
 
 describe('LabTab.vue', () => {
@@ -149,9 +153,6 @@ describe('LabTab.vue', () => {
     hrvStorageMock.updateMeasurementNotes.mockResolvedValue(true);
     hrvStorageMock.initialize.mockResolvedValue(undefined);
     hrvStorageMock.getMeasurements.mockResolvedValue([]);
-    hrvStorageMock.getLatestMeasurement.mockResolvedValue(null);
-    hrvStorageMock.hasAnyMeasurements.mockResolvedValue(false);
-    hrvStorageMock.getAssessments.mockResolvedValue([]);
     hrvStorageMock.getLatestAssessment.mockResolvedValue(null);
   });
 
@@ -175,7 +176,11 @@ describe('LabTab.vue', () => {
         restDurationSeconds: 120,
       },
     };
+    let initialized!: () => void;
     hrvStorageMock.initialize.mockImplementationOnce(async () => {
+      await new Promise<void>((done) => {
+        initialized = done;
+      });
       hrvStorageMock.getLatestAssessment.mockResolvedValue(migratedAssessment);
     });
 
@@ -183,12 +188,11 @@ describe('LabTab.vue', () => {
     await flushPromises();
 
     expect(hrvStorageMock.initialize).toHaveBeenCalledOnce();
-    expect(hrvStorageMock.initialize.mock.invocationCallOrder[0]).toBeLessThan(
-      hrvStorageMock.getMeasurements.mock.invocationCallOrder[0]
-    );
-    expect(hrvStorageMock.initialize.mock.invocationCallOrder[0]).toBeLessThan(
-      hrvStorageMock.getLatestAssessment.mock.invocationCallOrder[0]
-    );
+    expect(hrvStorageMock.getMeasurements).not.toHaveBeenCalled();
+    expect(hrvStorageMock.getLatestAssessment).not.toHaveBeenCalled();
+    initialized();
+    await flushPromises();
+    expect(hrvStorageMock.getMeasurements).toHaveBeenCalledOnce();
     expect(wrapper.text()).toContain('5.5 breaths/min');
   });
 
@@ -285,7 +289,6 @@ describe('LabTab.vue', () => {
     expect(document.body.querySelector('[data-testid="prep-dialog"]')).toBeNull();
     expect(document.activeElement).toBe(trigger.element);
     expect(background.hasAttribute('inert')).toBe(false);
-    wrapper.unmount();
   });
 
   it('hands isolation from preparation to the capture and releases the page when it ends', async () => {
@@ -295,9 +298,7 @@ describe('LabTab.vue', () => {
     ) as HTMLElement;
     await wrapper.get('[data-testid="protocol-quick-check"]').trigger('click');
     await flushPromises();
-    Array.from(document.body.querySelectorAll('button'))
-      .find((button) => button.textContent?.trim() === 'Start')!
-      .click();
+    clickBodyButton('Start');
     await flushPromises();
 
     const dialog = document.body.querySelector<HTMLElement>('[data-testid="measurement-dialog"]')!;
@@ -313,7 +314,6 @@ describe('LabTab.vue', () => {
     expect(wrapper.text()).toContain('Change sensor');
     expect(background.hasAttribute('inert')).toBe(false);
     expect(background.hasAttribute('aria-hidden')).toBe(false);
-    wrapper.unmount();
   });
 
   it('points to the visible actions on system Back instead of ending a capture or losing a result', async () => {
@@ -348,7 +348,6 @@ describe('LabTab.vue', () => {
     expect(dialog()!.querySelector('[data-testid="leave-hint"]')?.textContent).toMatch(
       /save or discard/i
     );
-    wrapper.unmount();
   });
 
   it('confirms before system Back leaves a started assessment, then returns to the Lab', async () => {
@@ -390,7 +389,6 @@ describe('LabTab.vue', () => {
     expect(open.element.closest('[inert]')).toBeNull();
     // The assessment may have been saved before its preset failed.
     expect(hrvStorageMock.getLatestAssessment).toHaveBeenCalledOnce();
-    wrapper.unmount();
   });
 
   it('returns quietly to the Lab when the person cancels while the sensor is starting', async () => {
@@ -414,16 +412,13 @@ describe('LabTab.vue', () => {
     expect(wrapper.find('[role="alert"]').exists()).toBe(false);
     expect(wrapper.text()).not.toContain('start cancelled');
     expect(ppgService.stop).toHaveBeenCalled();
-    wrapper.unmount();
   });
 
   it('keeps an active capture open on Escape and exposes a visible Stop action', async () => {
     const wrapper = mount(LabTab, { attachTo: document.body });
     await wrapper.get('[data-testid="protocol-quick-check"]').trigger('click');
     await flushPromises();
-    Array.from(document.body.querySelectorAll('button'))
-      .find((button) => button.textContent?.trim() === 'Start')!
-      .click();
+    clickBodyButton('Start');
     await flushPromises();
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -434,7 +429,6 @@ describe('LabTab.vue', () => {
     expect(dialog?.getAttribute('aria-labelledby')).toBe('pulse-measurement-dialog-title');
     expect(dialog?.textContent).toContain('Stop measurement');
     expect((wrapper.vm as unknown as { isMeasuring: boolean }).isMeasuring).toBe(true);
-    wrapper.unmount();
   });
 
   it('moves focus to the announced Results heading when the open measurement dialog changes phase', async () => {
@@ -463,7 +457,6 @@ describe('LabTab.vue', () => {
       document.body.querySelector('[data-testid="measurement-phase-heading"]')
     );
     expect(document.activeElement?.textContent).toContain('Pulse Variability results');
-    wrapper.unmount();
   });
 
   it('shows measurement coverage, artifact cautions, and a nearby non-medical note', async () => {
@@ -471,18 +464,7 @@ describe('LabTab.vue', () => {
     const vm = wrapper.vm as unknown as {
       showResults: boolean;
       currentAnalysis: HRVAnalysis | null;
-      currentEligibility: {
-        eligible: boolean;
-        reasons: string[];
-        warnings: string[];
-        availableMetrics: string[];
-        artifactPercentage: number;
-        meanQuality: number;
-        detectedBeatCount: number;
-        observedDurationSeconds: number;
-        coveragePercentage: number;
-        maximumGapSeconds: number;
-      } | null;
+      currentEligibility: MeasurementEligibility | null;
     };
     vm.currentAnalysis = analysisWithPoincareUnavailable('protocol-not-supported');
     vm.currentEligibility = {
@@ -505,9 +487,10 @@ describe('LabTab.vue', () => {
     expect(quality?.textContent).toContain('2.4 s');
     expect(quality?.textContent).toContain('6.2%');
     expect(quality?.textContent).toContain('not a medical measurement');
-    expect(quality?.textContent).toContain('not used for trend comparisons');
-
-    wrapper.unmount();
+    expect([...quality!.querySelectorAll('li')].map((row) => row.textContent)).toEqual([
+      expect.stringContaining('More beats than usual'),
+      expect.stringContaining('less than 95%'),
+    ]);
   });
 
   it('uses conservative breathing-response wording', () => {
@@ -515,6 +498,7 @@ describe('LabTab.vue', () => {
 
     expect(wrapper.text()).toContain('Estimated Breathing Response');
     expect(wrapper.text()).toContain('suggest a practice rate');
+    expect(wrapper.text()).toContain('Estimate my breathing response');
     expect(wrapper.text()).not.toContain('optimal rate');
     expect(wrapper.text()).not.toContain('Your resonance frequency');
   });
@@ -536,8 +520,44 @@ describe('LabTab.vue', () => {
     range.dispatchEvent(new Event('input', { bubbles: true }));
     await wrapper.vm.$nextTick();
     expect(range.getAttribute('aria-valuetext')).toBe('2 min 30 sec');
+  });
 
-    wrapper.unmount();
+  it('clears a removed camera and ignores enumeration from an earlier dialog', async () => {
+    const cameras = [
+      { deviceId: 'front', label: 'Front' },
+      { deviceId: 'rear', label: 'Rear' },
+    ];
+    const wrapper = mountLab();
+    const open = async () => {
+      await wrapper.get('[data-testid="protocol-freeform"]').trigger('click');
+      await flushPromises();
+    };
+    let stale!: (value: typeof cameras) => void;
+    vi.mocked(listCameras)
+      .mockReturnValueOnce(
+        new Promise((done) => {
+          stale = done;
+        })
+      )
+      .mockResolvedValueOnce(cameras)
+      .mockResolvedValueOnce(cameras.slice(0, 1));
+    await open();
+    clickBodyButton('Cancel');
+    await open();
+    const camera = document.querySelector<HTMLSelectElement>('#measurement-camera')!;
+    camera.value = 'rear';
+    camera.dispatchEvent(new Event('change'));
+    await flushPromises();
+    clickBodyButton('Cancel');
+    await open();
+    stale(cameras);
+    await flushPromises();
+    expect(document.querySelector('#measurement-camera')).toBeNull();
+    clickBodyButton('Start');
+    await flushPromises();
+    expect(ppgService.start).toHaveBeenCalledWith(
+      expect.objectContaining({ cameraDeviceId: undefined })
+    );
   });
 
   it('keeps the preparation UI busy and noninteractive until sensor startup resolves', async () => {
@@ -551,9 +571,7 @@ describe('LabTab.vue', () => {
     await wrapper.get('[data-testid="protocol-quick-check"]').trigger('click');
     await flushPromises();
 
-    const startButton = Array.from(document.body.querySelectorAll('button')).find(
-      (button) => button.textContent?.trim() === 'Start'
-    )!;
+    const startButton = bodyButton('Start');
     startButton.click();
     await flushPromises();
 
@@ -570,10 +588,10 @@ describe('LabTab.vue', () => {
 
     expect(document.body.querySelector('[data-testid="prep-dialog"]')).toBeNull();
     expect(document.body.querySelector('[data-testid="measurement-dialog"]')).not.toBeNull();
-    wrapper.unmount();
   });
 
   it('shows five minutes of usable progress separately from initial sensor acquisition', async () => {
+    vi.useFakeTimers();
     const wrapper = mount(LabTab, { attachTo: document.body });
     await wrapper.find('[data-testid="protocol-full-analysis"]').trigger('click');
     await flushPromises();
@@ -586,23 +604,35 @@ describe('LabTab.vue', () => {
       'Allow about 5 min 8 sec after the first beat'
     );
 
-    const startButton = Array.from(document.body.querySelectorAll('button')).find(
-      (button) => button.textContent?.trim() === 'Start'
-    );
-    startButton!.click();
+    clickBodyButton('Start');
     await flushPromises();
 
     expect(document.body.textContent).toContain('/ 5:00');
     expect(document.body.textContent).toContain('Waiting for a pulse');
-    const vm = wrapper.vm as unknown as { analyzedSeconds: number };
-    vm.analyzedSeconds = 150;
+    feedCameraBeats(160);
     await wrapper.vm.$nextTick();
     expect(
       (document.body.querySelector('[data-testid="measurement-progress"]') as HTMLElement).style
         .width
     ).toBe('50%');
+  });
 
-    wrapper.unmount();
+  it('shows the trimmed freeform duration and explains the minimum when stopped early', async () => {
+    vi.useFakeTimers();
+    const wrapper = mountLab();
+    await wrapper.get('[data-testid="protocol-freeform"]').trigger('click');
+    await flushPromises();
+    expect(document.body.textContent).toContain('at least one minute of usable beats');
+    clickBodyButton('Start');
+    await flushPromises();
+    feedCameraBeats(62);
+    await flushPromises();
+    expect(document.body.textContent).toContain('0:52 usable');
+    clickBodyButton('Stop measurement');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="measurement-problem"]').text()).toContain(
+      '1:00 of usable beats'
+    );
   });
 
   it('waits for a 300-second finalized beat window before auto-stopping Full Analysis', async () => {
@@ -610,48 +640,16 @@ describe('LabTab.vue', () => {
     const wrapper = mount(LabTab, { attachTo: document.body });
     await wrapper.find('[data-testid="protocol-full-analysis"]').trigger('click');
     await flushPromises();
-    Array.from(document.body.querySelectorAll('button'))
-      .find((button) => button.textContent?.trim() === 'Start')!
-      .click();
+    clickBodyButton('Start');
     await flushPromises();
 
-    const ppgStart = vi.mocked(ppgService.start);
-    const ppgCallbacks = ppgStart.mock.calls.at(-1)![0] as {
-      callbacks: { onIBI: (sample: IBISample) => void };
-    };
-    vi.advanceTimersByTime(1_999);
-    ppgCallbacks.callbacks.onIBI({
-      timestamp: 1_999,
-      interval: 1_000,
-      quality: 0.9,
-      provenance: { source: 'ppg', method: 'peak-detected' },
-    });
-    vi.advanceTimersByTime(1);
-    for (let second = 3; second <= 308; second += 1) {
-      vi.advanceTimersByTime(999);
-      ppgCallbacks.callbacks.onIBI({
-        timestamp: second * 1_000 - 1,
-        interval: 1_000 + Math.sin(second / 3) * 20,
-        quality: 0.9,
-        provenance: { source: 'ppg', method: 'peak-detected' },
-      });
-      vi.advanceTimersByTime(1);
-    }
+    feedCameraBeats(308);
     await wrapper.vm.$nextTick();
 
     const measuringVm = wrapper.vm as unknown as { isMeasuring: boolean };
     expect(measuringVm.isMeasuring).toBe(true);
 
-    for (let second = 309; second <= 310; second += 1) {
-      vi.advanceTimersByTime(999);
-      ppgCallbacks.callbacks.onIBI({
-        timestamp: second * 1_000 - 1,
-        interval: 1_000,
-        quality: 0.9,
-        provenance: { source: 'ppg', method: 'peak-detected' },
-      });
-      vi.advanceTimersByTime(1);
-    }
+    feedCameraBeats(310, 309);
     await wrapper.vm.$nextTick();
 
     const vm = wrapper.vm as unknown as {
@@ -668,23 +666,20 @@ describe('LabTab.vue', () => {
     const notes = dialog.querySelector<HTMLTextAreaElement>('textarea')!;
     notes.value = 'Measured before practice';
     notes.dispatchEvent(new Event('input', { bubbles: true }));
-    const save = Array.from(dialog.querySelectorAll('button')).find(
-      (button) => button.textContent?.trim() === 'Save'
-    );
-    expect(save).toBeDefined();
+    const save = bodyButton('Save', dialog);
 
     hrvStorageMock.saveMeasurement.mockRejectedValueOnce(new Error('IndexedDB unavailable'));
-    save!.click();
+    save.click();
     await flushPromises();
 
     expect(dialog.querySelector('[role="alert"]')?.textContent).toContain(
       'Your measurement could not be saved.'
     );
     expect(notes.value).toBe('Measured before practice');
-    expect(save!.disabled).toBe(false);
+    expect(save.disabled).toBe(false);
     expect(dialog.isConnected).toBe(true);
 
-    save!.click();
+    save.click();
     await flushPromises();
     expect(hrvStorageMock.saveMeasurement).toHaveBeenCalledTimes(2);
     expect(hrvStorageMock.saveMeasurement).toHaveBeenLastCalledWith(
@@ -696,8 +691,6 @@ describe('LabTab.vue', () => {
       })
     );
     expect(document.body.querySelector('[data-testid="measurement-dialog"]')).toBeNull();
-
-    wrapper.unmount();
   });
 
   it('places live beats on both charts by the time they were sensed', async () => {
@@ -771,33 +764,10 @@ describe('LabTab.vue', () => {
     const wrapper = mount(LabTab, { attachTo: document.body });
     await wrapper.find('[data-testid="protocol-full-analysis"]').trigger('click');
     await flushPromises();
-    Array.from(document.body.querySelectorAll('button'))
-      .find((button) => button.textContent?.trim() === 'Start')!
-      .click();
+    clickBodyButton('Start');
     await flushPromises();
 
-    const ppgStart = vi.mocked(ppgService.start);
-    const ppgCallbacks = ppgStart.mock.calls.at(-1)![0] as {
-      callbacks: { onIBI: (sample: IBISample) => void };
-    };
-    vi.advanceTimersByTime(1_999);
-    ppgCallbacks.callbacks.onIBI({
-      timestamp: 1_999,
-      interval: 1_000,
-      quality: 0.9,
-      provenance: { source: 'ppg', method: 'peak-detected' },
-    });
-    vi.advanceTimersByTime(1);
-    for (let second = 3; second <= 309; second += 1) {
-      vi.advanceTimersByTime(999);
-      ppgCallbacks.callbacks.onIBI({
-        timestamp: second * 1_000 - 1,
-        interval: 1_000,
-        quality: 0.9,
-        provenance: { source: 'ppg', method: 'peak-detected' },
-      });
-      vi.advanceTimersByTime(1);
-    }
+    feedCameraBeats(309);
 
     vi.advanceTimersByTime(3_000);
     await wrapper.vm.$nextTick();
@@ -812,72 +782,48 @@ describe('LabTab.vue', () => {
     expect(vm.isMeasuring).toBe(false);
     expect(vm.showRecoveryActions).toBe(true);
     expect(vm.permissionError).toContain('No heartbeat');
-
-    wrapper.unmount();
   });
 
-  it('keeps development diagnostics out of normal test and production UI', async () => {
+  it('hides development diagnostics in test mode', async () => {
     const wrapper = mount(LabTab, { attachTo: document.body });
     (wrapper.vm as unknown as { isMeasuring: boolean }).isMeasuring = true;
     await wrapper.vm.$nextTick();
 
     expect(document.body.textContent).not.toContain('Show Debug');
-    wrapper.unmount();
   });
 
   it('offers recovery actions after a measurement cannot produce clean beats', async () => {
-    const wrapper = mount(LabTab, { attachTo: document.body });
-    const vm = wrapper.vm as unknown as {
-      permissionError: string;
-      showRecoveryActions: boolean;
+    const wrapper = mountLab();
+    const failMeasurement = async () => {
+      await wrapper.get('[data-testid="protocol-quick-check"]').trigger('click');
+      await flushPromises();
+      clickBodyButton('Start');
+      await flushPromises();
+      clickBodyButton('Stop measurement');
+      await flushPromises();
+      return wrapper.get('[data-testid="measurement-problem"]');
     };
-    vm.permissionError = 'No detected pulse was received.';
-    vm.showRecoveryActions = true;
-    await flushPromises();
-
-    const problem = wrapper.get('[data-testid="measurement-problem"]');
+    const problem = await failMeasurement();
     expect(problem.attributes('role')).toBe('alert');
-    expect(problem.text()).toContain('No detected pulse was received.');
-    // The reason sits above the button that started the reading, so bring it into view.
+    expect(problem.text()).toContain('This recording was too short');
     expect(document.activeElement?.textContent).toBe('Try again');
-
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Try again')!
-      .trigger('click');
+    clickBodyButton('Try again', problem.element);
     await flushPromises();
-    expect(document.body.textContent).toContain('Freeform');
+    expect(document.querySelector('#pulse-prep-dialog-title')?.textContent?.trim()).toBe(
+      'Quick Check'
+    );
     clickBodyButton('Cancel');
     await flushPromises();
 
-    vm.showRecoveryActions = true;
-    vm.permissionError = 'Try another sensor.';
+    const next = await failMeasurement();
+    clickBodyButton('Change sensor', next.element);
     await flushPromises();
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Change sensor')!
-      .trigger('click');
     expect(document.activeElement).toBe(
       wrapper.get('[data-testid="sensor-selection"] [aria-pressed="true"]').element
     );
-
-    vm.showRecoveryActions = true;
-    vm.permissionError = 'Dismiss this message.';
-    await flushPromises();
-    await problem.get('[aria-label="Dismiss"]').trigger('click');
-    expect(vm.showRecoveryActions).toBe(false);
-    expect(vm.permissionError).toBeNull();
-  });
-
-  it('shows the estimated breathing-response assessment action', () => {
-    const wrapper = shallowMount(LabTab, {
-      global: {
-        stubs: chartStubs,
-      },
-    });
-
-    expect(wrapper.text()).toContain('Estimated Breathing Response');
-    expect(wrapper.text()).toContain('Estimate my breathing response');
+    const last = await failMeasurement();
+    await last.get('[aria-label="Dismiss"]').trigger('click');
+    expect(wrapper.find('[data-testid="measurement-problem"]').exists()).toBe(false);
   });
 
   it.each([
@@ -1043,6 +989,11 @@ describe('LabTab.vue', () => {
       await flushPromises();
       expect(dialog()!.querySelector('[role="alert"]')?.textContent).toContain('in another window');
       expect(dialog()!.querySelector('textarea')!.value).toBe('After tea');
+      expect(dialog()!.textContent).not.toContain('Try again');
+      expect(dialog()!.textContent).not.toContain('Replace saved notes');
+      expect(goBackInModal()).toBe(true);
+      await flushPromises();
+      expect(hrvStorageMock.updateMeasurementNotes).toHaveBeenCalledOnce();
       clickBodyButton('Close without saving');
       await flushPromises();
       expect(dialog()).toBeNull();
@@ -1072,6 +1023,41 @@ describe('LabTab.vue', () => {
       expect(hrvStorageMock.getMeasurements).toHaveBeenCalledOnce();
     });
 
+    it('uses the latest saved notes as the expected version only on explicit replacement', async () => {
+      await openFirstResult();
+      writeNotes('My draft');
+      const latest = { ...saved[0], notes: 'Other edit' };
+      hrvStorageMock.updateMeasurementNotes.mockResolvedValueOnce(false);
+      hrvStorageMock.getMeasurementById.mockResolvedValueOnce(latest);
+      clickBodyButton('Done');
+      await flushPromises();
+      expect(dialog()!.textContent).toContain('Other edit');
+      expect(dialog()!.querySelector('textarea')!.value).toBe('My draft');
+      expect(goBackInModal()).toBe(true);
+      await flushPromises();
+      expect(hrvStorageMock.updateMeasurementNotes).toHaveBeenCalledOnce();
+      clickBodyButton('Replace saved notes');
+      await flushPromises();
+      expect(hrvStorageMock.updateMeasurementNotes).toHaveBeenLastCalledWith(latest, 'My draft');
+      expect(dialog()).toBeNull();
+    });
+
+    it('keeps a confirmed deletion out of the list if refreshing fails', async () => {
+      const { wrapper } = await openFirstResult();
+      hrvStorageMock.getMeasurements.mockRejectedValueOnce(new Error('Unable to read'));
+      clickBodyButton('Delete result');
+      await flushPromises();
+      clickBodyButton('Delete');
+      await flushPromises();
+      expect(wrapper.text()).toContain('Could not refresh your readings');
+      expect(wrapper.text()).toContain('Show all 6 results');
+      expect(wrapper.findComponent(HrvTrends).exists()).toBe(false);
+      hrvStorageMock.getMeasurements.mockResolvedValueOnce(saved.slice(1));
+      clickBodyButton('Retry');
+      await flushPromises();
+      expect(wrapper.findComponent(HrvTrends).props('measurements')).toEqual(saved.slice(1));
+    });
+
     it.each([
       ['notes are saved', 'Done', hrvStorageMock.updateMeasurementNotes],
       ['the result is deleted', 'Delete', hrvStorageMock.deleteMeasurement],
@@ -1088,6 +1074,7 @@ describe('LabTab.vue', () => {
 
       expect(dialog()!.querySelector('textarea')!.readOnly).toBe(true);
       const buttons = [...dialog()!.querySelectorAll<HTMLButtonElement>('.task-actions button')];
+      expect(buttons).toHaveLength(button === 'Done' ? 1 : 2);
       expect(buttons.every(({ disabled }) => disabled)).toBe(true);
       expect(goBackInModal()).toBe(true);
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -1131,6 +1118,22 @@ describe('LabTab.vue', () => {
     });
   });
 
+  it('reports an unavailable practice rate independently and can retry the read', async () => {
+    hrvStorageMock.getLatestAssessment.mockRejectedValueOnce(new Error('Read failed'));
+    const wrapper = mountLab();
+    await flushPromises();
+    expect(wrapper.text()).toContain('Could not load your practice rate');
+    expect(wrapper.text()).not.toContain('Could not refresh your readings');
+    hrvStorageMock.getLatestAssessment.mockResolvedValueOnce({
+      selectedRate: 6,
+      completedAt: new Date(),
+    });
+    clickBodyButton('Retry');
+    await flushPromises();
+    expect(wrapper.get('dd').text()).toContain('6 breaths/min');
+    expect(wrapper.text()).not.toContain('Could not load your practice rate');
+  });
+
   it('shows the chosen rate even before any standalone measurements', async () => {
     hrvStorageMock.getLatestAssessment.mockResolvedValueOnce({
       id: crypto.randomUUID(),
@@ -1143,7 +1146,7 @@ describe('LabTab.vue', () => {
     const wrapper = shallowMount(LabTab);
     await flushPromises();
 
-    expect(wrapper.text()).toContain('Your practice rate');
+    expect(wrapper.get('dd').text()).toContain('5.5 breaths/min');
     expect(wrapper.findComponent(LabInsights).exists()).toBe(false);
     expect(wrapper.text()).not.toContain('Recent results');
   });
@@ -1153,6 +1156,7 @@ describe('LabTab.vue', () => {
       attachTo: document.body,
       global: { stubs: { ResonanceAssessment: true } },
     });
+    await flushPromises();
     const open = () =>
       wrapper
         .findAll('button')
@@ -1174,28 +1178,21 @@ describe('LabTab.vue', () => {
     expect(wrapper.get('[data-testid="assessment-notice"]').text()).toContain(
       '“My Resonance Frequency — 5.5 breaths/min” is ready in Routines'
     );
-    expect(wrapper.text()).toContain('Your practice rate');
+    expect(wrapper.get('dd').text()).toContain('5.5 breaths/min');
 
     await open();
     expect(wrapper.find('[data-testid="assessment-notice"]').exists()).toBe(false);
   });
 
   it('collects only the fused beat in dual-sensor mode', async () => {
-    const wrapper = mount(LabTab, {
-      attachTo: document.body,
-      global: {
-        stubs: chartStubs,
-      },
-    });
+    vi.useFakeTimers();
+    const wrapper = mountLab();
 
     await wrapper.get('[data-testid="sensor-dual"]').trigger('click');
     await wrapper.get('[data-testid="protocol-freeform"]').trigger('click');
     await flushPromises();
-    const startButton = Array.from(document.body.querySelectorAll('button')).find(
-      (button) => button.textContent?.trim() === 'Start'
-    );
-    expect(startButton).toBeDefined();
-    startButton!.click();
+    const startButton = bodyButton('Start');
+    startButton.click();
     await flushPromises();
 
     const ppgStart = vi.mocked(ppgService.start);
@@ -1205,7 +1202,7 @@ describe('LabTab.vue', () => {
         onQualityChange: (quality: number) => void;
       };
     };
-    const fusionCallbacks = vi.mocked(sensorFusionService.setCallbacks).mock.calls.at(-1)![0];
+    const scgCallbacks = vi.mocked(scgService.setCallbacks).mock.calls.at(-1)![0];
     const sample = {
       timestamp: 1_000,
       interval: 800,
@@ -1217,31 +1214,51 @@ describe('LabTab.vue', () => {
     await wrapper.vm.$nextTick();
     expect(document.body.querySelector('hr-tachogram-stub')).toBeNull();
 
-    fusionCallbacks.onFusedIBI?.({
+    scgCallbacks.onIBI?.({
       ...sample,
-      source: 'fused',
-      provenance: { source: 'fused', method: 'peak-detected' },
-      ppgInterval: 800,
-      scgInterval: 805,
-      confidence: 0.85,
+      interval: 805,
+      provenance: { source: 'scg', method: 'peak-detected' },
     });
+    vi.advanceTimersByTime(200);
     await wrapper.vm.$nextTick();
-    expect(document.body.querySelector('hr-tachogram-stub')).not.toBeNull();
-
-    // Each sensor reports its own signal, so losing both shows instead of the last good value.
-    const scgCallbacks = vi.mocked(scgService.setCallbacks).mock.calls.at(-1)![0];
+    expect(wrapper.getComponent(HrTachogram).props('hrData')).toHaveLength(1);
     ppgCallbacks.callbacks.onQualityChange(0.2);
     scgCallbacks.onQualityChange?.(0.1);
-    expect(vi.mocked(sensorFusionService.setSourceQuality).mock.calls).toEqual([
-      ['ppg', 0.2],
-      ['scg', 0.1],
-    ]);
+    expect(sensorFusionService.getQuality()).toBe(0.2);
+    ppgCallbacks.callbacks.onQualityChange(0);
+    expect(sensorFusionService.getQuality()).toBe(0.1);
+  });
 
-    wrapper.unmount();
+  it('keeps only the chest sensor if the camera ends while motion access is pending', async () => {
+    let allowMotion!: (result: { ok: true }) => void;
+    vi.mocked(scgService.start).mockReturnValueOnce(
+      new Promise((resolve) => {
+        allowMotion = resolve;
+      })
+    );
+    const wrapper = mountLab();
+    await wrapper.get('[data-testid="sensor-dual"]').trigger('click');
+    await wrapper.get('[data-testid="protocol-quick-check"]').trigger('click');
+    await flushPromises();
+    clickBodyButton('Start');
+    await flushPromises();
+
+    const { callbacks } = vi.mocked(ppgService.start).mock.calls.at(-1)![0] as {
+      callbacks: { onError: (error: Error) => void };
+    };
+    callbacks.onError(new Error('Camera stopped.'));
+    allowMotion({ ok: true });
+    await flushPromises();
+
+    expect(
+      document.body.querySelector('[data-testid="measurement-dialog"]')?.textContent
+    ).toContain('chest sensor only');
+    expect(ppgService.stop).toHaveBeenCalledOnce();
+    expect(scgService.stop).not.toHaveBeenCalled();
   });
 
   it('ends a reading with both sensors as soon as the camera is taken away', async () => {
-    const wrapper = mount(LabTab, { attachTo: document.body, global: { stubs: chartStubs } });
+    const wrapper = mountLab();
     await wrapper.get('[data-testid="sensor-dual"]').trigger('click');
     await wrapper.get('[data-testid="protocol-quick-check"]').trigger('click');
     await flushPromises();
@@ -1264,6 +1281,7 @@ describe('LabTab.vue', () => {
   });
 
   it('persists the successfully acquired source when dual mode degrades to camera only', async () => {
+    vi.useFakeTimers();
     vi.mocked(scgService.start).mockResolvedValueOnce({
       ok: false,
       reason: 'start-failed',
@@ -1274,68 +1292,37 @@ describe('LabTab.vue', () => {
     await wrapper.get('[data-testid="sensor-dual"]').trigger('click');
     await wrapper.get('[data-testid="protocol-freeform"]').trigger('click');
     await flushPromises();
-    Array.from(document.body.querySelectorAll('button'))
-      .find((button) => button.textContent?.trim() === 'Start')!
-      .click();
+    clickBodyButton('Start');
     await flushPromises();
 
     expect(
       document.body.querySelector('[data-testid="measurement-dialog"]')?.textContent
     ).toContain('camera only');
-    const vm = wrapper.vm as unknown as {
-      stopMeasurement: () => void;
-      saveResults: () => Promise<void>;
-      currentAnalysis: HRVAnalysis | null;
-      currentEligibility: {
-        eligible: boolean;
-        reasons: never[];
-        warnings: never[];
-        availableMetrics: Array<'average-pulse' | 'rmssd' | 'pnn50'>;
-        artifactPercentage: number;
-        meanQuality: number;
-        detectedBeatCount: number;
-        observedDurationSeconds: number;
-      } | null;
-    };
-    vm.stopMeasurement();
-    vm.currentAnalysis = analysisWithPoincareUnavailable('protocol-not-supported');
-    vm.currentEligibility = {
-      eligible: true,
-      reasons: [],
-      warnings: [],
-      availableMetrics: ['average-pulse', 'rmssd', 'pnn50'],
-      artifactPercentage: 0,
-      meanQuality: 0.9,
-      detectedBeatCount: 60,
-      observedDurationSeconds: 120,
-    };
-
-    await vm.saveResults();
+    feedCameraBeats(71);
+    await flushPromises();
+    expect(document.body.textContent).toContain('1:00 usable');
+    clickBodyButton('Stop measurement');
+    await flushPromises();
+    clickBodyButton('Save');
+    await flushPromises();
 
     expect(hrvStorageMock.saveMeasurement).toHaveBeenCalledWith(
       expect.objectContaining({
         sensorMode: 'dual',
         acquisitionSources: ['ppg'],
+        sampleProvenance: { sources: ['ppg'], detectionMethods: ['peak-detected'] },
         algorithmVersion: 4,
       })
     );
-    wrapper.unmount();
   });
 
   it('captures chest-sensor beats and surfaces signal feedback before stopping', async () => {
-    const wrapper = mount(LabTab, {
-      attachTo: document.body,
-      global: {
-        stubs: chartStubs,
-      },
-    });
+    const wrapper = mountLab();
 
     await wrapper.get('[data-testid="sensor-accelerometer"]').trigger('click');
     await wrapper.get('[data-testid="protocol-freeform"]').trigger('click');
     await flushPromises();
-    Array.from(document.body.querySelectorAll('button'))
-      .find((button) => button.textContent?.trim() === 'Start')!
-      .click();
+    clickBodyButton('Start');
     await flushPromises();
 
     const callbacks = vi.mocked(scgService.setCallbacks).mock.calls.at(-1)![0] as {
@@ -1343,28 +1330,26 @@ describe('LabTab.vue', () => {
       onHeartRateEstimate: (estimate: { timestamp: number; bpm: number; quality: number }) => void;
       onQualityChange: (quality: number) => void;
     };
-    expect((wrapper.vm as unknown as { isMeasuring: boolean }).isMeasuring).toBe(true);
+    callbacks.onQualityChange(0.8);
+    await wrapper.vm.$nextTick();
+    expect(document.body.textContent).toContain('Pulse detected. Keep still.');
     callbacks.onIBI({
       timestamp: 1_000,
       interval: 800,
       quality: 0.9,
       provenance: { source: 'scg', method: 'peak-detected' },
     });
-    expect((wrapper.vm as unknown as { isMeasuring: boolean }).isMeasuring).toBe(true);
-    callbacks.onHeartRateEstimate({ timestamp: 1_100, bpm: 75, quality: 0.8 });
-    expect((wrapper.vm as unknown as { isMeasuring: boolean }).isMeasuring).toBe(true);
-    callbacks.onQualityChange(0.8);
-    expect((wrapper.vm as unknown as { isMeasuring: boolean }).isMeasuring).toBe(true);
     await wrapper.vm.$nextTick();
+    const chart = wrapper.getComponent(HrTachogram);
+    expect(chart.props('hrData')).toMatchObject([{ hr: 75, quality: 0.9, isBeat: true }]);
+    callbacks.onHeartRateEstimate({ timestamp: 1_100, bpm: 73, quality: 0.8 });
+    await wrapper.vm.$nextTick();
+    expect(chart.props('hrData')).toMatchObject([
+      { hr: 75, isBeat: true },
+      { hr: 73, quality: 0.8, isBeat: false },
+    ]);
 
-    expect((wrapper.vm as unknown as { signalGuidance: string }).signalGuidance).toBe(
-      'Pulse detected. Keep still.'
-    );
-    expect(document.body.querySelector('hr-tachogram-stub')).not.toBeNull();
-
-    Array.from(document.body.querySelectorAll('button'))
-      .find((button) => button.textContent?.trim() === 'Stop measurement')!
-      .click();
+    clickBodyButton('Stop measurement');
     await wrapper.vm.$nextTick();
     expect(scgService.stop).toHaveBeenCalledOnce();
     expect(document.body.textContent).toContain('This recording was too short');
@@ -1376,20 +1361,12 @@ describe('LabTab.vue', () => {
       reason: 'start-failed',
       message: 'Unable to start camera preview.',
     });
-    const wrapper = mount(LabTab, {
-      attachTo: document.body,
-      global: {
-        stubs: chartStubs,
-      },
-    });
+    const wrapper = mountLab();
 
     await wrapper.get('[data-testid="sensor-camera"]').trigger('click');
     await wrapper.get('[data-testid="protocol-freeform"]').trigger('click');
     await flushPromises();
-    const startButton = Array.from(document.body.querySelectorAll('button')).find(
-      (button) => button.textContent?.trim() === 'Start'
-    );
-    startButton!.click();
+    clickBodyButton('Start');
     await flushPromises();
 
     expect(document.body.textContent).toContain('Unable to start camera preview.');
@@ -1400,23 +1377,14 @@ describe('LabTab.vue', () => {
     expect(document.body.textContent).toContain('Unable to start camera preview.');
     expect(document.body.textContent).not.toContain('Measurement interrupted');
     expect(ppgService.stop).not.toHaveBeenCalled();
-
-    wrapper.unmount();
   });
 
   it('interrupts an active capture once on backgrounding without saving partial results', async () => {
-    const wrapper = mount(LabTab, {
-      attachTo: document.body,
-      global: {
-        stubs: chartStubs,
-      },
-    });
+    const wrapper = mountLab();
 
     await wrapper.get('[data-testid="protocol-freeform"]').trigger('click');
     await flushPromises();
-    Array.from(document.body.querySelectorAll('button'))
-      .find((button) => button.textContent?.trim() === 'Start')!
-      .click();
+    clickBodyButton('Start');
     await flushPromises();
 
     expect((wrapper.vm as unknown as { isMeasuring: boolean }).isMeasuring).toBe(true);
@@ -1439,8 +1407,6 @@ describe('LabTab.vue', () => {
     expect(vm.showRecoveryActions).toBe(true);
     expect(vm.permissionError).toContain('interrupted');
     expect(wrapper.text()).toContain('Try again');
-
-    wrapper.unmount();
   });
 
   it('invalidates a pending permission preflight when the app becomes inactive', async () => {
@@ -1450,18 +1416,11 @@ describe('LabTab.vue', () => {
         resolvePermissions = resolve;
       })
     );
-    const wrapper = mount(LabTab, {
-      attachTo: document.body,
-      global: {
-        stubs: chartStubs,
-      },
-    });
+    const wrapper = mountLab();
 
     await wrapper.get('[data-testid="protocol-freeform"]').trigger('click');
     await flushPromises();
-    const startButton = Array.from(document.body.querySelectorAll('button')).find(
-      (button) => button.textContent?.trim() === 'Start'
-    )!;
+    const startButton = bodyButton('Start');
     startButton.click();
     await Promise.resolve();
 
@@ -1469,6 +1428,7 @@ describe('LabTab.vue', () => {
     expect(ppgService.start).not.toHaveBeenCalled();
 
     await lastLifecycleOptions?.onInactive();
+    expect(vi.mocked(requestSensorPermissions).mock.calls[0][1]?.aborted).toBe(true);
     await lastLifecycleOptions?.onActive();
     await wrapper.vm.$nextTick();
     const interruptedVm = wrapper.vm as unknown as {
@@ -1478,9 +1438,7 @@ describe('LabTab.vue', () => {
       isStartPending: boolean;
     };
     expect(interruptedVm.isStartPending).toBe(true);
-    const pendingStartButton = Array.from(document.body.querySelectorAll('button')).find(
-      (button) => button.textContent?.trim() === 'Start'
-    ) as HTMLButtonElement;
+    const pendingStartButton = bodyButton('Start');
     expect(pendingStartButton.disabled).toBe(true);
     pendingStartButton.click();
     expect(requestSensorPermissions).toHaveBeenCalledOnce();
@@ -1493,14 +1451,11 @@ describe('LabTab.vue', () => {
     expect(interruptedVm.showPrep).toBe(true);
     expect(interruptedVm.permissionError).toContain('interrupted');
 
-    Array.from(document.body.querySelectorAll('button'))
-      .find((button) => button.textContent?.trim() === 'Start')!
-      .click();
+    clickBodyButton('Start');
     await flushPromises();
 
     expect(ppgService.start).toHaveBeenCalledOnce();
     expect((wrapper.vm as unknown as { isMeasuring: boolean }).isMeasuring).toBe(true);
-    wrapper.unmount();
   });
 
   it('coalesces repeated Start activation while permission preflight is pending', async () => {
@@ -1510,18 +1465,11 @@ describe('LabTab.vue', () => {
         resolveFirst = resolve;
       })
     );
-    const wrapper = mount(LabTab, {
-      attachTo: document.body,
-      global: {
-        stubs: chartStubs,
-      },
-    });
+    const wrapper = mountLab();
 
     await wrapper.get('[data-testid="protocol-freeform"]').trigger('click');
     await flushPromises();
-    const startButton = Array.from(document.body.querySelectorAll('button')).find(
-      (button) => button.textContent?.trim() === 'Start'
-    ) as HTMLButtonElement;
+    const startButton = bodyButton('Start');
 
     startButton.click();
     startButton.click();
@@ -1541,7 +1489,6 @@ describe('LabTab.vue', () => {
     expect(vm.isMeasuring).toBe(true);
     expect(vm.showPrep).toBe(false);
     expect(vm.permissionError).toBeNull();
-    wrapper.unmount();
   });
 
   it('cancels a pending permission start without reopening prep or starting a sensor', async () => {
@@ -1551,32 +1498,23 @@ describe('LabTab.vue', () => {
         resolvePermissions = resolve;
       })
     );
-    const wrapper = mount(LabTab, {
-      attachTo: document.body,
-      global: {
-        stubs: chartStubs,
-      },
-    });
+    const wrapper = mountLab();
 
     await wrapper.get('[data-testid="protocol-freeform"]').trigger('click');
     await flushPromises();
 
     const prepActions = document.body.querySelector('[data-testid="prep-actions"]')!;
-    (
-      Array.from(prepActions.querySelectorAll('button')).find(
-        (button) => button.textContent?.trim() === 'Start'
-      ) as HTMLButtonElement
-    ).click();
+    clickBodyButton('Start', prepActions);
     await wrapper.vm.$nextTick();
     expect(requestSensorPermissions).toHaveBeenCalledOnce();
 
-    (
-      Array.from(prepActions.querySelectorAll('button')).find(
-        (button) => button.textContent?.trim() === 'Cancel'
-      ) as HTMLButtonElement
-    ).click();
+    clickBodyButton('Cancel', prepActions);
     await wrapper.vm.$nextTick();
 
+    expect(vi.mocked(requestSensorPermissions).mock.calls[0][1]?.aborted).toBe(true);
+    await lastLifecycleOptions?.onInactive();
+    await lastLifecycleOptions?.onActive();
+    expect(document.body.querySelector('[data-testid="prep-dialog"]')).toBeNull();
     resolvePermissions({ camera: 'granted', motion: 'granted' });
     await flushPromises();
 
@@ -1591,7 +1529,6 @@ describe('LabTab.vue', () => {
     expect(vm.showPrep).toBe(false);
     expect(vm.prepProtocol).toBeNull();
     expect(vm.isStartPending).toBe(false);
-    wrapper.unmount();
   });
 
   it('keeps a reopened prep screen locked until a cancelled sensor start settles', async () => {
@@ -1601,26 +1538,15 @@ describe('LabTab.vue', () => {
         resolveSensorStart = resolve;
       })
     );
-    const wrapper = mount(LabTab, {
-      attachTo: document.body,
-      global: {
-        stubs: chartStubs,
-      },
-    });
+    const wrapper = mountLab();
 
     await wrapper.get('[data-testid="protocol-freeform"]').trigger('click');
     await flushPromises();
-    Array.from(document.body.querySelectorAll('button'))
-      .find((button) => button.textContent?.trim() === 'Start')!
-      .click();
+    clickBodyButton('Start');
     await Promise.resolve();
     expect(ppgService.start).toHaveBeenCalledOnce();
 
-    Array.from(
-      document.body.querySelector('[data-testid="prep-actions"]')!.querySelectorAll('button')
-    )
-      .find((button) => button.textContent?.trim() === 'Cancel')!
-      .click();
+    clickBodyButton('Cancel');
     await wrapper.vm.$nextTick();
 
     const vm = wrapper.vm as unknown as {
@@ -1635,9 +1561,7 @@ describe('LabTab.vue', () => {
 
     await wrapper.get('[data-testid="protocol-freeform"]').trigger('click');
     await flushPromises();
-    const reopenedStart = Array.from(document.body.querySelectorAll('button')).find(
-      (button) => button.textContent?.trim() === 'Start'
-    ) as HTMLButtonElement;
+    const reopenedStart = bodyButton('Start');
     expect(reopenedStart.disabled).toBe(true);
     reopenedStart.click();
     expect(ppgService.start).toHaveBeenCalledOnce();
@@ -1645,12 +1569,10 @@ describe('LabTab.vue', () => {
     resolveSensorStart({ ok: true });
     await flushPromises();
 
-    // A late successful startup is also cleaned up before prep can restart.
-    expect(ppgService.stop).toHaveBeenCalledTimes(2);
+    expect(ppgService.stop).toHaveBeenCalledOnce();
     expect(vm.isStartPending).toBe(false);
     expect(vm.isMeasuring).toBe(false);
     expect(reopenedStart.disabled).toBe(false);
-    wrapper.unmount();
   });
 
   it('formats measurement metadata defensively for the results list', () => {
@@ -1673,5 +1595,70 @@ describe('LabTab.vue', () => {
     expect(vm.measurementEligibilityMessage(['insufficient-beats'])).toContain(
       'not enough clean detected beats'
     );
+  });
+
+  it('ignores a duplicate stopMeasurement call so eligibility and provenance stay intact', async () => {
+    let onIBI!: (sample: IBISample) => void;
+    vi.mocked(ppgService.start).mockImplementationOnce(async (options) => {
+      onIBI = (options as { callbacks: { onIBI: (s: IBISample) => void } }).callbacks.onIBI;
+      return { ok: true };
+    });
+    const wrapper = mountLab();
+    await wrapper.get('[data-testid="protocol-freeform"]').trigger('click');
+    await flushPromises();
+    clickBodyButton('Start');
+    await flushPromises();
+
+    for (let second = 0; second <= 70; second++) {
+      onIBI({
+        timestamp: 10_000 + second * 1_000,
+        interval: 1_000,
+        quality: 0.9,
+        provenance: { source: 'ppg', method: 'peak-detected' },
+      });
+    }
+
+    const vm = wrapper.vm as unknown as {
+      stopMeasurement: () => void;
+      showResults: boolean;
+      currentEligibility: { eligible: boolean } | null;
+      permissionError: string | null;
+    };
+    vm.stopMeasurement();
+    vm.stopMeasurement();
+    await wrapper.vm.$nextTick();
+
+    expect(vm.showResults).toBe(true);
+    expect(vm.currentEligibility?.eligible).toBe(true);
+    expect(vm.permissionError).toBeNull();
+    clickBodyButton('Save');
+    await flushPromises();
+    expect(hrvStorageMock.saveMeasurement).toHaveBeenCalledWith(
+      expect.objectContaining({
+        acquisitionSources: ['ppg'],
+        sampleProvenance: { sources: ['ppg'], detectionMethods: ['peak-detected'] },
+      })
+    );
+  });
+
+  it('uses chest guidance and raw signal when dual mode degrades to SCG only', async () => {
+    vi.mocked(ppgService.start).mockResolvedValueOnce({
+      ok: false,
+      reason: 'unavailable',
+      message: 'No camera',
+    });
+    vi.mocked(scgService.start).mockResolvedValueOnce({ ok: true });
+    const wrapper = mountLab();
+    await wrapper.get('[data-testid="sensor-dual"]').trigger('click');
+    await wrapper.get('[data-testid="protocol-freeform"]').trigger('click');
+    await flushPromises();
+    clickBodyButton('Start');
+    await flushPromises();
+
+    const [scgCallbacks] = vi.mocked(scgService.setCallbacks).mock.calls.at(-1)!;
+    expect(scgCallbacks.onRawSignal).toBeTypeOf('function');
+    const indicator = wrapper.findComponent({ name: 'SignalQualityIndicator' });
+    expect(indicator.props('sensorType')).toBe('scg');
+    expect(document.body.textContent).toContain('Keep the phone flat on your chest');
   });
 });

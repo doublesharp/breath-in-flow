@@ -10,7 +10,7 @@ export interface IBISample {
   timestamp: number; // milliseconds on the measurement's monotonic clock
   interval: number; // milliseconds between detected beats
   quality: number; // 0-1 signal quality
-  provenance?: SampleProvenance; // optional only for backward-compatible stored records
+  provenance?: SampleProvenance; // live analysis rejects samples without known provenance
 }
 
 export interface HeartRateEstimate {

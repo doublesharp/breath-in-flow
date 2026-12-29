@@ -7,15 +7,17 @@ import {
   PointElement,
   Tooltip,
 } from 'chart.js';
+import { computed } from 'vue';
+import { useReducedMotion } from '@/composables/useReducedMotion';
 import { chartFontFamily, paperChartColors as colors } from './chartColors';
 
 Chart.register(CategoryScale, LinearScale, BarElement, LineElement, PointElement, Tooltip);
 
 // Options shared by both Analytics charts, so they read as one set.
-export const chartMotion = () =>
-  window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    ? (false as const)
-    : { duration: 450 };
+export function useChartMotion() {
+  const reduced = useReducedMotion();
+  return computed(() => (reduced.value ? (false as const) : { duration: 450 }));
+}
 
 export const axisTicks = {
   color: colors.muted,

@@ -16,6 +16,8 @@ function detectedSamplesSpanning(durationSeconds: number): IBISample[] {
 }
 
 describe('finalizeMeasurement', () => {
+  const trim = { settlingSeconds: 5, endingSeconds: 3 };
+
   it('never reports negative progress while receiving malformed timestamps', () => {
     const samples = detectedSamplesSpanning(1).reverse();
     expect(measurementWindow(samples, {}).analyzedDurationSeconds).toBe(0);
@@ -28,7 +30,6 @@ describe('finalizeMeasurement', () => {
       quality: 1,
       provenance: { source: 'ppg', method: 'peak-detected' },
     })) satisfies IBISample[];
-    const trim = { settlingSeconds: 5, endingSeconds: 3 };
     expect(measurementWindow([], trim).analyzedDurationSeconds).toBe(0);
     expect(measurementWindow(samples.slice(0, 7), trim).analyzedDurationSeconds).toBe(0);
     expect(measurementWindow(samples.slice(0, 384), trim).analyzedDurationSeconds).toBe(297.6);
@@ -46,10 +47,7 @@ describe('finalizeMeasurement', () => {
   ])('rejects non-monotonic timing before trimming can hide it: %o', ({ index, timestamp }) => {
     const samples = detectedSamplesSpanning(130);
     samples[index].timestamp = timestamp;
-    const result = finalizeMeasurement(samples, 'morning-readiness', {
-      settlingSeconds: 5,
-      endingSeconds: 3,
-    });
+    const result = finalizeMeasurement(samples, 'morning-readiness', trim);
 
     expect(result.eligibility.eligible).toBe(false);
     expect(result.eligibility.reasons).toContain('non-monotonic-timestamps');
@@ -62,10 +60,7 @@ describe('finalizeMeasurement', () => {
     (index) => {
       const samples = detectedSamplesSpanning(130);
       samples[index].timestamp = NaN;
-      const result = finalizeMeasurement(samples, 'morning-readiness', {
-        settlingSeconds: 5,
-        endingSeconds: 3,
-      });
+      const result = finalizeMeasurement(samples, 'morning-readiness', trim);
       expect(result.eligibility.eligible).toBe(false);
       expect(result.eligibility.reasons).toContain('invalid-sample');
       expect(result.eligibility.availableMetrics).toEqual([]);
@@ -78,10 +73,7 @@ describe('finalizeMeasurement', () => {
   );
 
   it('returns an eligible 300-second analysis window after inclusive settling and ending trims', () => {
-    const result = finalizeMeasurement(detectedSamplesSpanning(308), 'full-analysis', {
-      settlingSeconds: 5,
-      endingSeconds: 3,
-    });
+    const result = finalizeMeasurement(detectedSamplesSpanning(308), 'full-analysis', trim);
 
     expect(result.samples.at(0)?.timestamp).toBe(5_000);
     expect(result.samples.at(-1)?.timestamp).toBe(305_000);
@@ -91,10 +83,7 @@ describe('finalizeMeasurement', () => {
   });
 
   it('evaluates eligibility after trimming a nominal 300-second capture to 292 seconds', () => {
-    const result = finalizeMeasurement(detectedSamplesSpanning(300), 'full-analysis', {
-      settlingSeconds: 5,
-      endingSeconds: 3,
-    });
+    const result = finalizeMeasurement(detectedSamplesSpanning(300), 'full-analysis', trim);
 
     expect(result.samples.at(0)?.timestamp).toBe(5_000);
     expect(result.samples.at(-1)?.timestamp).toBe(297_000);

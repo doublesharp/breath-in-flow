@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   analyzeHRV,
+  analyzeRawHRV,
+  finalizeMeasurement,
   evaluateMeasurementEligibility,
   type DetectionMethod,
   type IBISample,
@@ -42,6 +44,66 @@ function evaluate(
 }
 
 describe('evaluateMeasurementEligibility', () => {
+  it('requires a consecutive pair even when isolated peaks clear the coverage threshold', () => {
+    const samples = Array.from({ length: 53 }, (_, index) => ({
+      timestamp: index * 1280,
+      interval: index % 2 ? 1118 : 1062,
+      quality: 0.9,
+      provenance: { source: index % 2 ? 'ppg' : 'scg', method: 'peak-detected' },
+    })) satisfies IBISample[];
+    const { eligibility } = finalizeMeasurement(samples, 'quick-check');
+    expect(eligibility.coveragePercentage).toBeCloseTo(85.15625, 5);
+    expect(eligibility.reasons).toEqual(['insufficient-beats']);
+    expect(eligibility.eligible).toBe(false);
+    expect(eligibility.availableMetrics).toEqual([]);
+    expect(eligibility.warnings).not.toContain('short-recording-sdnn');
+
+    samples[1].interval = 1180; // Exactly 100 ms timing tolerance.
+    const retained = finalizeMeasurement(samples, 'quick-check');
+    expect(retained.eligibility.eligible).toBe(true);
+    expect(analyzeHRV(retained).timeDomain.rmssd).toBe(118);
+  });
+
+  it('analyzes a large freeform capture without passing its intervals as function arguments', () => {
+    const samples = Array.from({ length: 140_004 }, (_, i) => ({
+      timestamp: i * 400,
+      interval: 400,
+      quality: 1,
+      provenance: { source: 'fused', method: 'peak-detected' },
+    })) satisfies IBISample[];
+    const measurement = finalizeMeasurement(samples, 'freeform');
+    expect(measurement.eligibility.eligible).toBe(true);
+    const analysis = analyzeHRV(measurement);
+    expect(analysis.timeDomain).toMatchObject({ minHR: 150, maxHR: 150, meanHR: 150 });
+    expect(analysis.poincare.available && analysis.poincare.value.points.length).toBe(140_003);
+  });
+
+  it.each([
+    { source: 'ppg', method: 'estimated' },
+    { source: 'unknown', method: 'peak-detected' },
+  ])('rejects unknown live provenance %j during eligibility and normalization', (provenance) => {
+    const samples = samplesFor(60);
+    samples[10].provenance = provenance as IBISample['provenance'];
+    expect(evaluate(60, 'quick-check', samples).reasons).toEqual(['unknown-provenance']);
+    const analysis = analyzeRawHRV(samples);
+    expect(analysis.raw.timestamps).not.toContain(samples[10].timestamp);
+    expect(analysis.quality.artifactsDetected).toBe(1);
+  });
+
+  it('ignores a breathing rate outside a resonance trial', () => {
+    const samples = samplesFor(301).map((sample, index) => ({
+      ...sample,
+      interval: index % 2 ? 810 : 790,
+    }));
+    const measurement = finalizeMeasurement(samples, 'full-analysis');
+    const analysis = analyzeHRV(measurement, 6);
+    expect(analysis.frequencyDomain.available).toBe(true);
+    expect(analysis.poincare.available).toBe(true);
+    expect(analysis.resonance.available).toBe(false);
+    expect(analysis.timeDomainAvailable).toBe(true);
+    expect(analysis.timeDomain.rmssd).toBe(20);
+  });
+
   it('rejects overlapping beats even when the streams together provide full coverage', () => {
     const samples = samplesFor(130).flatMap((sample) => [
       sample,
@@ -77,7 +139,6 @@ describe('evaluateMeasurementEligibility', () => {
       'pnn50',
       'sdnn-short-recording',
     ]);
-    expect(result.availableMetrics).not.toContain('frequency-domain');
     expect(result.coveragePercentage).toBeGreaterThanOrEqual(99);
     expect(result.maximumGapSeconds).toBeCloseTo(0.8, 5);
   });
@@ -154,22 +215,14 @@ describe('evaluateMeasurementEligibility', () => {
     );
   });
 
-  it('warns from five percent artifacts and rejects above ten percent', () => {
-    const cautionSamples = samplesFor(60);
-    for (const index of [10, 20, 30, 40, 50]) cautionSamples[index].interval = 1200;
-    const rejectedSamples = samplesFor(60);
-    for (const index of [5, 12, 19, 26, 33, 40, 47, 54, 61, 68]) {
-      rejectedSamples[index].interval = 1200;
-    }
-
-    const caution = evaluateMeasurementEligibility(cautionSamples, 'quick-check', 60);
-    const rejected = evaluateMeasurementEligibility(rejectedSamples, 'quick-check', 60);
-
-    expect(caution.eligible).toBe(true);
-    expect(caution.warnings).toContain('elevated-artifacts');
-    expect(caution.artifactPercentage).toBeGreaterThanOrEqual(5);
-    expect(rejected.eligible).toBe(false);
-    expect(rejected.reasons).toContain('too-many-artifacts');
+  it.each([4, 5, 10, 11])('applies the artifact thresholds at %i percent', (count) => {
+    const samples = samplesFor(80);
+    for (let i = 0; i < count; i++) samples[4 + i * 8].interval = 1200;
+    const result = evaluate(80, 'quick-check', samples);
+    expect(result.artifactPercentage).toBe(count);
+    expect(result.eligible).toBe(count <= 10);
+    expect(result.warnings.includes('elevated-artifacts')).toBe(count >= 5 && count <= 10);
+    expect(result.reasons.includes('too-many-artifacts')).toBe(count > 10);
   });
 
   it('unlocks complete analysis and resonance groups only for their protocols', () => {
@@ -183,7 +236,6 @@ describe('evaluateMeasurementEligibility', () => {
       'sdnn-short-recording',
       'resonance-training',
     ]);
-    expect(resonanceTrial.availableMetrics).not.toContain('frequency-domain');
     expect(resonanceTrial.warnings).toContain('short-recording-sdnn');
   });
 
@@ -212,7 +264,9 @@ describe('evaluateMeasurementEligibility', () => {
 
   it('does not preprocess non-finite sample quality as an artifact series', () => {
     const samples = samplesFor(60);
-    samples[0] = { ...samples[0], quality: Number.NaN };
+    samples[10].interval = 1200;
+    expect(evaluate(60, 'quick-check', samples).artifactPercentage).toBeGreaterThan(0);
+    samples[0].quality = Number.NaN;
 
     const result = evaluateMeasurementEligibility(samples, 'quick-check', 60);
 
@@ -245,7 +299,7 @@ describe('evaluateMeasurementEligibility', () => {
       'estimated-samples' as const,
     ],
   ])(
-    'keeps 300-second %s data from exposing frequency, Poincare, or resonance metrics',
+    'retains diagnostics and withholds metrics for 300-second %s data',
     (_label, makeSamples, expectedReason) => {
       const samples = makeSamples();
       const eligibility = evaluateMeasurementEligibility(samples, 'full-analysis', 300);
@@ -257,6 +311,10 @@ describe('evaluateMeasurementEligibility', () => {
         eligibility,
       });
 
+      expect(analysis.timeDomainAvailable).toBe(false);
+      expect(analysis.timeDomain.meanHR).toBe(0);
+      expect(analysis.timeDomain.rmssd).toBe(0);
+      expect(analysis.quality.totalSamples).toBe(samples.length);
       expect(analysis.frequencyDomain).toEqual({ available: false, reason: expectedReason });
       expect(analysis.poincare).toEqual({ available: false, reason: expectedReason });
       expect(analysis.resonance).toEqual({ available: false, reason: expectedReason });

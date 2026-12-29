@@ -8,6 +8,7 @@ import BreathingPractice from '@/components/BreathingPractice.vue';
 import {
   LAST_CONFIG_STORAGE_KEY,
   PREFERENCES_STORAGE_KEY,
+  RESTART_SIGNAL_KEY,
   SESSIONS_STORAGE_KEY,
   SKIP_CHECK_INS_STORAGE_KEY,
 } from '@/constants/storageKeys';
@@ -28,21 +29,27 @@ import {
 enableAutoUnmount(afterEach);
 
 const createSessionMock = vi.fn();
-const addSetMock = vi.fn();
-const addExtendedHoldMock = vi.fn();
 const completeSessionMock = vi.fn();
 const updateSessionMock = vi.fn();
-const createConfigMock = vi.fn();
 const setSessionCheckInMock = vi.fn();
 const sessionsRef = ref<Session[]>([]);
 
-let speakMock: ReturnType<typeof vi.fn>;
-let loadVoicesMock: ReturnType<typeof vi.fn>;
-let setVoiceMock: ReturnType<typeof vi.fn>;
-let setTtsEnabledMock: ReturnType<typeof vi.fn>;
-let hasNativeSupportMock: ReturnType<typeof vi.fn>;
+const tts = vi.hoisted(() => ({
+  stop: vi.fn(),
+  speak: vi.fn(),
+  loadVoices: vi.fn(),
+  setVoiceByUri: vi.fn(),
+  setEnabled: vi.fn(),
+  hasNativeSupport: vi.fn(),
+}));
+vi.mock('@/services/ttsService', () => ({ ttsService: tts }));
 
-const cancelSessionMock = vi.fn();
+beforeEach(() => {
+  for (const method of Object.values(tts)) method.mockReset();
+  tts.loadVoices.mockResolvedValue([]);
+  tts.hasNativeSupport.mockReturnValue(false);
+});
+
 let useRealPracticeServices = false;
 
 vi.mock('@/composables/useStorage', async (importOriginal) => {
@@ -55,13 +62,9 @@ vi.mock('@/composables/useStorage', async (importOriginal) => {
         : {
             createSession: createSessionMock,
             restoreSession: vi.fn(),
-            addSetToSession: addSetMock,
-            addExtendedHoldToSet: addExtendedHoldMock,
             completeSession: completeSessionMock,
-            cancelSession: cancelSessionMock,
             updateSession: updateSessionMock,
             setSessionCheckIn: setSessionCheckInMock,
-            createConfig: createConfigMock,
             getSoundTheme: vi.fn(() => 'wood'),
             setSoundTheme: vi.fn(),
             soundTheme: ref('wood'),
@@ -75,232 +78,84 @@ vi.mock('@/composables/useStorage', async (importOriginal) => {
 
 vi.mock('@/composables/useBreathingTimer', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/composables/useBreathingTimer')>();
-  // Provide a fake timer object that allows tests to trigger callbacks
   return {
     useBreathingTimer: (config: BreathingConfig, opts: Record<string, unknown>) => {
       if (useRealPracticeServices) return actual.useBreathingTimer(config, opts);
       const phase = ref('IDLE');
-      const pausedPhase = ref<string | null>(null);
       const isRunning = ref(false);
-      const isPaused = ref(false);
-      const currentSet = ref(1);
-      const currentRepetition = ref(0);
-      const currentTime = ref(0);
-      const totalPhaseTime = ref(0);
-      const breathingScale = ref(1);
-      const extendedHoldElapsed = ref(0);
-      const isFirstExtendedHold = ref(true);
-
       return {
         phase,
-        pausedPhase,
         isRunning,
-        isPaused,
-        currentSet,
-        currentRepetition,
-        currentTime,
-        totalPhaseTime,
-        breathingScale,
-        extendedHoldElapsed,
-        isFirstExtendedHold,
+        pausedPhase: ref(null),
+        isPaused: ref(false),
+        currentSet: ref(1),
+        currentRepetition: ref(0),
+        currentTime: ref(0),
+        totalPhaseTime: ref(0),
+        breathingScale: ref(1),
+        extendedHoldElapsed: ref(0),
+        isFirstExtendedHold: ref(true),
         start: () => {
           isRunning.value = true;
-        },
-        pause: () => {
-          if (!isRunning.value || isPaused.value) return;
-          pausedPhase.value = phase.value;
-          isPaused.value = true;
-          phase.value = 'PAUSED';
         },
         stop: () => {
           isRunning.value = false;
           phase.value = 'IDLE';
         },
-        nextSet: () => {
-          currentSet.value += 1;
-          phase.value = 'INHALE';
-        },
-        finish: () => {
-          isRunning.value = false;
-          phase.value = 'SESSION_COMPLETE';
-          (opts.onSessionComplete as ((data: Record<string, unknown>) => void) | undefined)?.({});
-        },
-        endExtendedHold: () => {
-          // simulate ending an extended hold (default values)
-          (
-            opts.onExtendedHoldEnd as
-              ((duration: number, type: string, data: Record<string, unknown>) => void) | undefined
-          )?.(12, 'INHALE', {});
-        },
-        // Test helpers that the test can call via wrapper.vm.timer
-        triggerSetComplete: (setNum = 1) => {
-          (
-            opts.onSetComplete as
-              ((setNum: number, data: Record<string, unknown>) => void) | undefined
-          )?.(setNum, {});
-          phase.value = 'SET_COMPLETE';
-        },
         triggerSessionComplete: () => {
+          isRunning.value = false;
           (opts.onSessionComplete as ((data: Record<string, unknown>) => void) | undefined)?.({});
           phase.value = 'SESSION_COMPLETE';
-        },
-        triggerTimedRestComplete: () => {
-          currentSet.value += 1;
-          currentRepetition.value = 1;
-          phase.value = 'INHALE';
-          (
-            opts.onPhaseChange as
-              ((phase: string, data: Record<string, unknown>) => void) | undefined
-          )?.('INHALE', {
-            currentSet: currentSet.value,
-            currentRepetition: currentRepetition.value,
-          });
         },
       };
     },
   };
 });
 
-vi.mock('@/services/ttsService', () => ({
-  ttsService: {
-    stop: vi.fn(),
-    get speak() {
-      speakMock = speakMock ?? vi.fn();
-      return speakMock;
-    },
-    get loadVoices() {
-      loadVoicesMock = loadVoicesMock ?? vi.fn().mockResolvedValue([]);
-      return loadVoicesMock;
-    },
-    get setVoiceByUri() {
-      setVoiceMock = setVoiceMock ?? vi.fn();
-      return setVoiceMock;
-    },
-    get setEnabled() {
-      setTtsEnabledMock = setTtsEnabledMock ?? vi.fn();
-      return setTtsEnabledMock;
-    },
-    get hasNativeSupport() {
-      hasNativeSupportMock = hasNativeSupportMock ?? vi.fn().mockReturnValue(false);
-      return hasNativeSupportMock;
-    },
-  },
-}));
-
 type Wrapper = ReturnType<typeof mount>;
 
-// Clicking Start opens the optional pre-session check-in before any session is
-// created. These helpers drive that prompt so existing flows and new ones can
-// resolve it explicitly.
+function mountPracticePanel(
+  options: { attachTo?: HTMLElement; props?: { openSettings?: boolean } } = {}
+) {
+  return mount(BreathingPractice, { global: { stubs: ['BreathingVisualizer'] }, ...options });
+}
+
 function findByText(wrapper: Wrapper, text: string) {
   return wrapper.findAll('button').find((b) => b.text().toLowerCase().includes(text));
 }
 
-async function skipBeforeCheckIn(_wrapper: Wrapper) {
-  const skip = document.body.querySelector<HTMLElement>('[data-testid="checkin-skip"]');
-  if (skip) {
-    skip.click();
-    await nextTick();
-  }
+async function skipCheckIn() {
+  await clickCheckInControl('checkin-skip');
+  expect(document.querySelector('[data-testid="feeling-checkin"]')).toBeNull();
 }
 
 async function clickCheckInControl(testId: string) {
   const control = document.body.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
   expect(control).not.toBeNull();
-  control?.click();
+  control!.click();
   await nextTick();
 }
 
 async function startPracticeAndSkip(wrapper: Wrapper) {
   const startBtn = findByText(wrapper, 'start practice');
-  if (startBtn) await startBtn.trigger('click');
-  await nextTick();
-  await skipBeforeCheckIn(wrapper);
+  expect(startBtn).toBeDefined();
+  await startBtn!.trigger('click');
+  await skipCheckIn();
 }
 
 describe('BreathingPractice flows', () => {
   beforeEach(() => {
     localStorage.removeItem(SKIP_CHECK_INS_STORAGE_KEY);
     createSessionMock.mockReset();
-    addSetMock.mockReset();
-    addExtendedHoldMock.mockReset();
-    completeSessionMock.mockReset();
+    completeSessionMock.mockReset().mockImplementation((id: string) => ({ id, sets: [] }));
     updateSessionMock.mockReset();
-    createConfigMock.mockReset();
     setSessionCheckInMock.mockReset();
     setSessionCheckInMock.mockReturnValue({ id: 'saved-check-in' });
-    cancelSessionMock.mockReset();
     sessionsRef.value = [];
-
-    speakMock = vi.fn();
-    loadVoicesMock = vi.fn().mockResolvedValue([]);
-    setVoiceMock = vi.fn();
-    setTtsEnabledMock = vi.fn();
-    hasNativeSupportMock = vi.fn().mockReturnValue(false);
-  });
-
-  it('creates a session when starting practice and adds a set on set-complete', async () => {
-    // createSession should return a session object
-    createSessionMock.mockReturnValue({ id: 'sess-1', sets: [] });
-
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: {
-          selectedConfig: ref(null),
-          clearSelectedConfig: vi.fn(),
-        },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
-
-    // Click Start practice button, then dismiss the optional pre-session check-in
-    await startPracticeAndSkip(wrapper);
-
-    expect(createSessionMock).toHaveBeenCalled();
-    // simulate set complete via the mocked timer helper
-    const vm = wrapper.vm as unknown as Record<string, unknown>;
-    (vm as { timer: { triggerSetComplete: (n?: number) => void } }).timer.triggerSetComplete(1);
-    // wait for DOM to update
-    await (vm as { $nextTick: () => Promise<void> }).$nextTick();
-    expect(addSetMock).toHaveBeenCalled();
-  });
-
-  it('opens a fresh set record when timed rest starts the next set automatically', async () => {
-    createSessionMock.mockReturnValue({ id: 'sess-rest', sets: [] });
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
-
-    await startPracticeAndSkip(wrapper);
-
-    const vm = wrapper.vm as unknown as {
-      timer: {
-        triggerSetComplete: (setNumber?: number) => void;
-        triggerTimedRestComplete: () => void;
-      };
-      currentSetData: { setNumber: number } | null;
-    };
-    vm.timer.triggerSetComplete(1);
-    vm.timer.triggerTimedRestComplete();
-    await nextTick();
-
-    expect(vm.currentSetData?.setNumber).toBe(2);
-    wrapper.unmount();
   });
 
   it('blocks starting practice when timing settings are invalid', async () => {
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: {
-          selectedConfig: ref(null),
-          clearSelectedConfig: vi.fn(),
-        },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
+    const wrapper = mountPracticePanel();
 
     const vm = wrapper.vm as unknown as {
       config: {
@@ -326,130 +181,8 @@ describe('BreathingPractice flows', () => {
     expect(createSessionMock).not.toHaveBeenCalled();
   });
 
-  it('records extended hold when ending hold', async () => {
-    createSessionMock.mockReturnValue({ id: 'sess-2', sets: [] });
-
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
-
-    // start session
-    await startPracticeAndSkip(wrapper);
-
-    // Call endExtendedHold which calls into the mocked timer.endExtendedHold
-    // The release hold button only appears when phase is an EXTENDED_* state, so call the timer helper directly
-    const vm = wrapper.vm as unknown as Record<string, unknown>;
-    (vm as { timer: { endExtendedHold: () => void } }).timer.endExtendedHold();
-
-    // Hold should be stored on the current set data, not persisted yet
-    const currentSetData = (vm as { currentSetData?: { extendedHolds?: unknown[] } })
-      .currentSetData;
-    expect(currentSetData?.extendedHolds?.length ?? 0).toBe(1);
-    expect(addExtendedHoldMock).not.toHaveBeenCalled();
-
-    // Persist when set completes
-    (vm as { timer: { triggerSetComplete: (n?: number) => void } }).timer.triggerSetComplete(1);
-    await (vm as { $nextTick: () => Promise<void> }).$nextTick();
-    expect(addSetMock).toHaveBeenCalled();
-  });
-
-  it('ends a session finished by hand on the same summary as any other', async () => {
-    createSessionMock.mockReturnValue({ id: 'sess-3', sets: [] });
-
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
-
-    await startPracticeAndSkip(wrapper);
-    const vm = wrapper.vm as unknown as {
-      timer: { triggerSetComplete: (n?: number) => void };
-      finishSession: () => void;
-    };
-    vm.timer.triggerSetComplete(1);
-    await nextTick();
-    vm.finishSession();
-    await nextTick();
-
-    expect(completeSessionMock).toHaveBeenCalledOnce();
-    expect(document.body.querySelector('[data-testid="feeling-checkin"]')).not.toBeNull();
-    expect(
-      document.body.querySelector('[data-testid="session-dialog"] .session-summary')?.textContent
-    ).toContain('Saved to your Journal');
-    wrapper.unmount();
-  });
-
-  it('save preset requires a name and then saves', async () => {
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-      },
-      attachTo: document.body,
-    });
-
-    await nextTick(); // Wait for component to render
-
-    // Open config modal directly
-    const vm = wrapper.vm as unknown as Record<string, unknown>;
-    (vm as { showConfigModal?: boolean }).showConfigModal = true;
-    await nextTick(); // Wait for modal DOM to render
-
-    // Modal should be visible in document.body (Teleported)
-    expect(document.body.textContent).toContain('Practice settings');
-
-    // Find Save routine button in document.body (Teleported)
-    let buttons = document.body.querySelectorAll('button');
-    let saveBtn = Array.from(buttons).find((b) =>
-      b.textContent?.includes('Save routine')
-    ) as HTMLElement;
-    expect(saveBtn).toBeTruthy();
-    saveBtn.click();
-    await nextTick();
-
-    // Check that error modal appears in document.body
-    expect(document.body.querySelector('[role="alert"]')?.textContent).toContain(
-      'Give your routine a name first.'
-    );
-
-    // Close the error modal
-    const okBtn = document.body.querySelector('[role="alert"] button') as HTMLElement;
-    expect(okBtn).toBeTruthy();
-    okBtn.click();
-    await nextTick();
-
-    // Fill in a name and click again - find input in document.body
-    const nameInput = document.body.querySelector('#routine-name') as HTMLInputElement;
-    expect(nameInput).toBeTruthy();
-    nameInput.value = 'Morning';
-    nameInput.dispatchEvent(new Event('input'));
-    await nextTick();
-
-    // Find save button again
-    buttons = document.body.querySelectorAll('button');
-    saveBtn = Array.from(buttons).find((b) =>
-      b.textContent?.includes('Save routine')
-    ) as HTMLElement;
-    expect(saveBtn).toBeTruthy();
-    saveBtn.click();
-    await nextTick();
-
-    expect(createConfigMock).toHaveBeenCalled();
-    wrapper.unmount();
-  });
-
   it('keeps the settings title and actions in view while the form scrolls', async () => {
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-      attachTo: document.body,
-    });
+    const wrapper = mountPracticePanel({ attachTo: document.body });
     await wrapper.get('[data-testid="open-practice-settings"]').trigger('click');
     await nextTick();
 
@@ -458,102 +191,25 @@ describe('BreathingPractice flows', () => {
     expect(body?.classList.contains('overflow-y-auto')).toBe(true);
     expect(body?.contains(header ?? null)).toBe(false);
     expect(body?.nextElementSibling?.textContent).toContain('Use these settings');
-    expect(header?.querySelector('[data-testid="close-practice-settings"]')).not.toBeNull();
-    wrapper.unmount();
+    expect(header).not.toBeNull();
+    expect(header!.querySelector('[data-testid="close-practice-settings"]')).not.toBeNull();
   });
 
-  it('does not add a set when onSetComplete is called and no current set data exists', async () => {
-    // do not start session
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
+  it('does not flush a draft on pagehide when no session is active', async () => {
+    const wrapper = mountPracticePanel();
 
-    // Call the mocked timer helper directly via vm.timer
-    const vm = wrapper.vm as unknown as Record<string, unknown>;
-    (vm as { timer: { triggerSetComplete: (n?: number) => void } }).timer.triggerSetComplete(1);
-    // allow DOM updates
-    await (vm as { $nextTick: () => Promise<void> }).$nextTick();
-
-    expect(addSetMock).not.toHaveBeenCalled();
-  });
-
-  it('startNextSet populates new currentSetData and advances the timer set', async () => {
-    createSessionMock.mockReturnValue({ id: 'sess-10', sets: [] });
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
-
-    // start a session
-    await startPracticeAndSkip(wrapper);
-    // call startNextSet method directly
-    const vm = wrapper.vm as unknown as Record<string, unknown>;
-    (vm as { startNextSet: () => void }).startNextSet();
-    await (vm as { $nextTick: () => Promise<void> }).$nextTick();
-
-    // currentSetData should be populated
-    expect((vm as { currentSetData?: unknown }).currentSetData).not.toBeNull();
-    // timer currentSet should be > 1
-    expect(
-      (vm as { timer: { currentSet: { value: number } } }).timer.currentSet.value
-    ).toBeGreaterThanOrEqual(1);
-  });
-
-  it('resetExercise stops the timer and clears session and set data', async () => {
-    createSessionMock.mockReturnValue({ id: 'sess-11', sets: [] });
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
-
-    // start then reset
-    await startPracticeAndSkip(wrapper);
-    // call resetExercise
-    const vm = wrapper.vm as unknown as Record<string, unknown>;
-    (vm as { resetExercise: () => void }).resetExercise();
-    await (vm as { $nextTick: () => Promise<void> }).$nextTick();
-
-    // session and set data cleared
-    expect((vm as { currentSession?: unknown }).currentSession).toBeNull();
-    expect((vm as { currentSetData?: unknown }).currentSetData).toBeNull();
-  });
-
-  it('saveSessionNotes does nothing when no session is active', async () => {
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
-
-    // ensure no session
-    const vm = wrapper.vm as unknown as Record<string, unknown>;
-    (vm as { sessionNotes?: string }).sessionNotes = 'test';
-    // call saveSessionNotes directly
-    (vm as { saveSessionNotes?: () => void }).saveSessionNotes?.();
-
+    (wrapper.vm as unknown as { sessionNotes: string }).sessionNotes = 'test';
+    await nextTick();
+    window.dispatchEvent(new Event('pagehide'));
     expect(updateSessionMock).not.toHaveBeenCalled();
   });
 
   it('remembers skip every time, bypasses both prompts, and allows re-enabling in settings', async () => {
     createSessionMock.mockReturnValue({ id: 'skip-always', sets: [] });
-    const options = {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-    };
-    let wrapper = mount(BreathingPractice, options);
+    let wrapper = mountPracticePanel();
     await findByText(wrapper, 'start practice')!.trigger('click');
     await clickCheckInControl('checkin-skip-always');
-    await skipBeforeCheckIn(wrapper);
+    await skipCheckIn();
     expect(createSessionMock).toHaveBeenCalledTimes(1);
     (
       wrapper.vm as unknown as { timer: { triggerSessionComplete: () => void } }
@@ -562,13 +218,13 @@ describe('BreathingPractice flows', () => {
     expect(document.body.querySelector('[data-testid="feeling-checkin"]')).toBeNull();
     wrapper.unmount();
 
-    wrapper = mount(BreathingPractice, options);
+    wrapper = mountPracticePanel();
     await findByText(wrapper, 'start practice')!.trigger('click');
     expect(createSessionMock).toHaveBeenCalledTimes(2);
     expect(document.body.querySelector('[data-testid="feeling-checkin"]')).toBeNull();
     wrapper.unmount();
 
-    wrapper = mount(BreathingPractice, { ...options, props: { openSettings: true } });
+    wrapper = mountPracticePanel({ props: { openSettings: true } });
     await nextTick();
     const setting = document.body.querySelector<HTMLButtonElement>(
       '[data-testid="show-session-checkins"]'
@@ -578,22 +234,16 @@ describe('BreathingPractice flows', () => {
     await nextTick();
     wrapper.unmount();
 
-    wrapper = mount(BreathingPractice, options);
+    wrapper = mountPracticePanel();
     await findByText(wrapper, 'start practice')!.trigger('click');
     expect(document.body.querySelector('[data-testid="feeling-checkin"]')).not.toBeNull();
     expect(createSessionMock).toHaveBeenCalledTimes(2);
-    wrapper.unmount();
   });
 
   it('skipping the pre-session prompt starts immediately with no check-in attached', async () => {
     createSessionMock.mockReturnValue({ id: 'skip-before', sets: [] });
 
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
+    const wrapper = mountPracticePanel();
 
     const startBtn = findByText(wrapper, 'start practice');
     await startBtn!.trigger('click');
@@ -602,11 +252,10 @@ describe('BreathingPractice flows', () => {
     // No session is created until the check-in resolves.
     expect(createSessionMock).not.toHaveBeenCalled();
 
-    await skipBeforeCheckIn(wrapper);
+    await skipCheckIn();
 
-    expect(createSessionMock).toHaveBeenCalledTimes(1);
+    expect(createSessionMock).toHaveBeenCalledExactlyOnceWith(expect.any(Object), undefined);
     expect(setSessionCheckInMock).not.toHaveBeenCalled();
-    wrapper.unmount();
   });
 
   it('shows a retryable start error even when check-ins are disabled', async () => {
@@ -614,9 +263,7 @@ describe('BreathingPractice flows', () => {
     createSessionMock.mockImplementationOnce(() => {
       throw new Error('Your session could not be saved.');
     });
-    const wrapper = mount(BreathingPractice, {
-      global: { stubs: ['BreathingVisualizer'] },
-    });
+    const wrapper = mountPracticePanel();
     await findByText(wrapper, 'start practice')!.trigger('click');
     expect(document.body.querySelector('[role="alert"]')?.textContent).toContain(
       'could not be saved'
@@ -637,10 +284,7 @@ describe('BreathingPractice flows', () => {
       createSessionMock.mockImplementation(() => {
         throw new Error('Storage full');
       });
-      const wrapper = mount(BreathingPractice, {
-        global: { stubs: ['BreathingVisualizer'] },
-        attachTo: document.body,
-      });
+      const wrapper = mountPracticePanel({ attachTo: document.body });
       await findByText(wrapper, 'start practice')!.trigger('click');
       await flushPromises();
       expect(document.body.querySelector('[role="alert"]')?.textContent).toContain('Storage full');
@@ -653,85 +297,10 @@ describe('BreathingPractice flows', () => {
     }
   );
 
-  it.each(['manual', 'automatic'] as const)(
-    'retains a %s completion after a failed save and retries before leaving',
-    async (completion) => {
-      localStorage.setItem(SKIP_CHECK_INS_STORAGE_KEY, 'true');
-      createSessionMock.mockReturnValue({ id: 'retry-completion', sets: [] });
-      completeSessionMock.mockImplementationOnce(() => {
-        throw new Error('Completed session could not be saved.');
-      });
-      const wrapper = mount(BreathingPractice, {
-        global: { stubs: ['BreathingVisualizer'] },
-      });
-      await findByText(wrapper, 'start practice')!.trigger('click');
-      const vm = wrapper.vm as unknown as {
-        currentSession: { id: string } | null;
-        finishSession: () => void;
-        resetExercise: () => void;
-        timer: { triggerSessionComplete: () => void; triggerSetComplete: () => void };
-      };
-      if (completion === 'automatic') vm.timer.triggerSessionComplete();
-      else {
-        vm.timer.triggerSetComplete();
-        vm.finishSession();
-      }
-      await nextTick();
-      expect(vm.currentSession?.id).toBe('retry-completion');
-      expect(document.body.textContent).toContain('Completed session could not be saved.');
-      expect(completeSessionMock).toHaveBeenCalledTimes(1);
-
-      // System Back and the button both retry; leaving is a separate step.
-      if (completion === 'automatic') vm.resetExercise();
-      else vm.finishSession();
-      await nextTick();
-      expect(completeSessionMock).toHaveBeenCalledTimes(2);
-      expect(document.body.querySelector('.session-summary')).not.toBeNull();
-      vm.resetExercise();
-      expect(vm.currentSession).toBeNull();
-    }
-  );
-
-  it('retains an unsaved completed set and retries it before recording session completion', async () => {
-    localStorage.setItem(SKIP_CHECK_INS_STORAGE_KEY, 'true');
-    createSessionMock.mockReturnValue({ id: 'retry-set', sets: [] });
-    addSetMock.mockImplementation(() => {
-      throw new Error('Set could not be saved.');
-    });
-    const wrapper = mount(BreathingPractice, { global: { stubs: ['BreathingVisualizer'] } });
-    await findByText(wrapper, 'start practice')!.trigger('click');
-    const vm = wrapper.vm as unknown as {
-      currentSession: { id: string } | null;
-      resetExercise: () => void;
-      timer: { triggerSetComplete: () => void; triggerSessionComplete: () => void };
-    };
-    expect(() => vm.timer.triggerSetComplete()).not.toThrow();
-    vm.timer.triggerSessionComplete();
-    await nextTick();
-    expect(completeSessionMock).not.toHaveBeenCalled();
-    expect(vm.currentSession?.id).toBe('retry-set');
-    expect(document.body.textContent).toContain('Set could not be saved.');
-
-    addSetMock.mockReturnValue({ id: 'retry-set', sets: [{ setNumber: 1 }] });
-    vm.resetExercise();
-    await nextTick();
-    expect(addSetMock).toHaveBeenLastCalledWith(
-      'retry-set',
-      expect.objectContaining({ setNumber: 1 })
-    );
-    expect(completeSessionMock).toHaveBeenCalledOnce();
-    expect(document.body.querySelector('.session-summary')).not.toBeNull();
-  });
-
   it('attaches a submitted pre-score to the session created by that start', async () => {
     createSessionMock.mockReturnValue({ id: 'attach-before', sets: [] });
 
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
+    const wrapper = mountPracticePanel();
 
     const startBtn = findByText(wrapper, 'start practice');
     await startBtn!.trigger('click');
@@ -743,7 +312,6 @@ describe('BreathingPractice flows', () => {
     expect(createSessionMock).toHaveBeenCalledTimes(1);
     expect(createSessionMock).toHaveBeenCalledWith(expect.any(Object), { before: 2 });
     expect(setSessionCheckInMock).not.toHaveBeenCalled();
-    wrapper.unmount();
   });
 
   it('keeps the pre-session response available for retry when session storage fails', async () => {
@@ -751,12 +319,7 @@ describe('BreathingPractice flows', () => {
       throw new Error('Your session could not be saved.');
     });
 
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
+    const wrapper = mountPracticePanel();
     await findByText(wrapper, 'start practice')!.trigger('click');
     await nextTick();
     await clickCheckInControl('feeling-score-2');
@@ -767,67 +330,16 @@ describe('BreathingPractice flows', () => {
       'could not be saved'
     );
 
+    expect(setSessionCheckInMock).not.toHaveBeenCalled();
+    expect(createSessionMock).toHaveBeenCalledExactlyOnceWith(expect.any(Object), { before: 2 });
     createSessionMock.mockReturnValueOnce({ id: 'retry-before', sets: [] });
     await clickCheckInControl('checkin-submit');
     expect(createSessionMock).toHaveBeenCalledTimes(2);
-    wrapper.unmount();
-  });
-
-  it('persists no orphan check-in when the start is rejected', async () => {
-    // A rejected start yields no session, so a submitted pre-score has nothing
-    // to attach to.
-    createSessionMock.mockReturnValue(undefined);
-
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
-
-    const startBtn = findByText(wrapper, 'start practice');
-    await startBtn!.trigger('click');
-    await nextTick();
-
-    await clickCheckInControl('feeling-score-2');
-    await clickCheckInControl('checkin-submit');
-
-    expect(createSessionMock).toHaveBeenCalledTimes(1);
-    expect(setSessionCheckInMock).not.toHaveBeenCalled();
-    wrapper.unmount();
-  });
-
-  it('persists completion before showing the post-session prompt', async () => {
-    createSessionMock.mockReturnValue({ id: 'post-order', sets: [] });
-
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
-
-    await startPracticeAndSkip(wrapper);
-    const vm = wrapper.vm as unknown as {
-      timer: { triggerSessionComplete: () => void };
-    };
-    vm.timer.triggerSessionComplete();
-    await nextTick();
-
-    // Completion is persisted first; only then does the post prompt appear.
-    expect(completeSessionMock).toHaveBeenCalledWith('post-order');
-    expect(document.body.querySelector('[data-testid="checkin-skip"]')).not.toBeNull();
-    wrapper.unmount();
+    expect(createSessionMock).toHaveBeenLastCalledWith(expect.any(Object), { before: 2 });
   });
 
   it('cancels a pending start on system Back instead of starting without a score', async () => {
-    const wrapper = mount(BreathingPractice, {
-      attachTo: document.body,
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
+    const wrapper = mountPracticePanel({ attachTo: document.body });
     await findByText(wrapper, 'start practice')!.trigger('click');
     await flushPromises();
     expect(document.body.querySelector('[data-testid="feeling-checkin"]')).not.toBeNull();
@@ -842,13 +354,7 @@ describe('BreathingPractice flows', () => {
   it('keeps the post-session prompt outside every inert session layer', async () => {
     createSessionMock.mockReturnValue({ id: 'post-interactive', sets: [] });
 
-    const wrapper = mount(BreathingPractice, {
-      attachTo: document.body,
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
+    const wrapper = mountPracticePanel({ attachTo: document.body });
 
     await startPracticeAndSkip(wrapper);
     const vm = wrapper.vm as unknown as {
@@ -861,19 +367,12 @@ describe('BreathingPractice flows', () => {
     const prompt = document.body.querySelector<HTMLElement>('[data-testid="feeling-checkin"]');
     expect(prompt).not.toBeNull();
     expect(prompt?.closest('[inert]')).toBeNull();
-
-    wrapper.unmount();
   });
 
   it('saves post-session data without completing the session again', async () => {
     createSessionMock.mockReturnValue({ id: 'post-save', sets: [] });
 
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
+    const wrapper = mountPracticePanel();
 
     await startPracticeAndSkip(wrapper);
     const vm = wrapper.vm as unknown as {
@@ -886,10 +385,11 @@ describe('BreathingPractice flows', () => {
     await clickCheckInControl('feeling-score-4');
     await clickCheckInControl('checkin-submit');
 
+    expect(completeSessionMock).toHaveBeenCalledExactlyOnceWith('post-save');
     expect(setSessionCheckInMock).toHaveBeenCalledWith('post-save', { after: 4 });
+    expect(completeSessionMock).toHaveBeenCalledBefore(setSessionCheckInMock);
     // Dismissing the prompt must never re-run completion.
     expect(completeSessionMock).toHaveBeenCalledTimes(1);
-    wrapper.unmount();
   });
 
   it('keeps a post-session response available until a failed save is retried', async () => {
@@ -900,12 +400,7 @@ describe('BreathingPractice flows', () => {
       })
       .mockReturnValueOnce({ id: 'post-retry' });
 
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
+    const wrapper = mountPracticePanel();
     await startPracticeAndSkip(wrapper);
     (
       wrapper.vm as unknown as { timer: { triggerSessionComplete: () => void } }
@@ -923,18 +418,12 @@ describe('BreathingPractice flows', () => {
     expect(setSessionCheckInMock).toHaveBeenCalledTimes(2);
     expect(setSessionCheckInMock).toHaveBeenLastCalledWith('post-retry', { after: 4 });
     expect(document.body.querySelector('[data-testid="feeling-checkin"]')).toBeNull();
-    wrapper.unmount();
   });
 
   it('skipping the post-session prompt leaves completion intact', async () => {
     createSessionMock.mockReturnValue({ id: 'post-skip', sets: [] });
 
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
+    const wrapper = mountPracticePanel();
 
     await startPracticeAndSkip(wrapper);
     const vm = wrapper.vm as unknown as {
@@ -944,49 +433,16 @@ describe('BreathingPractice flows', () => {
     await nextTick();
     expect(completeSessionMock).toHaveBeenCalledTimes(1);
 
-    await skipBeforeCheckIn(wrapper);
+    await skipCheckIn();
 
     expect(setSessionCheckInMock).not.toHaveBeenCalled();
     expect(completeSessionMock).toHaveBeenCalledTimes(1);
-    wrapper.unmount();
-  });
-
-  it('keeps the header exit confirmation for an active session', async () => {
-    createSessionMock.mockReturnValue({ id: 'active-header-exit', sets: [] });
-
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
-
-    await startPracticeAndSkip(wrapper);
-
-    const headerExit = document.body.querySelector<HTMLElement>(
-      '[data-testid="session-header-exit"]'
-    );
-    expect(headerExit).not.toBeNull();
-    expect(headerExit?.textContent?.trim()).toBe('Stop');
-
-    headerExit?.click();
-    await nextTick();
-
-    expect(document.body.querySelector('[data-testid="session-dialog"]')).not.toBeNull();
-    expect(
-      document.body.querySelector<HTMLElement>('[data-testid="stop-confirmation"]')?.style.display
-    ).not.toBe('none');
   });
 
   it('returns to the Practice screen from the primary completion action', async () => {
     createSessionMock.mockReturnValue({ id: 'post-return-primary', sets: [] });
 
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
+    const wrapper = mountPracticePanel();
 
     await startPracticeAndSkip(wrapper);
     const vm = wrapper.vm as unknown as {
@@ -994,7 +450,13 @@ describe('BreathingPractice flows', () => {
     };
     vm.timer.triggerSessionComplete();
     await nextTick();
-    await skipBeforeCheckIn(wrapper);
+    await skipCheckIn();
+    const state = wrapper.vm as unknown as {
+      currentSession: Session | null;
+      currentSetData: unknown;
+    };
+    expect(state.currentSession).not.toBeNull();
+    expect(state.currentSetData).not.toBeNull();
 
     const backButton = document.body.querySelector<HTMLElement>('[data-testid="back-to-practice"]');
     expect(backButton).not.toBeNull();
@@ -1007,6 +469,8 @@ describe('BreathingPractice flows', () => {
 
     expect(document.body.querySelector('[data-testid="session-dialog"]')).toBeNull();
     expect(findByText(wrapper, 'start practice')).toBeTruthy();
+    expect(state.currentSession).toBeNull();
+    expect(state.currentSetData).toBeNull();
     expect(document.body.querySelector('[data-testid="stop-confirmation"]')).toBeNull();
   });
 });
@@ -1019,8 +483,6 @@ describe('BreathingPractice with real timer and storage', () => {
     vi.useFakeTimers();
     localStorage.clear();
     resetStorageForTesting();
-    speakMock = vi.fn();
-    loadVoicesMock = vi.fn().mockResolvedValue([]);
     vi.spyOn(soundService, 'playClick').mockImplementation(() => {});
     localStorage.setItem(SKIP_CHECK_INS_STORAGE_KEY, 'true');
   });
@@ -1061,11 +523,12 @@ describe('BreathingPractice with real timer and storage', () => {
         ...overrides,
       })
     );
-    wrapper = mount(BreathingPractice, { global: { stubs: ['BreathingVisualizer'] } });
+    wrapper = mountPracticePanel();
     await flushPromises();
     await findByText(wrapper, 'start practice')!.trigger('click');
     return wrapper.vm as unknown as {
       timer: ReturnType<typeof useBreathingTimer>;
+      storage: ReturnType<typeof useStorage>;
       currentSession: Session | null;
     };
   }
@@ -1079,10 +542,10 @@ describe('BreathingPractice with real timer and storage', () => {
     await nextTick();
   }
 
-  function rejectSessionWrites(predicate: (session: Session) => boolean) {
+  function rejectSessionWrites(predicate?: (session: Session) => boolean) {
     const write = localStorage.setItem.bind(localStorage);
     return vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
-      if (key === SESSIONS_STORAGE_KEY && JSON.parse(value).some(predicate)) {
+      if (key === SESSIONS_STORAGE_KEY && (!predicate || JSON.parse(value).some(predicate))) {
         throw new Error('Storage full');
       }
       write(key, value);
@@ -1117,6 +580,90 @@ describe('BreathingPractice with real timer and storage', () => {
     );
   }
 
+  it.each([false, true])(
+    'replays fractional timed holds, second hold enabled %s',
+    async (second) => {
+      const session = useStorage().createSession({
+        ...DEFAULT_BREATHING_CONFIG,
+        name: 'Half second',
+        inhaleTime: 1,
+        exhaleTime: 1,
+        repetitions: 1,
+        targetSets: 1,
+        extendedHoldEnabled: true,
+        extendedHoldType: 'EXHALE',
+        extendedHoldMode: 'TIMED',
+        extendedHoldDuration: 0.5,
+        secondExtendedHoldEnabled: second,
+        secondExtendedHoldType: 'INHALE',
+        secondExtendedHoldMode: 'TIMED',
+        secondExtendedHoldDuration: 0.5,
+      });
+      useStorage().completeSession(session.id!);
+      wrapper = mountPracticePanel();
+      await wrapper.get('[data-testid="repeat-last"]').trigger('click');
+      await clickBodyButton('Continue');
+      await advanceGuide(second ? 4000 : 2500);
+      const expected = { mode: 'TIMED', targetDuration: 0.5, actualDuration: 0.5 };
+      expect(persistedSession()).toMatchObject({
+        status: 'COMPLETED',
+        configSnapshot: { extendedHoldDuration: 0.5 },
+        sets: [{ extendedHolds: second ? [expected, expected] : [expected] }],
+      });
+    }
+  );
+
+  it('retains a submitted score when creation fails after the countdown', async () => {
+    localStorage.removeItem(SKIP_CHECK_INS_STORAGE_KEY);
+    savePreferences({ prepare: true });
+    await startRealPractice();
+    await clickCheckInControl('feeling-score-3');
+    await clickCheckInControl('checkin-submit');
+    const write = rejectSessionWrites(() => true);
+    await advanceGuide(3000);
+    const selected = document.querySelector<HTMLInputElement>('[data-testid="feeling-score-3"]');
+    expect(selected?.checked).toBe(true);
+    write.mockRestore();
+    await clickCheckInControl('checkin-submit');
+    await clickBodyButton('Start now');
+    expect(persistedSession().checkIn?.before).toBe(3);
+  });
+
+  it('shows completion instead of a stop dialog when Stop crosses the final deadline', async () => {
+    await startRealPractice({ targetSets: 1, exhaleTime: 1.05 });
+    await advanceGuide(2075);
+    await clickCheckInControl('session-header-exit');
+    expect(document.querySelector('[data-testid="stop-confirmation"]')).toBeNull();
+    expect(document.querySelector('.session-summary')).not.toBeNull();
+    expect(persistedSession()).toMatchObject({
+      status: 'COMPLETED',
+      sets: [{ completedRepetitions: 1 }],
+    });
+  });
+
+  it('stops stale practice writes as soon as the app is erased', async () => {
+    const vm = await startRealPractice({ targetSets: 1 });
+    useStorage().clearPracticeData();
+    await advanceGuide(2500);
+    expect(vm.timer.isRunning.value).toBe(false);
+    expect(localStorage.getItem(SESSIONS_STORAGE_KEY)).toBeNull();
+    expect(localStorage.getItem(LAST_CONFIG_STORAGE_KEY)).toBeNull();
+  });
+
+  it('persists a released tolerance hold with actual elapsed time', async () => {
+    await startRealPractice({
+      extendedHoldEnabled: true,
+      extendedHoldMode: 'TOLERANCE',
+      targetSets: 1,
+    });
+    await advanceGuide(3250);
+    await clickBodyButton('Release hold');
+    expect(persistedSession()).toMatchObject({
+      status: 'COMPLETED',
+      sets: [{ extendedHolds: [{ type: 'EXHALE', mode: 'TOLERANCE', actualDuration: 1.25 }] }],
+    });
+  });
+
   it('sums up a finished practice and saves typed notes on the way out', async () => {
     await startRealPractice({ repetitions: 2, targetSets: 2, restBetweenSetsSeconds: 1 });
     await advanceGuide(9_100);
@@ -1139,6 +686,64 @@ describe('BreathingPractice with real timer and storage', () => {
     });
   });
 
+  it.each(['addSetToSession', 'completeSession', 'updateSession'] as const)(
+    'keeps the set for retry when %s reports a missing session',
+    async (method) => {
+      const vm = await startRealPractice({
+        targetSets: method === 'updateSession' ? 1 : 0,
+        restBetweenSetsSeconds: 0,
+      });
+      vi.spyOn(vm.storage, method).mockReturnValueOnce(undefined);
+      await advanceGuide(2000);
+      if (method === 'completeSession') await clickBodyButton('Finish practice');
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain('could not be saved');
+      expect(document.body.textContent).not.toContain('Saved to your Journal');
+      expect(persistedSession().status).toBe('IN_PROGRESS');
+      await clickBodyButton('OK');
+      await clickBodyButton('Try saving again');
+      if (method === 'addSetToSession') await clickBodyButton('Finish practice');
+      expect(persistedSession()).toMatchObject({
+        status: 'COMPLETED',
+        sets: [{ setNumber: 1, completedRepetitions: 1 }],
+      });
+      expect(document.body.textContent).toContain('Saved to your Journal');
+    }
+  );
+
+  it('keeps the paused session open when cancellation reports a missing session', async () => {
+    const vm = await startRealPractice();
+    vi.spyOn(vm.storage, 'cancelSession').mockReturnValueOnce(undefined);
+    await clickCheckInControl('session-header-exit');
+    await clickBodyButton('Save and finish');
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('could not be saved');
+    expect(document.body.textContent).not.toContain('Saved to your Journal');
+    expect(vm.timer.isPaused.value).toBe(true);
+    await clickBodyButton('OK');
+    await clickCheckInControl('session-header-exit');
+    await clickBodyButton('Save and finish');
+    expect(persistedSession()).toMatchObject({ status: 'CANCELLED', sets: [{ setNumber: 1 }] });
+    expect(document.body.textContent).toContain('Saved to your Journal');
+  });
+
+  it('can finish after a failed nonfinal set write and retry exactly one saved set', async () => {
+    await startRealPractice({ targetSets: 2 });
+    const write = rejectSessionWrites((session) => session.sets.length > 0);
+    await advanceGuide(2000);
+    await clickBodyButton('OK');
+    await clickBodyButton('Finish practice');
+    expect(persistedSession()).toMatchObject({ status: 'IN_PROGRESS', sets: [] });
+    await clickBodyButton('OK');
+    await flushPromises();
+    write.mockRestore();
+    expect(goBackInModal()).toBe(true);
+    await nextTick();
+    expect(persistedSession()).toMatchObject({
+      status: 'COMPLETED',
+      completedSets: 1,
+      sets: [{ setNumber: 1, completedRepetitions: 1 }],
+    });
+  });
+
   it('waits for explicit retry before showing a usable post-check-in after a transient final save failure', async () => {
     localStorage.removeItem(SKIP_CHECK_INS_STORAGE_KEY);
     await startRealPractice({ targetSets: 1 });
@@ -1149,7 +754,8 @@ describe('BreathingPractice with real timer and storage', () => {
     expect(document.body.querySelector('[data-testid="feeling-checkin"]')).toBeNull();
     expect(document.body.querySelector('[role="alert"]')?.hasAttribute('inert')).toBe(false);
     await clickBodyButton('OK');
-    await clickBodyButton('Try saving again');
+    await flushPromises();
+    expect(goBackInModal()).toBe(true);
     await flushPromises();
     expect(document.body.querySelector('[role="alert"]')).toBeNull();
     expect(
@@ -1171,6 +777,28 @@ describe('BreathingPractice with real timer and storage', () => {
     expect(persistedSession().notes).toBe('Second draft');
   });
 
+  it('keeps the notes editor open when a deletion conflicts at write time', async () => {
+    const vm = await startRealPractice({ targetSets: 1 });
+    await advanceGuide(2_000);
+    await typeNotes('My earlier note');
+    window.dispatchEvent(new Event('pagehide'));
+    const save = vi.spyOn(vm.storage, 'updateSession').mockReturnValueOnce(undefined);
+    await typeNotes('');
+    await clickCheckInControl('back-to-practice');
+    expect(save).toHaveBeenCalledExactlyOnceWith(
+      persistedSession().id,
+      { notes: undefined },
+      'My earlier note'
+    );
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      'changed in another window'
+    );
+    expect(persistedSession().notes).toBe('My earlier note');
+    await clickCheckInControl('back-to-practice');
+    expect(persistedSession().notes).toBeUndefined();
+    expect(vm.currentSession).toBeNull();
+  });
+
   it('protects a note saved elsewhere before pagehide receives the storage event', async () => {
     await startRealPractice({ targetSets: 1 });
     await advanceGuide(2_000);
@@ -1185,6 +813,92 @@ describe('BreathingPractice with real timer and storage', () => {
     expect(document.body.querySelector('[role="alert"]')?.textContent).toContain(
       'changed in another window'
     );
+  });
+
+  it('does not flush stale draft notes on pagehide after another window signals a restore reload', async () => {
+    await startRealPractice({ targetSets: 1 });
+    await advanceGuide(2_000);
+    await typeNotes('Pre-restore draft');
+    const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {});
+    try {
+      window.dispatchEvent(
+        new StorageEvent('storage', { key: RESTART_SIGNAL_KEY, newValue: 'reload-token' })
+      );
+      window.dispatchEvent(new Event('pagehide'));
+      expect(reload).toHaveBeenCalledOnce();
+      expect(persistedSession().notes).toBeUndefined();
+    } finally {
+      reload.mockRestore();
+    }
+  });
+
+  it('lets the user leave without losing an earlier saved note when a follow-up note write fails', async () => {
+    await startRealPractice({ targetSets: 1 });
+    await advanceGuide(2_000);
+    await typeNotes('Saved earlier');
+    window.dispatchEvent(new Event('pagehide'));
+    expect(persistedSession().notes).toBe('Saved earlier');
+
+    const setItem = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+    try {
+      await typeNotes('Saved earlier plus more');
+      await clickCheckInControl('back-to-practice');
+      await nextTick();
+      expect(document.body.querySelector('[role="alert"]')?.textContent).toContain(
+        'Your notes could not be saved.'
+      );
+      await clickBodyButton('Leave without saving');
+      await nextTick();
+      expect(document.body.querySelector('[data-testid="session-dialog"]')).toBeNull();
+    } finally {
+      setItem.mockRestore();
+    }
+    expect(persistedSession().notes).toBe('Saved earlier');
+  });
+
+  it('keeps between-set controls and resume visible when SET_REST is paused', async () => {
+    const vm = await startRealPractice({
+      repetitions: 1,
+      targetSets: 3,
+      restBetweenSetsSeconds: 30,
+    });
+    await advanceGuide(2_000);
+    expect(vm.timer.phase.value).toBe('SET_REST');
+
+    vm.timer.pause();
+    await nextTick();
+    expect(document.body.querySelector('.set-break')).not.toBeNull();
+    expect(document.body.textContent).toContain('Start set 2');
+    expect(document.body.textContent).toContain('Finish practice');
+    expect(document.body.querySelector('.play-key')).not.toBeNull();
+
+    await clickBodyButton('Start set 2');
+    await nextTick();
+    expect(vm.timer.phase.value).toBe('INHALE');
+    expect(vm.timer.currentSet.value).toBe(2);
+  });
+
+  it('auto-selects a default voice when TTS becomes enabled with no ttsVoice after mount', async () => {
+    tts.loadVoices.mockResolvedValue([
+      {
+        voiceURI: 'kokoro:af_heart',
+        name: 'Heart',
+        lang: 'en-US',
+        default: true,
+        localService: true,
+      },
+    ]);
+    wrapper = mountPracticePanel();
+    await flushPromises();
+    const vm = wrapper.vm as unknown as { config: BreathingConfig };
+    expect(vm.config.ttsEnabled).toBe(false);
+    expect(vm.config.ttsVoice).toBeUndefined();
+
+    vm.config.ttsEnabled = true;
+    await nextTick();
+    expect(vm.config.ttsVoice).toBe('kokoro:af_heart');
   });
 
   it('asks how it felt, then offers one place for notes', async () => {
@@ -1252,14 +966,14 @@ describe('BreathingPractice with real timer and storage', () => {
     expect(document.querySelector<HTMLInputElement>('#practice-inhale')?.value).toBe('3');
     await clickBodyButton('Try one breath');
     await clickBodyButton('Use these settings');
-    speakMock.mockClear();
+    tts.speak.mockClear();
     await advanceGuide(9_000);
-    expect(speakMock).not.toHaveBeenCalled();
+    expect(tts.speak).not.toHaveBeenCalled();
     expect(useStorage().sessions.value).toHaveLength(0);
   });
 
   it('leaves newer saved settings alone when only the shared sound theme changes', async () => {
-    wrapper = mount(BreathingPractice, { global: { stubs: ['BreathingVisualizer'] } });
+    wrapper = mountPracticePanel();
     await flushPromises();
 
     // A restore or another tab saves newer settings and changes the shared theme.
@@ -1308,15 +1022,15 @@ describe('BreathingPractice with real timer and storage', () => {
     expect(voice().getAttribute('aria-pressed')).toBe('true');
 
     await advanceGuide(4_000);
-    expect(speakMock).toHaveBeenLastCalledWith('Full Breath Out', expect.any(Object));
-    speakMock.mockClear();
+    expect(tts.speak).toHaveBeenLastCalledWith('Full Breath Out', expect.any(Object));
+    tts.speak.mockClear();
     await clickBodyButton('Voice');
-    expect(setTtsEnabledMock).toHaveBeenLastCalledWith(false);
+    expect(tts.setEnabled).toHaveBeenLastCalledWith(false);
     await clickBodyButton('Pause');
     await clickBodyButton('Resume');
     expect(setMetronomeEnabled).toHaveBeenLastCalledWith(false);
     await advanceGuide(4_000);
-    expect(speakMock).not.toHaveBeenCalled();
+    expect(tts.speak).not.toHaveBeenCalled();
 
     await clickBodyButton('Beat');
     expect(setMetronomeEnabled).toHaveBeenLastCalledWith(true);
@@ -1352,7 +1066,7 @@ describe('BreathingPractice with real timer and storage', () => {
       soundEnabled: false,
       ttsEnabled: false,
     });
-    expect(speakMock).not.toHaveBeenCalled();
+    expect(tts.speak).not.toHaveBeenCalled();
   });
 
   it.each(['chip', 'shortcut'] as const)(
@@ -1653,6 +1367,54 @@ describe('BreathingPractice with real timer and storage', () => {
     expect(config).toMatchObject({ name: 'Quick Practice', inhaleTime: 6 });
   });
 
+  it('retries an unsaved guide choice without reverting it for the current practice', async () => {
+    savePreferences({ prepare: false });
+    wrapper = mount(BreathingPractice, {
+      props: { openSettings: true },
+      global: { stubs: ['BreathingVisualizer'] },
+    });
+    await flushPromises();
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => {
+      throw new Error('Storage full');
+    });
+    const vm = wrapper.vm as unknown as { prepare: boolean };
+    vm.prepare = true;
+    await nextTick();
+    expect(vm.prepare).toBe(true);
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('could not be saved');
+    expect(JSON.parse(localStorage.getItem(PREFERENCES_STORAGE_KEY)!).prepare).toBe(false);
+    write.mockRestore();
+    await clickBodyButton('Retry saving choices');
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(JSON.parse(localStorage.getItem(PREFERENCES_STORAGE_KEY)!).prepare).toBe(true);
+  });
+
+  it('can retry saving an in-session view change without leaving the guide', async () => {
+    savePreferences({ hideCountdown: false });
+    await startRealPractice({ targetSets: 1 });
+    const view = document.querySelector<HTMLButtonElement>('[aria-label="Hide countdown"]')!;
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => {
+      throw new Error('Storage full');
+    });
+    view.click();
+    await nextTick();
+    write.mockRestore();
+    expect(view.getAttribute('aria-pressed')).toBe('true');
+    await clickBodyButton('Retry saving choices');
+    expect(JSON.parse(localStorage.getItem(PREFERENCES_STORAGE_KEY)!).hideCountdown).toBe(true);
+    expect(document.body.textContent).not.toContain('Retry saving choices');
+  });
+
+  it('defers a check-in preference change until the session ends', async () => {
+    await startRealPractice({ targetSets: 1 });
+    await saveElsewhere(SKIP_CHECK_INS_STORAGE_KEY, false);
+    await advanceGuide(2000);
+    expect(document.querySelector('[data-testid="feeling-checkin"]')).toBeNull();
+    await clickBodyButton('Done');
+    await findByText(wrapper!, 'start practice')!.trigger('click');
+    expect(document.querySelector('[data-testid="feeling-checkin"]')).not.toBeNull();
+  });
+
   it('saves one view choice without undoing those made in another window', async () => {
     savePreferences({ horizon: false, prepare: false, ambienceVolume: 35 });
     const vm = (await startRealPractice()) as unknown as {
@@ -1691,6 +1453,77 @@ describe('BreathingPractice with real timer and storage', () => {
       await flushPromises();
       await vi.advanceTimersByTimeAsync(400);
     }
+
+    it('keeps the confirmation tied to its original name and rhythm across a storage event', async () => {
+      const routine = useStorage().createConfig(elsewhere);
+      localStorage.setItem(LAST_CONFIG_STORAGE_KEY, JSON.stringify(routine));
+      await mountPractice();
+      await wrapper!.get('[data-testid="open-practice-settings"]').trigger('click');
+      settings().inhaleTime = 7;
+      await clickBodyButton('Save routine');
+      await saveElsewhere(LAST_CONFIG_STORAGE_KEY, { ...elsewhere, name: 'Elsewhere' });
+      expect(document.querySelector('#overwrite-preset-title')?.textContent).toContain('Evening');
+      await clickBodyButton('Replace');
+      expect(useStorage().getConfig(routine.id!)).toMatchObject({ name: 'Evening', inhaleTime: 7 });
+      expect(saved().name).toBe('Elsewhere');
+    });
+
+    it('keeps the draft when another window updates both the routine and the settings during confirmation', async () => {
+      const routine = useStorage().createConfig(elsewhere);
+      localStorage.setItem(LAST_CONFIG_STORAGE_KEY, JSON.stringify(routine));
+      await mountPractice();
+      await wrapper!.get('[data-testid="open-practice-settings"]').trigger('click');
+      settings().inhaleTime = 7;
+      await clickBodyButton('Save routine');
+      const remote = useStorage().updateConfig(routine.id!, { inhaleTime: 5 });
+      await saveElsewhere(LAST_CONFIG_STORAGE_KEY, remote);
+      await clickBodyButton('Replace');
+      expect(document.body.querySelector('[role="alert"]')?.textContent).toContain(
+        'another window'
+      );
+      await clickBodyButton('OK');
+      expect(settings().inhaleTime).toBe(7);
+      expect(saved().inhaleTime).toBe(5);
+      expect(useStorage().getConfig(routine.id!)?.inhaleTime).toBe(5);
+    });
+
+    it('preserves a newer external save while an older draft waits for autosave', async () => {
+      const routine = useStorage().createConfig({ ...DEFAULT_BREATHING_CONFIG, name: 'Mine' });
+      localStorage.setItem(LAST_CONFIG_STORAGE_KEY, JSON.stringify(routine));
+      await mountPractice({ openSettings: true, editingPresetId: routine.id });
+      settings().inhaleTime = 7;
+      await nextTick();
+      await saveElsewhere(LAST_CONFIG_STORAGE_KEY, elsewhere);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(saved()).toMatchObject({ name: 'Evening', inhaleTime: 9 });
+      expect(settings().inhaleTime).toBe(7);
+      await clickBodyButton('Use these settings');
+      expect(saved()).toMatchObject({ name: 'Mine', inhaleTime: 7 });
+    });
+
+    it('checks for remote changes before autosaving even before the storage event', async () => {
+      await mountPractice();
+      settings().exhaleTime = 6;
+      await nextTick();
+      localStorage.setItem(LAST_CONFIG_STORAGE_KEY, JSON.stringify(elsewhere));
+      await vi.advanceTimersByTimeAsync(400);
+      expect(saved()).toMatchObject({ name: 'Evening', exhaleTime: 4 });
+      expect(settings()).toMatchObject({ name: 'Evening', exhaleTime: 4 });
+    });
+
+    it('follows the check-in preference while idle and after a full storage clear', async () => {
+      await mountPractice({ openSettings: true });
+      const setting = document.querySelector('[data-testid="show-session-checkins"]')!;
+      expect(setting.getAttribute('aria-checked')).toBe('false');
+      await saveElsewhere(SKIP_CHECK_INS_STORAGE_KEY, false);
+      expect(setting.getAttribute('aria-checked')).toBe('true');
+      await saveElsewhere(SKIP_CHECK_INS_STORAGE_KEY, true);
+      expect(setting.getAttribute('aria-checked')).toBe('false');
+      localStorage.clear();
+      window.dispatchEvent(new StorageEvent('storage', { key: null }));
+      await nextTick();
+      expect(setting.getAttribute('aria-checked')).toBe('true');
+    });
 
     it('follows them at once, so a change here adds to them', async () => {
       await mountPractice();
@@ -1763,14 +1596,14 @@ describe('BreathingPractice with real timer and storage', () => {
       expect(vm.currentSession).not.toBeNull();
       expect(persistedSession().status).toBe('IN_PROGRESS');
       const clicks = vi.mocked(soundService.playClick).mock.calls.length;
-      const cues = speakMock.mock.calls.length;
+      const cues = tts.speak.mock.calls.length;
 
       // Nothing starts again while the problem is on screen.
       await advanceGuide(11_000);
       expect(vm.timer.currentSet.value).toBe(1);
       expect(vm.timer.phase.value).toBe('SESSION_COMPLETE');
       expect(soundService.playClick).toHaveBeenCalledTimes(clicks);
-      expect(speakMock).toHaveBeenCalledTimes(cues);
+      expect(tts.speak).toHaveBeenCalledTimes(cues);
       expect(persistedSession().sets).toHaveLength(1);
 
       await clickBodyButton('OK');
@@ -1794,6 +1627,61 @@ describe('BreathingPractice with real timer and storage', () => {
       expect(document.body.querySelector('[data-testid="session-dialog"]')).toBeNull();
     }
   );
+
+  it('can leave an unfinished practice when save and discard both fail, without another write', async () => {
+    const vm = await startRealPractice();
+    const id = persistedSession().id;
+    const release = vi.spyOn(vm.storage, 'releaseSession');
+    const failure = rejectSessionWrites();
+    try {
+      await clickCheckInControl('session-header-exit');
+      await clickBodyButton('Save and finish');
+      await clickBodyButton('OK');
+      await clickCheckInControl('session-header-exit');
+      await clickBodyButton('Discard practice');
+      expect(vm.timer.isPaused.value).toBe(true);
+      expect(release).not.toHaveBeenCalled();
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain('partial record');
+      failure.mockClear();
+      await clickBodyButton('Leave without saving');
+      expect(failure.mock.calls.some(([key]) => key === SESSIONS_STORAGE_KEY)).toBe(false);
+    } finally {
+      failure.mockRestore();
+    }
+    expect(release).toHaveBeenCalledExactlyOnceWith(id);
+    expect(vm.currentSession).toBeNull();
+    expect(vm.timer.isRunning.value).toBe(false);
+    expect(document.querySelector('[data-testid="session-dialog"]')).toBeNull();
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(persistedSession().status).toBe('IN_PROGRESS');
+  });
+
+  it('releases the practice when another window has already removed the discarded record', async () => {
+    const vm = await startRealPractice();
+    const id = persistedSession().id;
+    const release = vi.spyOn(vm.storage, 'releaseSession');
+    await clickCheckInControl('session-header-exit');
+    await saveElsewhere(SESSIONS_STORAGE_KEY, []);
+    await clickBodyButton('Discard practice');
+    expect(release).toHaveBeenCalledExactlyOnceWith(id);
+    expect(vm.currentSession).toBeNull();
+    expect(vm.timer.isRunning.value).toBe(false);
+    expect(useStorage().getAllSessions()).toEqual([]);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('allows leaving even if the Journal cannot delete a failed completion', async () => {
+    const vm = await startRealPractice({ targetSets: 1 });
+    const failure = rejectSessionWrites();
+    await advanceGuide(2000);
+    await clickBodyButton('OK');
+    await clickBodyButton('Leave without saving');
+    failure.mockRestore();
+    expect(vm.currentSession).toBeNull();
+    expect(document.querySelector('[data-testid="session-dialog"]')).toBeNull();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('partial');
+    expect(persistedSession().status).toBe('IN_PROGRESS');
+  });
 
   it('offers a way out when a finished session cannot be saved', async () => {
     const vm = await startRealPractice({ targetSets: 1 });
@@ -2055,7 +1943,7 @@ describe('BreathingPractice goal recommendations', () => {
   async function startedWith(wrapper: Wrapper, id: string): Promise<BreathingConfig> {
     createSessionMock.mockReturnValue({ id, sets: [] });
     await click(wrapper, id);
-    await skipBeforeCheckIn(wrapper);
+    await skipCheckIn();
     expect(createSessionMock).toHaveBeenCalledTimes(1);
     return createSessionMock.mock.calls[0][0] as BreathingConfig;
   }
@@ -2078,8 +1966,7 @@ describe('BreathingPractice goal recommendations', () => {
       name: 'Newest',
       ttsVoice: 'kokoro:af_bella',
     });
-    expect(setVoiceMock).toHaveBeenLastCalledWith('kokoro:af_bella');
-    wrapper.unmount();
+    expect(tts.setVoiceByUri).toHaveBeenLastCalledWith('kokoro:af_bella');
   });
 
   it('starts the recommended routine with the chosen voice', async () => {
@@ -2088,8 +1975,7 @@ describe('BreathingPractice goal recommendations', () => {
       name: 'Stress Relief (Quick)',
       ttsVoice: 'kokoro:bf_emma',
     });
-    expect(setVoiceMock).toHaveBeenLastCalledWith('kokoro:bf_emma');
-    wrapper.unmount();
+    expect(tts.setVoiceByUri).toHaveBeenLastCalledWith('kokoro:bf_emma');
   });
 
   it('opens the recommended routine in practice settings', async () => {
@@ -2102,14 +1988,12 @@ describe('BreathingPractice goal recommendations', () => {
     expect(createSessionMock).not.toHaveBeenCalled();
     // It is the selected routine now, so it is no longer offered separately.
     expect(wrapper.find('[data-testid="routine-shortcuts"]').exists()).toBe(false);
-    wrapper.unmount();
   });
 
   it('suggests a pulse reading when that is the goal', async () => {
     const wrapper = mountWithGoal('EXPLORE_PULSE_VARIABILITY');
     await click(wrapper, 'open-lab');
     expect(wrapper.emitted('switch-tab')).toEqual([['lab']]);
-    wrapper.unmount();
   });
 });
 

@@ -5,7 +5,7 @@
       <b>{{ thisWeek }}</b> this week · <b>{{ average.toFixed(1) }}</b> a week on average
     </p>
     <div class="chart-plot">
-      <Bar :data="chartData" :options="chartOptions" :plugins="[barValues]" aria-label="Sessions per week" />
+      <Bar :data="chartData" :options="chartOptions" :plugins="plugins" aria-label="Sessions per week" />
     </div>
     <ol aria-label="Sessions each week" class="sr-only">
       <li v-for="week in weekly" :key="week.label">{{ week.label }}: {{ countLabel(week.count) }}</li>
@@ -19,31 +19,37 @@ import { Bar } from 'vue-chartjs';
 import type { ChartData, ChartOptions, Plugin } from 'chart.js';
 import type { Session } from '@breath-in-flow/shared';
 import { differenceInCalendarWeeks, startOfWeek, subWeeks } from 'date-fns';
+import { useLocalDay } from '../../composables/useLocalDay';
+import { MONDAY_WEEK_OPTIONS, pluralize, shortDayFormat } from '../../utils/formatting';
 import { paperChartColors as colors } from './chartColors';
-import { axisTicks, chartMotion, drawValue, tooltipStyle, valueAxis } from './paperChart';
+import { axisTicks, drawValue, tooltipStyle, useChartMotion, valueAxis } from './paperChart';
 
 const props = withDefaults(defineProps<{ sessions: Session[]; weeks?: number }>(), { weeks: 8 });
 
-const MONDAY = { weekStartsOn: 1 } as const;
 // More bars than this leave no room for a number above each one.
 const MOST_LABELED_WEEKS = 12;
 
-const countLabel = (count: number) => `${count} ${count === 1 ? 'session' : 'sessions'}`;
+const countLabel = (count: number) => pluralize(count, 'session');
 
+const localDay = useLocalDay();
 const sessionAges = computed(() => {
-  const now = new Date();
-  return props.sessions.map(({ startedAt }) => differenceInCalendarWeeks(now, new Date(startedAt), MONDAY));
+  const now = localDay.value;
+  return props.sessions.map(({ startedAt }) =>
+    differenceInCalendarWeeks(now, new Date(startedAt), MONDAY_WEEK_OPTIONS)
+  );
 });
 
 const weekly = computed(() => {
   const counts = new Array<number>(props.weeks).fill(0);
   for (const age of sessionAges.value) if (age >= 0 && age < props.weeks) counts[props.weeks - 1 - age]++;
 
-  const now = new Date();
-  const day = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+  const now = localDay.value;
   return counts.map((count, index) => {
     const age = props.weeks - 1 - index;
-    return { count, label: age ? day.format(startOfWeek(subWeeks(now, age), MONDAY)) : 'This week' };
+    return {
+      count,
+      label: age ? shortDayFormat.format(startOfWeek(subWeeks(now, age), MONDAY_WEEK_OPTIONS)) : 'This week',
+    };
   });
 });
 
@@ -51,7 +57,8 @@ const thisWeek = computed(() => weekly.value[weekly.value.length - 1].count);
 
 // Weeks before the first session aren't missed weeks.
 const average = computed(() => {
-  const weeksOfPractice = Math.min(props.weeks, Math.max(0, ...sessionAges.value) + 1);
+  const oldest = sessionAges.value.reduce((max, age) => Math.max(max, age), 0);
+  const weeksOfPractice = Math.min(props.weeks, oldest + 1);
   return weekly.value.reduce((sum, { count }) => sum + count, 0) / weeksOfPractice;
 });
 
@@ -67,6 +74,7 @@ const barValues: Plugin<'bar'> = {
     });
   },
 };
+const plugins = [barValues];
 
 const chartData = computed<ChartData<'bar'>>(() => ({
   labels: weekly.value.map(({ label }) => label),
@@ -78,15 +86,15 @@ const chartData = computed<ChartData<'bar'>>(() => ({
       hoverBackgroundColor: colors.primary,
       borderRadius: { topLeft: 4, topRight: 4 },
       maxBarThickness: 24,
-      minBarLength: 0,
     },
   ],
 }));
 
+const animation = useChartMotion();
 const chartOptions = computed<ChartOptions<'bar'>>(() => ({
   responsive: true,
   maintainAspectRatio: false,
-  animation: chartMotion(),
+  animation: animation.value,
   // A bar's whole column responds, so a thin one is as easy to tap.
   interaction: { mode: 'index', intersect: false },
   layout: { padding: { top: labeled.value ? 22 : 4 } },

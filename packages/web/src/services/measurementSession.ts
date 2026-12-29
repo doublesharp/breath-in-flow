@@ -2,6 +2,7 @@ import {
   evaluateMeasurementEligibility,
   MAX_PLAUSIBLE_IBI_MS,
   measurementWindow,
+  type FinalizedMeasurement,
   type HeartRateEstimate,
   type IBISample,
   type MeasurementEligibility,
@@ -63,16 +64,12 @@ export function maximumTrialSeconds(targetSeconds: number) {
 
 interface MeasurementSessionOptions {
   protocol: MeasurementProtocol;
-  noDataTimeoutMs?: number;
-  now?: () => number;
   onStateChange?: (state: MeasurementState) => void;
   onElapsed?: (elapsedSeconds: number) => void;
 }
 
 export class MeasurementSession {
   private readonly protocol: MeasurementProtocol;
-  private readonly noDataTimeoutMs: number;
-  private readonly now: () => number;
   private readonly onStateChange?: (state: MeasurementState) => void;
   private readonly onElapsed?: (elapsedSeconds: number) => void;
 
@@ -81,8 +78,9 @@ export class MeasurementSession {
   private estimates: HeartRateEstimate[] = [];
   private activeSensors = new Map<MeasurementSensorSource, MeasurementSensorAdapter>();
   private pendingSensors = new Map<MeasurementSensorSource, MeasurementSensorAdapter>();
-  private acquisitionSources: MeasurementSensorSource[] = [];
+  private startupErrors = new Map<MeasurementSensorSource | 'single', string>();
   private contributingSources = new Set<MeasurementSensorSource>();
+  private acquisitionSources: MeasurementSensorSource[] = [];
   private eligibility?: MeasurementEligibility;
   private errorMessage?: string;
   private startedAtMs = 0;
@@ -92,8 +90,6 @@ export class MeasurementSession {
 
   constructor(options: MeasurementSessionOptions) {
     this.protocol = options.protocol;
-    this.noDataTimeoutMs = options.noDataTimeoutMs ?? NO_DATA_TIMEOUT_MS;
-    this.now = options.now ?? (() => performance.now());
     this.onStateChange = options.onStateChange;
     this.onElapsed = options.onElapsed;
   }
@@ -144,11 +140,16 @@ export class MeasurementSession {
 
     const failedSources: MeasurementSensorSource[] = [];
     const failureMessages: string[] = [];
-    for (const outcome of outcomes) {
-      if (!outcome.result.ok) {
-        failedSources.push(outcome.source);
-        failureMessages.push(outcome.result.message);
-      }
+    for (const { source, result } of outcomes) {
+      // A live sensor can fail while its peer is still requesting access.
+      const failure = result.ok
+        ? (this.startupErrors.get(source) ?? this.startupErrors.get('single'))
+        : result.message;
+      if (failure === undefined) continue;
+      failedSources.push(source);
+      failureMessages.push(failure);
+      this.activeSensors.get(source)?.stop();
+      this.activeSensors.delete(source);
     }
 
     if (this.activeSensors.size === 0) {
@@ -157,11 +158,11 @@ export class MeasurementSession {
       return { ok: false, message: this.errorMessage };
     }
 
-    this.startedAtMs = this.now();
+    this.startedAtMs = performance.now();
     this.setState('acquiring');
     this.refreshNoDataTimeout();
     this.elapsedIntervalId = setInterval(() => {
-      this.onElapsed?.(Math.max(0, Math.floor((this.now() - this.startedAtMs) / 1_000)));
+      this.onElapsed?.(Math.max(0, Math.floor((performance.now() - this.startedAtMs) / 1_000)));
     }, 1_000);
 
     return failedSources.length > 0 ? { ok: true, degradedSources: failedSources } : { ok: true };
@@ -185,7 +186,7 @@ export class MeasurementSession {
       this.contributingSources.add(sample.provenance.source);
     }
     if (this.state === 'acquiring') {
-      this.firstBeatAtMs = this.now();
+      this.firstBeatAtMs = performance.now();
       this.setState('measuring');
     }
     this.refreshNoDataTimeout();
@@ -197,7 +198,7 @@ export class MeasurementSession {
     const acquiring = this.firstBeatAtMs === null;
     const timedOut =
       this.firstBeatAtMs !== null &&
-      this.now() - this.firstBeatAtMs >= recordingLimitSeconds(targetSeconds) * 1_000;
+      performance.now() - this.firstBeatAtMs >= recordingLimitSeconds(targetSeconds) * 1_000;
     return {
       acquiring,
       analyzedSeconds: analyzedDurationSeconds,
@@ -211,55 +212,48 @@ export class MeasurementSession {
   }
 
   /** A reading can't be used once a sensor fails partway, so it ends here instead of running on. */
-  reportSensorError(error: Error): void {
-    this.endWithoutResult(error.message || 'The sensor stopped working. Please try again.');
+  reportSensorError(error: Error, source: 'camera' | 'motion' | 'single' = 'single'): void {
+    const message = error.message || 'The sensor stopped working. Please try again.';
+    if (this.isStarting()) {
+      this.startupErrors.set(
+        source === 'camera' ? 'ppg' : source === 'motion' ? 'scg' : 'single',
+        message
+      );
+      return;
+    }
+    this.endWithoutResult(message);
   }
 
-  stop(finalSamples?: IBISample[]): MeasurementSessionResult {
-    if (
-      this.state === 'complete' ||
-      this.state === 'failed' ||
-      this.state === 'no-data' ||
-      this.state === 'interrupted'
-    ) {
-      return this.getResult();
+  stop(finalized?: IBISample[] | FinalizedMeasurement): MeasurementSessionResult {
+    if (this.hasEnded()) return this.getResult();
+
+    const precomputedEligibility =
+      finalized && !Array.isArray(finalized) ? finalized.eligibility : undefined;
+    if (finalized) {
+      this.samples = Array.isArray(finalized) ? [...finalized] : [...finalized.samples];
     }
+    this.endCapture();
 
-    this.clearTimers();
-
-    if (finalSamples) {
-      this.samples = [...finalSamples];
+    if (precomputedEligibility) {
+      this.eligibility = precomputedEligibility;
+    } else {
+      const sampleSpanSeconds =
+        this.samples.length > 1
+          ? Math.max(0, (this.samples.at(-1)!.timestamp - this.samples[0].timestamp) / 1_000)
+          : 0;
+      this.eligibility = evaluateMeasurementEligibility(
+        this.samples,
+        this.protocol,
+        sampleSpanSeconds
+      );
     }
-    this.snapshotActiveSources();
-    this.stopActiveSensors();
-
-    const sampleSpanSeconds =
-      this.samples.length > 1
-        ? Math.max(0, (this.samples.at(-1)!.timestamp - this.samples[0].timestamp) / 1_000)
-        : 0;
-    this.eligibility = evaluateMeasurementEligibility(
-      this.samples,
-      this.protocol,
-      sampleSpanSeconds
-    );
     this.setState('complete');
     return this.getResult();
   }
 
   interrupt(reason: string): MeasurementSessionResult {
-    if (
-      this.state === 'complete' ||
-      this.state === 'failed' ||
-      this.state === 'no-data' ||
-      this.state === 'interrupted'
-    ) {
-      return this.getResult();
-    }
-
-    this.clearTimers();
-    this.snapshotActiveSources();
-    this.stopActiveSensors();
-    this.eligibility = undefined;
+    if (this.hasEnded()) return this.getResult();
+    this.endCapture();
     this.errorMessage = reason;
     this.setState('interrupted');
     return this.getResult();
@@ -281,14 +275,23 @@ export class MeasurementSession {
 
   private endWithoutResult(message?: string): void {
     if (this.state !== 'acquiring' && this.state !== 'measuring') return;
-    this.clearTimers();
-    this.snapshotActiveSources();
-    this.stopActiveSensors();
+    this.endCapture();
     this.errorMessage = message;
     this.setState('no-data');
   }
 
-  private stopActiveSensors(): void {
+  private hasEnded() {
+    return (
+      this.state === 'complete' ||
+      this.state === 'failed' ||
+      this.state === 'no-data' ||
+      this.state === 'interrupted'
+    );
+  }
+
+  private endCapture(): void {
+    this.clearTimers();
+    this.snapshotActiveSources();
     for (const sensor of this.pendingSensors.values()) {
       sensor.stop();
     }
@@ -309,12 +312,8 @@ export class MeasurementSession {
         for (const activeSource of this.activeSensors.keys()) retainedSources.add(activeSource);
       }
     }
-    this.acquisitionSources =
-      retainedSources.size > 0
-        ? [...retainedSources]
-        : this.contributingSources.size > 0
-          ? [...this.contributingSources]
-          : [...this.activeSensors.keys()];
+    const sources = retainedSources.size ? retainedSources : this.contributingSources;
+    this.acquisitionSources = sources.size ? [...sources] : [...this.activeSensors.keys()];
   }
 
   private refreshNoDataTimeout(): void {
@@ -322,7 +321,7 @@ export class MeasurementSession {
     const settlingMs = this.state === 'acquiring' ? FIRST_BEAT_SETTLING_MS : 0;
     this.noDataTimeoutId = setTimeout(
       () => this.endWithoutResult(),
-      settlingMs + this.noDataTimeoutMs
+      settlingMs + NO_DATA_TIMEOUT_MS
     );
   }
 

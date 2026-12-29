@@ -33,20 +33,9 @@ export function preprocessIBI(intervals: number[], timestamps: number[]): Prepro
     if (timestamps[i] - timestamps[i - 1] > intervals[i] + PEAK_TIMING_TOLERANCE_MS)
       segmentStarts.add(i);
   }
-  if (intervals.length === 0) {
-    return {
-      cleanedIntervals: [],
-      cleanedTimestamps: [],
-      artifactIndices: [],
-      artifactCount: 0,
-      segmentStarts,
-    };
-  }
-
   const n = intervals.length;
   const artifactFlags = new Array<boolean>(n).fill(false);
 
-  // Step 1: Range check
   for (let i = 0; i < n; i++) {
     if (intervals[i] < MIN_INTERVAL_MS || intervals[i] > MAX_INTERVAL_MS) {
       artifactFlags[i] = true;
@@ -56,12 +45,10 @@ export function preprocessIBI(intervals: number[], timestamps: number[]): Prepro
   const ends = [...segmentStarts, n];
   let start = 0;
   let segment = 0;
-  // Step 2: Ectopic detection using local 5-beat median
   for (let i = 0; i < n; i++) {
     if (i === ends[segment]) start = ends[segment++];
     if (artifactFlags[i]) continue; // already flagged
 
-    // Collect a window of valid (non-flagged) neighbors
     const halfWindow = Math.floor(LOCAL_WINDOW / 2);
     const windowStart = Math.max(start, i - halfWindow);
     const windowEnd = Math.min(ends[segment], i + halfWindow + 1);
@@ -82,40 +69,36 @@ export function preprocessIBI(intervals: number[], timestamps: number[]): Prepro
     }
   }
 
-  // Collect artifact indices
   const artifactIndices: number[] = [];
-  for (let i = 0; i < n; i++) {
-    if (artifactFlags[i]) artifactIndices.push(i);
-  }
-
-  // Step 3: Linear interpolation correction
   const cleanedIntervals = [...intervals];
   start = 0;
-  segment = 0;
-  for (const idx of artifactIndices) {
-    while (idx >= ends[segment]) start = ends[segment++];
-    const end = ends[segment];
-    // Find nearest valid intervals before and after
-    let prevIdx = idx - 1;
-    while (prevIdx >= start && artifactFlags[prevIdx]) prevIdx--;
-
-    let nextIdx = idx + 1;
-    while (nextIdx < end && artifactFlags[nextIdx]) nextIdx++;
-
-    if (prevIdx >= start && nextIdx < end) {
-      // Interpolate between surrounding valid values
-      const t = (idx - prevIdx) / (nextIdx - prevIdx);
-      cleanedIntervals[idx] = cleanedIntervals[prevIdx] * (1 - t) + cleanedIntervals[nextIdx] * t;
-    } else if (prevIdx >= start) {
-      cleanedIntervals[idx] = cleanedIntervals[prevIdx];
-    } else if (nextIdx < end) {
-      cleanedIntervals[idx] = cleanedIntervals[nextIdx];
+  for (const end of ends) {
+    // Find both neighbors once per contiguous run, including long dropouts.
+    for (let i = start; i < end;) {
+      if (!artifactFlags[i]) {
+        i++;
+        continue;
+      }
+      const before = i - 1;
+      while (i < end && artifactFlags[i]) artifactIndices.push(i++);
+      const after = i;
+      for (let index = before + 1; index < after; index++) {
+        if (before >= start && after < end) {
+          const t = (index - before) / (after - before);
+          cleanedIntervals[index] = intervals[before] * (1 - t) + intervals[after] * t;
+        } else if (before >= start) {
+          cleanedIntervals[index] = intervals[before];
+        } else if (after < end) {
+          cleanedIntervals[index] = intervals[after];
+        }
+      }
     }
+    start = end;
   }
 
   return {
     cleanedIntervals,
-    cleanedTimestamps: [...timestamps],
+    cleanedTimestamps: n === 0 ? [] : [...timestamps],
     artifactIndices,
     artifactCount: artifactIndices.length,
     segmentStarts,

@@ -65,6 +65,7 @@ if [[ "${1:-}" == "exec" && "${2:-}" == "cap" && "${3:-}" == "sync" && "${4:-}" 
 fi
 
 if [[ "${1:-}" == "--filter" && "${2:-}" == "@breath-in-flow/shared" && "${3:-}" == "build" ]]; then
+  if [[ "${BUILD_TEST_FAIL_SHARED:-0}" == 1 ]]; then exit 1; fi
   touch "$fixture_root/shared-built"
 fi
 
@@ -79,7 +80,12 @@ if [[ "${BUILD_TEST_ARTIFACTS:-absent}" == "present" && "${1:-}" == build:* ]]; 
   mkdir -p "$release_dir"
   touch "$release_dir/Breath in Flow-${BUILD_TEST_WEB_VERSION}-arm64.dmg"
   touch "$release_dir/Breath in Flow-${BUILD_TEST_WEB_VERSION}-arm64-mac.zip"
-  touch "$release_dir/Breath in Flow-${BUILD_TEST_WEB_VERSION}.exe"
+  if [[ "${BUILD_TEST_OMIT_WINDOWS:-}" != setup ]]; then
+    touch "$release_dir/Breath in Flow Setup ${BUILD_TEST_WEB_VERSION}.exe"
+  fi
+  if [[ "${BUILD_TEST_OMIT_WINDOWS:-}" != portable ]]; then
+    touch "$release_dir/Breath in Flow ${BUILD_TEST_WEB_VERSION}.exe"
+  fi
   touch "$release_dir/Breath in Flow-${BUILD_TEST_WEB_VERSION}.AppImage"
   touch "$release_dir/Breath in Flow-${BUILD_TEST_WEB_VERSION}.deb"
 fi
@@ -125,7 +131,6 @@ run_mac_build() {
 run_android_build() {
   local fixture_root="$1"
   local stale_native="${2:-0}"
-  local web_version="$3"
 
   PATH="$fixture_root/test-bin:$PATH" \
     ANDROID_HOME="$fixture_root/android-sdk" \
@@ -143,6 +148,8 @@ test_uses_web_package_version() {
 
   [[ -f "$fixture_root/dist/mac/Breath in Flow-1.2.3-arm64.dmg" ]] ||
     fail 'web package version was not used for the versioned macOS artifact'
+  [[ -f "$fixture_root/dist/mac/Breath in Flow-1.2.3-arm64-mac.zip" ]] ||
+    fail 'versioned ZIP was not copied to dist/mac'
 }
 
 test_missing_electron_artifact_fails() {
@@ -154,16 +161,21 @@ test_missing_electron_artifact_fails() {
   fi
 }
 
-test_present_artifacts_are_copied() {
-  local fixture_root
-  fixture_root="$(create_fixture present-artifacts 1.2.3 1.2.3)"
-
-  run_mac_build "$fixture_root" present 1.2.3 >/dev/null
-
-  [[ -f "$fixture_root/dist/mac/Breath in Flow-1.2.3-arm64.dmg" ]] ||
-    fail 'versioned DMG was not copied to dist/mac'
-  [[ -f "$fixture_root/dist/mac/Breath in Flow-1.2.3-arm64-mac.zip" ]] ||
-    fail 'versioned ZIP was not copied to dist/mac'
+test_windows_requires_both_executables() {
+  local fixture target missing
+  fixture="$(create_fixture windows-artifacts 1.2.3 1.2.3)"
+  local -x PATH="$fixture/test-bin:$PATH" BUILD_TEST_ARTIFACTS=present BUILD_TEST_WEB_VERSION=1.2.3
+  for target in win desktop; do
+    "$fixture/scripts/build.sh" "$target" >/dev/null
+    [[ -f "$fixture/dist/win/Breath in Flow Setup 1.2.3.exe" &&
+       -f "$fixture/dist/win/Breath in Flow 1.2.3.exe" ]] ||
+      fail "$target did not copy both Windows executables"
+    for missing in setup portable; do
+      if BUILD_TEST_OMIT_WINDOWS="$missing" "$fixture/scripts/build.sh" "$target" >/dev/null; then
+        fail "$target succeeded without the Windows $missing executable"
+      fi
+    done
+  done
 }
 
 test_android_build_orders_and_versions_release_inputs() {
@@ -172,7 +184,7 @@ test_android_build_orders_and_versions_release_inputs() {
   local canonical_fixture_root
   canonical_fixture_root="$(cd "$fixture_root" && pwd)"
 
-  run_android_build "$fixture_root" 0 0.0.3 >/dev/null
+  run_android_build "$fixture_root" >/dev/null
 
   [[ -f "$fixture_root/dist/android/breath-in-flow-0.0.3.apk" ]] ||
     fail 'versioned Android APK was not copied to dist/android'
@@ -210,15 +222,13 @@ test_signed_android_build() {
 [[ "$1" == verify && "$(cat "$2")" == release && -z "${FAIL_SIGNATURE:-}" ]]
 SIGNER
   chmod +x "$sdk/build-tools/test/apksigner"
-  (
-    export ANDROID_HOME="$sdk" PATH="$fixture/test-bin:$PATH"
-    "$fixture/scripts/build.sh" android-release >/dev/null
-    [[ "$(cat "$fixture/dist/android/breath-in-flow-0.0.3.apk")" == release ]] ||
-      fail 'Signed build copied the wrong APK'
-    if FAIL_SIGNATURE=1 "$fixture/scripts/build.sh" android-release >/dev/null 2>&1; then
-      fail 'Invalid APK signature accepted'
-    fi
-  )
+  local -x ANDROID_HOME="$sdk" PATH="$fixture/test-bin:$PATH"
+  "$fixture/scripts/build.sh" android-release >/dev/null
+  [[ "$(cat "$fixture/dist/android/breath-in-flow-0.0.3.apk")" == release ]] ||
+    fail 'Signed build copied the wrong APK'
+  if FAIL_SIGNATURE=1 "$fixture/scripts/build.sh" android-release >/dev/null 2>&1; then
+    fail 'Invalid APK signature accepted'
+  fi
 }
 
 test_signed_play_bundle() {
@@ -233,23 +243,37 @@ test_signed_play_bundle() {
 if [[ -n "${FAIL_SIGNATURE:-}" ]]; then echo 'jar is unsigned.'; else echo 'jar verified.'; fi
 SIGNER
   chmod +x "$jdk/bin/jarsigner"
-  (
-    export ANDROID_HOME="$fixture/android-sdk" JAVA_HOME="$jdk" PATH="$fixture/test-bin:$PATH"
-    "$fixture/scripts/build.sh" android >/dev/null
-    "$fixture/scripts/build.sh" android-bundle >/dev/null
-    [[ "$(cat "$fixture/dist/android/breath-in-flow-0.0.3.aab")" == bundle ]] ||
-      fail 'Play bundle was not copied to dist/android'
-    [[ -f "$fixture/dist/android/breath-in-flow-0.0.3.apk" ]] ||
-      fail 'Building a Play bundle removed the APK'
-    grep -q 'bundleRelease .*-PappVersionName=0\.0\.3 -PappVersionCode=3' "$fixture/command.log" ||
-      fail 'Play bundle did not receive package-derived version metadata'
-    if FAIL_SIGNATURE=1 "$fixture/scripts/build.sh" android-bundle >/dev/null 2>&1; then
-      fail 'Unsigned Play bundle accepted'
-    fi
-    if BUILD_TEST_IGNORE_DISTRIBUTION=1 "$fixture/scripts/build.sh" android-bundle >/dev/null 2>&1; then
-      fail 'Play bundle accepted a web build that checks GitHub for updates'
-    fi
-  )
+  local -x ANDROID_HOME="$fixture/android-sdk" JAVA_HOME="$jdk" PATH="$fixture/test-bin:$PATH"
+  "$fixture/scripts/build.sh" android >/dev/null
+  "$fixture/scripts/build.sh" android-bundle >/dev/null
+  [[ "$(cat "$fixture/dist/android/breath-in-flow-0.0.3.aab")" == bundle ]] ||
+    fail 'Play bundle was not copied to dist/android'
+  [[ -f "$fixture/dist/android/breath-in-flow-0.0.3.apk" ]] ||
+    fail 'Building a Play bundle removed the APK'
+  "$fixture/scripts/build.sh" android >/dev/null
+  [[ -f "$fixture/dist/android/breath-in-flow-0.0.3.aab" ]] ||
+    fail 'Building an APK removed the Play bundle'
+  grep -q 'bundleRelease .*-PappVersionName=0\.0\.3 -PappVersionCode=3' "$fixture/command.log" ||
+    fail 'Play bundle did not receive package-derived version metadata'
+  if FAIL_SIGNATURE=1 "$fixture/scripts/build.sh" android-bundle >/dev/null 2>&1; then
+    fail 'Unsigned Play bundle accepted'
+  fi
+  if BUILD_TEST_IGNORE_DISTRIBUTION=1 "$fixture/scripts/build.sh" android-bundle >/dev/null 2>&1; then
+    fail 'Play bundle accepted a web build that checks GitHub for updates'
+  fi
+}
+
+test_mobile_preserves_other_outputs() {
+  local fixture
+  fixture="$(create_fixture mobile-outputs 0.0.3 0.0.3)"
+  mkdir -p "$fixture/dist/mac" "$fixture/dist/web"
+  touch "$fixture/dist/mac/app.dmg" "$fixture/dist/web/keep.js"
+  if PATH="$fixture/test-bin:$PATH" ANDROID_HOME="$fixture/android-sdk" BUILD_TEST_STALE_NATIVE=1 \
+    "$fixture/scripts/build.sh" mobile >/dev/null; then
+    fail 'Mobile build accepted stale Android assets'
+  fi
+  [[ -f "$fixture/dist/mac/app.dmg" && -f "$fixture/dist/web/keep.js" ]] ||
+    fail 'Mobile build removed an unrelated output'
 }
 
 test_android_build_rejects_stale_native_assets() {
@@ -257,7 +281,7 @@ test_android_build_rejects_stale_native_assets() {
   fixture_root="$(create_fixture android-stale-assets 9.9.9 0.0.3)"
   printf 'stale\n' > "$fixture_root/packages/web/android/app/src/main/assets/public/index.html"
 
-  if run_android_build "$fixture_root" 1 0.0.3 >/dev/null 2>&1; then
+  if run_android_build "$fixture_root" 1 >/dev/null 2>&1; then
     fail 'Android build succeeded with stale native web assets'
   fi
 
@@ -266,18 +290,22 @@ test_android_build_rejects_stale_native_assets() {
   fi
 }
 
-test_workspace_build_orders_shared_before_web() {
-  node - "$SOURCE_ROOT/package.json" <<'NODE'
-const fs = require('node:fs');
-const packageJson = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-const build = packageJson.scripts?.build;
-const shared = build?.indexOf('@breath-in-flow/shared');
-const web = build?.indexOf('@breath-in-flow/web');
-if (!Number.isInteger(shared) || shared < 0 || !Number.isInteger(web) || web < 0 || shared >= web) {
-  throw new Error('root build must build shared before web');
-}
-NODE
-}
+test_workspace_build_orders_shared_before_web() (
+  local fixture build shared web
+  fixture="$(create_fixture workspace-order 1.2.3 1.2.3)"
+  build="$(node -p 'require(process.argv[1]).scripts.build' "$SOURCE_ROOT/package.json")"
+  cd "$fixture"
+  local test_path="$fixture/test-bin:$PATH"
+  shared="$PWD|--filter @breath-in-flow/shared build"
+  web="$PWD|--filter @breath-in-flow/web build"
+  PATH="$test_path" bash -c "$build"
+  [[ "$(cat command.log)" == "$shared"$'\n'"$web" ]] || fail 'Expected shared build followed by web build'
+  : > command.log
+  if PATH="$test_path" BUILD_TEST_FAIL_SHARED=1 bash -c "$build"; then
+    fail 'Root build ignored a failed shared build'
+  fi
+  [[ "$(cat command.log)" == "$shared" ]] || fail 'Web build ran after shared failed'
+)
 
 test_desktop_builds_prepare_shared() {
   local platform fixture_root
@@ -291,9 +319,9 @@ test_desktop_builds_prepare_shared() {
   done
 }
 
-test_electron_mode_selects_native_build() {
+test_electron_mode_selects_native_build() (
   cd "$SOURCE_ROOT/packages/web"
-  BUILD_TARGET= pnpm exec node --input-type=module <<'NODE'
+  BUILD_TARGET='' pnpm exec node --input-type=module <<'NODE'
 import assert from 'node:assert/strict';
 import { loadConfigFromFile } from 'vite';
 
@@ -302,7 +330,57 @@ assert.equal(config.base, './', 'Electron builds must resolve assets through fil
 assert.ok(config.plugins.flat(Infinity).some((plugin) => plugin?.name?.includes('electron')),
   'Electron mode must build the native entry points without shell environment assignments');
 NODE
+)
+
+test_electron_startup() (
+  cd "$SOURCE_ROOT/packages/web"
+  node --input-type=module <<'NODE'
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
+
+const require = createRequire(import.meta.url);
+const { outputText } = ts.transpileModule(readFileSync('electron/main.ts', 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+});
+const devUrl = 'https://localhost:7080/';
+for (const isPackaged of [true, false]) {
+  const calls = [];
+  const app = Object.assign(new EventEmitter(), {
+    isPackaged, requestSingleInstanceLock: () => true, whenReady: () => Promise.resolve(),
+    quit: () => calls.push('quit'),
+  });
+  class BrowserWindow extends EventEmitter {
+    webContents = Object.assign(new EventEmitter(), {
+      setWindowOpenHandler() {}, openDevTools() { calls.push('tools'); },
+    });
+    isDestroyed() { return false; }
+    async loadFile(file) {
+      calls.push(file);
+      if (calls.length === 1) throw new Error('Missing index.html');
+    }
+    async loadURL(url) { calls.push(url); throw new Error('Offline'); }
+  }
+  const dialog = { showMessageBox: async ({ buttons }) => {
+    calls.push(buttons.join('/'));
+    return { response: isPackaged ? 0 : 1 };
+  } };
+  const screen = { getPrimaryDisplay: () => ({ workAreaSize: { height: 900 } }) };
+  runInNewContext(outputText, {
+    exports: {}, __dirname: '/app/dist-electron/main', URL, process: { env: { VITE_DEV_SERVER_URL: devUrl } },
+    require: id => id === 'electron' ? { app, BrowserWindow, dialog, screen } : require(id),
+  });
+  await new Promise(setImmediate);
+  assert.equal(app.listenerCount('certificate-error'), 0, 'Leave certificate verification to Electron');
+  assert.deepEqual(calls, isPackaged
+    ? ['/app/dist/index.html', 'Retry/Quit', '/app/dist/index.html']
+    : [devUrl, 'Retry/Quit', 'quit']);
 }
+NODE
+)
 
 test_release_versions_match() {
   # Exercise the production site builder without touching an existing dist/ tree.
@@ -377,6 +455,44 @@ for (const [key, expected] of [['MARKETING_VERSION', version], ['CURRENT_PROJECT
 NODE
 }
 
+test_downloads_require_uploaded_installers() (
+  cd "$SOURCE_ROOT/packages/web"
+  node --input-type=module <<'NODE'
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { Window } from 'happy-dom';
+
+const html = readFileSync('../../site/index.html', 'utf8');
+const script = readFileSync('../../site/site.js', 'utf8');
+for (const invalid of [{ state: undefined }, { state: 'open' }, { size: undefined },
+  { size: 0 }, { size: -1 }, { size: '1' }, null]) {
+  const window = new Window();
+  const { document } = window;
+  document.body.innerHTML = html;
+  const links = [...document.querySelectorAll('[data-asset]')];
+  const labels = [...document.querySelectorAll('[data-version]')];
+  const assets = links.map(({ dataset }) => ({
+    name: dataset.file.replace('{version}', '1.2.3'), state: 'uploaded', size: 1,
+  }));
+  Object.assign(assets[0], invalid);
+  window.IntersectionObserver = class {
+    constructor(callback) { this.callback = callback; }
+    observe(el) { if (el.id === 'download') this.callback([{ isIntersecting: true }]); }
+    disconnect() {}
+  };
+  const fetch = async () => ({ ok: true, json: async () => ({ tag_name: 'v1.2.3', assets }) });
+  runInNewContext(script, { window, document, fetch, AbortSignal, IntersectionObserver: window.IntersectionObserver });
+  await new Promise(setImmediate);
+  const base = 'https://github.com/doublesharp/breath-in-flow/releases/';
+  assert.deepEqual(links.map(link => link.href),
+    assets.map(({ name }) => base + (invalid ? 'latest' : 'download/v1.2.3/' + name)));
+  assert.deepEqual(labels.map(label => label.textContent), Array(2).fill(invalid ? '' : 'v1.2.3'));
+  window.close();
+}
+NODE
+)
+
 # A size-specific copy of the launch icon would win over the square one and look squashed.
 test_android_launch_icon_is_unique() {
   local res="$SOURCE_ROOT/packages/web/android/app/src/main/res"
@@ -420,57 +536,50 @@ assert manifest['NSPrivacyTracking'] is False
 PYTHON
 }
 
-case "${1:-all}" in
-  version)
-    test_uses_web_package_version
-    test_release_versions_match
-    ;;
-  missing-artifact)
-    test_missing_electron_artifact_fails
-    ;;
-  present-artifacts)
-    test_present_artifacts_are_copied
-    ;;
-  android)
-    test_android_build_orders_and_versions_release_inputs
-    test_android_build_rejects_stale_native_assets
-    test_stable_android_requires_signing
-    test_signed_android_build
-    test_signed_play_bundle
-    test_android_launch_icon_is_unique
-    test_android_keeps_running_through_screen_changes
-    ;;
-  workspace-order)
-    test_workspace_build_orders_shared_before_web
-    test_desktop_builds_prepare_shared
-    ;;
-  electron-mode)
-    test_electron_mode_selects_native_build
-    ;;
-  ios-privacy)
-    test_ios_privacy_manifest_is_valid
-    ;;
-  all)
-    test_release_versions_match
-    test_ios_privacy_manifest_is_valid
-    test_uses_web_package_version
-    test_missing_electron_artifact_fails
-    test_present_artifacts_are_copied
-    test_android_build_orders_and_versions_release_inputs
-    test_android_build_rejects_stale_native_assets
-    test_stable_android_requires_signing
-    test_signed_android_build
-    test_signed_play_bundle
-    test_android_launch_icon_is_unique
-    test_android_keeps_running_through_screen_changes
-    test_workspace_build_orders_shared_before_web
-    test_desktop_builds_prepare_shared
-    test_electron_mode_selects_native_build
-    ;;
-  *)
-    fail "unknown test selection: $1"
-    ;;
-esac
+groups=("${1:-all}")
+if [[ "${groups[0]}" == all ]]; then
+  groups=(version missing-artifact android workspace-order electron-mode ios-privacy)
+fi
+for group in "${groups[@]}"; do
+  case "$group" in
+    version)
+      test_uses_web_package_version
+      test_release_versions_match
+      test_downloads_require_uploaded_installers
+      ;;
+    missing-artifact)
+      test_missing_electron_artifact_fails
+      test_windows_requires_both_executables
+      ;;
+    present-artifacts)
+      test_uses_web_package_version
+      ;;
+    android)
+      test_android_build_orders_and_versions_release_inputs
+      test_android_build_rejects_stale_native_assets
+      test_mobile_preserves_other_outputs
+      test_stable_android_requires_signing
+      test_signed_android_build
+      test_signed_play_bundle
+      test_android_launch_icon_is_unique
+      test_android_keeps_running_through_screen_changes
+      ;;
+    workspace-order)
+      test_workspace_build_orders_shared_before_web
+      test_desktop_builds_prepare_shared
+      ;;
+    electron-mode)
+      test_electron_mode_selects_native_build
+      test_electron_startup
+      ;;
+    ios-privacy)
+      test_ios_privacy_manifest_is_valid
+      ;;
+    *)
+      fail "unknown test selection: $group"
+      ;;
+  esac
+done
 
 completed=1
 printf 'PASS: build script release artifact checks\n'

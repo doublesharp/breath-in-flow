@@ -18,34 +18,52 @@ async function completeOnboarding(page: Page) {
   await expect(page.getByTestId('recommended-actions')).toBeVisible();
 }
 
-// Saves a finished practice the way a second window would.
-async function addFinishedSession(page: Page) {
-  await page.evaluate(() => {
+// Save a practice the way a second window would.
+async function addJournalSession(page: Page, partialHold = false) {
+  await page.evaluate((partial) => {
     const at = new Date().toISOString();
     const configSnapshot = {
       name: 'Evening reset',
       inhaleTime: 4,
       exhaleTime: 6,
       repetitions: 6,
-      targetSets: 1,
+      targetSets: partial ? 2 : 1,
       extendedHoldEnabled: true,
     };
-    const hold = { type: 'EXHALE', mode: 'TOLERANCE', actualDuration: 32, completedAt: at };
+    const hold = {
+      type: 'EXHALE',
+      mode: 'TOLERANCE',
+      actualDuration: partial ? 61 : 32,
+      completedAt: at,
+    };
     const set = { setNumber: 1, completedRepetitions: 6, startedAt: at, completedAt: at };
     const session = {
       id: crypto.randomUUID(),
       configSnapshot,
-      status: 'COMPLETED',
-      targetSets: 1,
+      status: partial ? 'CANCELLED' : 'COMPLETED',
+      targetSets: partial ? 2 : 1,
       completedSets: 1,
       startedAt: at,
       completedAt: at,
       checkIn: { before: 2, after: 4, comment: 'Shoulders let go by the end' },
-      sets: [{ ...set, extendedHolds: [hold] }],
+      sets: [
+        { ...set, extendedHolds: [hold] },
+        ...(partial
+          ? [
+              {
+                setNumber: 2,
+                completedRepetitions: 6,
+                startedAt: at,
+                extendedHolds: [],
+                partialHold: { ...hold, actualDuration: 35.42 },
+              },
+            ]
+          : []),
+      ],
     };
     localStorage.setItem('breath-in-flow-sessions', JSON.stringify([session]));
     dispatchEvent(new StorageEvent('storage', { key: 'breath-in-flow-sessions' }));
-  });
+  }, partialHold);
 }
 
 async function assertMobileCompliance(page: Page, surface: string) {
@@ -420,6 +438,9 @@ test('preset editing and local data erasure stay usable on a narrow phone', asyn
   await expect(
     policyPage.getByRole('heading', { name: 'Privacy Policy & Wellness Safety' })
   ).toBeVisible();
+  await policyPage.setViewportSize({ width: 568, height: 320 });
+  await policyPage.addStyleTag({ content: 'html { --safe-area-inset-right: 48px }' });
+  await expect(policyPage.locator('main')).toHaveCSS('padding-right', '48px');
   await policyPage.close();
 
   const erase = settings.getByTestId('erase-all-data');
@@ -524,7 +545,7 @@ test('primary phone surfaces meet the mobile interaction contract', async ({ pag
   await page.getByRole('button', { name: 'Journal', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Journal', exact: true })).toBeVisible();
   await assertMobileCompliance(page, 'Empty journal');
-  await addFinishedSession(page);
+  await addJournalSession(page);
   await page.getByTestId('session-card').click();
   const details = page.getByRole('dialog', { name: 'Evening reset' });
   await expect(details).toContainText('Shoulders let go by the end');
@@ -605,6 +626,62 @@ test('Practice settings remains usable in landscape with enlarged text', async (
   await assertMobileCompliance(page, 'Landscape Practice settings');
 });
 
+test('an invalid field stays editable above the system bars on a short phone', async ({ page }) => {
+  test.skip(test.info().project.name !== 'android-phone', 'Phone-only landscape audit');
+  await page.setViewportSize({ width: 568, height: 320 });
+  await completeOnboarding(page);
+  await page.addStyleTag({
+    content: 'html { --safe-area-inset-top: 24px; --safe-area-inset-right: 48px }',
+  });
+  await page.getByRole('button', { name: 'Adjust rhythm' }).click();
+  const inhale = page.locator('#practice-inhale');
+  await inhale.fill('');
+  await expect(page.getByTestId('config-validation-error')).toBeVisible();
+  await inhale.scrollIntoViewIfNeeded();
+  await expect(inhale).toBeInViewport({ ratio: 1 });
+  await inhale.fill('4');
+  await page.getByRole('button', { name: 'Use these settings' }).tap();
+  await expect(page.getByTestId('practice-panel')).toBeVisible();
+});
+
+test('Journal fits all five totals for a practice stopped during a hold', async ({ page }) => {
+  test.skip(test.info().project.name !== 'android-phone', 'Compact phone');
+  await page.setViewportSize({ width: 320, height: 568 });
+  await completeOnboarding(page);
+  await addJournalSession(page, true);
+  await page.getByRole('button', { name: 'Journal', exact: true }).tap();
+  await page.getByTestId('session-card').tap();
+  const totals = page.getByTestId('session-details').locator('.session-totals');
+  await expect(totals.locator('dd')).toHaveCount(5);
+  await expect(totals.getByText('35.42s')).toBeInViewport({ ratio: 1 });
+  expect(await totals.evaluate((list) => list.scrollWidth - list.clientWidth)).toBe(0);
+});
+
+test('both Pulse start buttons reveal camera permission failures without scrolling', async ({
+  page,
+}) => {
+  test.skip(test.info().project.name !== 'android-phone', 'Phone-only landscape audit');
+  await page.setViewportSize({ width: 568, height: 320 });
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      throw new DOMException('Camera permission denied', 'NotAllowedError');
+    };
+  });
+  await completeOnboarding(page);
+  await page.getByRole('button', { name: 'Pulse', exact: true }).tap();
+  await page.getByTestId('protocol-quick-check').tap();
+  const prep = page.getByTestId('prep-dialog');
+  await prep.getByRole('button', { name: 'Start', exact: true }).tap();
+  await expect(prep.getByRole('alert')).toBeInViewport({ ratio: 1 });
+  await prep.getByRole('button', { name: 'Cancel' }).tap();
+
+  await page.getByRole('button', { name: 'Estimate my breathing response' }).tap();
+  await page.getByTestId('assessment-sensor-camera').tap();
+  await page.getByTestId('start-btn').tap();
+  const notice = page.getByTestId('assessment-dialog').getByText(/Camera access is off/);
+  await expect(notice).toBeInViewport({ ratio: 1 });
+});
+
 test('session controls fit beside the practice name at every width', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'android-phone', 'One project covers every width');
   await completeOnboarding(page);
@@ -660,11 +737,15 @@ test('a breathing trial held sideways shows its whole guide beside its name', as
     }).toPass();
     await page.setViewportSize({ width: 390, height: 844 });
     await assertMobileCompliance(page, step);
-    for (const [width, height] of [
-      [844, 390],
-      [667, 375],
+    for (const [width, height, right] of [
+      [844, 390, 0],
+      [667, 375, 0],
+      [568, 320, 48],
     ]) {
       await page.setViewportSize({ width, height });
+      await page.evaluate((inset) => {
+        document.documentElement.style.setProperty('--safe-area-inset-right', inset + 'px');
+      }, right);
       await waitForLayout(page);
       const name = (await heading.boundingBox())!;
       const actions = (await page.locator('.task-actions').boundingBox())!;
@@ -684,6 +765,9 @@ test('a breathing trial held sideways shows its whole guide beside its name', as
         expect(name.x + name.width, `${step}, ${width}: the name`).toBeLessThanOrEqual(guide.x);
       }
     }
+    await page.evaluate(() =>
+      document.documentElement.style.removeProperty('--safe-area-inset-right')
+    );
   }
 });
 

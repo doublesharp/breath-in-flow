@@ -1,6 +1,5 @@
 <template>
   <div>
-    <!-- Fullscreen Session Modal -->
     <Teleport to="body">
       <!-- A shortcut can start a different routine from the one described on the landing screen. -->
       <div
@@ -23,7 +22,6 @@
         </div>
       </div>
 
-      <!-- Stop Session Confirmation Modal -->
       <div
         v-if="showStopConfirmation"
         ref="stopConfirmationRef"
@@ -66,10 +64,15 @@
         <div class="flow-confirm flow-paper animate-scale-in">
           <FlowIcon
             name="alert"
-            :class="['confirm-icon', notificationTone === 'error' ? 'text-danger' : 'text-clay']"
+            :class="['confirm-icon', notificationKind === 'warning' ? 'text-clay' : 'text-danger']"
           />
           <h3>{{ notificationMessage }}</h3>
-          <div class="flow-actions"><button @click="showNotification = false" class="btn-primary">OK</button></div>
+          <div class="flow-actions">
+            <button @click="showNotification = false" class="btn-primary">OK</button>
+            <button v-if="notificationKind === 'discard-failed'" @click="leavePartialSession" class="btn-secondary">
+              Leave without saving
+            </button>
+          </div>
         </div>
       </div>
 
@@ -77,24 +80,23 @@
         <span v-if="confirmation && !showConfigModal" class="toast"> <FlowIcon name="check" />{{ confirmation }} </span>
       </div>
 
-      <!-- Saving under a name that is taken -->
       <div
-        v-if="showOverwriteConfirmation"
+        v-if="overwrite"
         ref="overwriteConfirmationRef"
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="overwrite-preset-title"
         class="flow-overlay z-[70]"
-        @click.self="showOverwriteConfirmation = false"
+        @click.self="overwrite = null"
       >
         <div class="flow-confirm flow-paper animate-scale-in">
           <FlowIcon name="repeat-2" class="confirm-icon text-sage" />
-          <h3 id="overwrite-preset-title">Replace “{{ configName.trim() }}”?</h3>
+          <h3 id="overwrite-preset-title">Replace “{{ overwrite.draft.name }}”?</h3>
           <p class="text-secondary">
             You already have a routine with this name. Saving gives it these settings instead.
           </p>
           <div class="flow-actions">
-            <button @click="showOverwriteConfirmation = false" class="btn-secondary">Cancel</button>
+            <button @click="overwrite = null" class="btn-secondary">Cancel</button>
             <button @click="confirmOverwrite" class="btn-primary">Replace</button>
           </div>
         </div>
@@ -112,7 +114,6 @@
         :class="{
           'with-horizon': showHorizon,
           [`scene-${landscape}`]: showHorizon,
-          'with-focus': focusMode,
           'is-summary': !inBreath,
         }"
       >
@@ -164,6 +165,10 @@
           />
 
           <div class="session-actions">
+            <div v-if="unsavedChoices.size" role="alert" class="text-sm">
+              Could not save this view.
+              <button class="btn-secondary" @click="retryChoices">Retry saving choices</button>
+            </div>
             <p v-if="inBreath && !focusMode && !config.extendedHoldEnabled" class="next-cue">{{ nextCue }}</p>
             <div v-if="!isComplete" class="session-info">
               <span class="sr-only">{{ sessionDescription }}</span>
@@ -172,7 +177,7 @@
                 <span v-if="config.targetSets !== 1">
                   Set {{ timer.currentSet.value }}{{ config.targetSets ? ` of ${config.targetSets}` : '' }}
                 </span>
-                <span v-if="remaining && !focusMode">{{ remaining }} left</span>
+                <span v-if="!focusMode && remaining">{{ remaining }} left</span>
               </div>
               <p v-else data-testid="completed-set-count">
                 {{ completedSets }}{{ config.targetSets ? ` of ${config.targetSets}` : '' }}
@@ -202,7 +207,7 @@
                 }}
               </p>
               <button
-                @click="endExtendedHold"
+                @click="timer.endExtendedHold"
                 class="btn-warning btn-action"
                 :aria-keyshortcuts="extendedHoldMode === 'TOLERANCE' ? 'Space Enter' : undefined"
               >
@@ -212,7 +217,13 @@
             </div>
 
             <div v-if="isBetweenSets" class="set-break">
-              <p v-if="timer.phase.value === 'SET_REST'">Set {{ timer.currentSet.value + 1 }} starts by itself.</p>
+              <p v-if="activePhase === 'SET_REST'">
+                {{
+                  timer.isPaused.value
+                    ? `Rest paused before set ${timer.currentSet.value + 1}.`
+                    : `Set ${timer.currentSet.value + 1} starts by itself.`
+                }}
+              </p>
               <button v-if="pendingSet" @click="retrySet" class="btn-primary btn-action">Try saving again</button>
               <button v-else @click="startNextSet" class="btn-success btn-action">
                 <FlowIcon name="play" />Start set {{ timer.currentSet.value + 1 }}
@@ -231,7 +242,7 @@
               <template v-if="currentSession">
                 <SessionTotals :sets="currentSession.sets" :config="config" />
                 <p v-if="notesError">Practice saved without your latest note</p>
-                <p v-else-if="sessionNotes !== savedNotes">Saving notes…</p>
+                <p v-else-if="sessionNotes.trim() !== savedNotes">Saving notes…</p>
                 <p v-else>Saved to your Journal</p>
                 <div class="session-notes">
                   <label for="session-notes" class="form-label">Notes</label>
@@ -247,7 +258,12 @@
                   <p v-if="notesError" id="session-notes-error" role="alert">{{ notesError }}</p>
                 </div>
               </template>
-              <button data-testid="back-to-practice" @click="resetExercise" class="btn-primary btn-action">Done</button>
+              <button v-if="notesError" @click="leaveWithoutSavingNotes" class="btn-secondary btn-action">
+                Leave without saving
+              </button>
+              <button data-testid="back-to-practice" @click="resetExercise" class="btn-primary btn-action">
+                {{ notesError ? 'Try again' : 'Done' }}
+              </button>
             </div>
 
             <div v-if="timer.isRunning.value" class="transport" role="group" aria-label="Session audio">
@@ -264,7 +280,7 @@
                 {{ control.short }}
               </button>
               <button
-                v-if="inBreath"
+                v-if="inBreath || (isBetweenSets && timer.isPaused.value)"
                 class="play-key"
                 aria-keyshortcuts="Space"
                 @click="timer.isPaused.value ? resumeSession() : pauseSession()"
@@ -277,7 +293,6 @@
         </div>
       </div>
 
-      <!-- Practice settings -->
       <div
         v-if="showConfigModal"
         ref="configDialogRef"
@@ -338,9 +353,8 @@
                 <SoundThemeSelector :sound-enabled="config.soundEnabled" :previewing="previewing" />
 
                 <SwitchRow
-                  :model-value="config.ttsEnabled"
+                  v-model="config.ttsEnabled"
                   :hint="isTtsAvailable || loadingVoices ? undefined : 'This device has no voices to choose from.'"
-                  @update:model-value="toggleVoiceGuidance"
                 >
                   Voice guidance
                 </SwitchRow>
@@ -437,6 +451,7 @@
                       :min="1"
                       :max="300"
                       :by="5"
+                      fractions
                     />
                   </div>
                 </template>
@@ -502,13 +517,17 @@
           </div>
 
           <div class="practice-settings-footer border-t border-line-subtle bg-surface-card px-4 py-2 sm:px-6 sm:py-3">
+            <div v-if="unsavedChoices.size" role="alert" class="mb-4 text-sm text-danger">
+              Your guide choices are active here but could not be saved.
+              <button class="btn-secondary mt-2" @click="retryChoices">Retry saving choices</button>
+            </div>
             <div v-if="configSaveError" data-testid="config-save-error" role="alert" class="mb-4 text-sm text-sand">
               {{ configSaveError }}
               <button
                 data-testid="retry-config-save"
                 class="btn-secondary mt-2"
                 :disabled="!canUseConfig"
-                @click="persistCurrentConfig"
+                @click="persistCurrentConfig()"
               >
                 Retry saving settings
               </button>
@@ -636,16 +655,16 @@
         </div>
       </div>
     </section>
-    <p v-else class="muted-copy text-center py-6">Session in progress…</p>
+    <p v-else class="text-muted text-center py-6">Session in progress…</p>
 
     <Teleport to="body">
-      <!-- Optional pre-session comfort check-in -->
       <StartCountdown v-if="preparing" @finish="finishCountdown" />
       <FeelingCheckIn
         :open="showBeforeCheckIn"
         stage="before"
         :error-message="beforeCheckInError || checkInPreferenceError"
         :start-failed="!!beforeCheckInError"
+        :initial-score="pendingScore"
         :skip-every-time="skipEveryTime"
         @update:skip-every-time="setSkipEveryTime"
         @submit="continueSessionStart"
@@ -653,7 +672,6 @@
         @cancel="cancelSessionStart"
       />
 
-      <!-- Optional post-session comfort check-in -->
       <FeelingCheckIn
         :open="showAfterCheckIn"
         stage="after"
@@ -669,7 +687,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, watch, nextTick, inject, onMounted, onUnmounted, computed, type Ref } from 'vue';
+import { ref, reactive, shallowRef, watch, nextTick, inject, onMounted, onUnmounted, computed, type Ref } from 'vue';
 import BreathingVisualizer from './BreathingVisualizer.vue';
 import RhythmCurve from './RhythmCurve.vue';
 import StartCountdown from './StartCountdown.vue';
@@ -719,6 +737,7 @@ import {
   type UserGoal,
   type UserPreferences,
 } from '@breath-in-flow/shared';
+import { assertDataWritable } from '@/services/dataReplacement';
 import { setScreenAwake } from '../services/screenWake';
 import { soundService } from '../services/soundService';
 import { ttsService } from '../services/ttsService';
@@ -751,23 +770,20 @@ const pinnedRoutines = computed(() => {
   });
 });
 const initialPracticeResetVersion = storage.practiceResetVersion.value;
-// Provide safe defaults for injected values to avoid test warnings when not provided
 const selectedConfig = inject<{ value: BreathingConfig | null } | null>('selectedConfig', null);
-// Provide a safe no-op default so tests that don't provide this injection won't warn
 const clearSelectedConfig = inject('clearSelectedConfig', () => {}) as () => void;
 
-// UI state
 const showConfigModal = ref(false);
 const showStopConfirmation = ref(false);
 let resumeAfterStopConfirmation = false;
 const showNotification = ref(false);
 const notificationMessage = ref('');
-type NotificationTone = 'error' | 'warning';
-const notificationTone = ref<NotificationTone>('error');
+type NotificationKind = 'error' | 'warning' | 'discard-failed';
+const notificationKind = ref<NotificationKind>('error');
 
-function notify(message: string, tone: NotificationTone) {
+function notify(message: string, kind: NotificationKind) {
   notificationMessage.value = message;
-  notificationTone.value = tone;
+  notificationKind.value = kind;
   showNotification.value = true;
 }
 
@@ -782,7 +798,8 @@ function confirmSaved(message: string) {
     confirmation.value = '';
   }, 4000);
 }
-const showOverwriteConfirmation = ref(false);
+const overwrite = shallowRef<{ original: BreathingConfig; draft: BreathingConfig } | null>(null);
+const showOverwriteConfirmation = computed(() => !!overwrite.value);
 const loadingVoices = ref(false);
 const sessionDialogRef = ref<HTMLElement | null>(null);
 const cancelStopButtonRef = ref<HTMLButtonElement | null>(null);
@@ -802,7 +819,7 @@ useModalIsolation(stopConfirmationRef, showStopConfirmation, {
 });
 useModalIsolation(overwriteConfirmationRef, showOverwriteConfirmation, {
   onEscape: () => {
-    showOverwriteConfirmation.value = false;
+    overwrite.value = null;
   },
 });
 useModalIsolation(notificationRef, showNotification, {
@@ -811,7 +828,6 @@ useModalIsolation(notificationRef, showNotification, {
   },
 });
 
-// Lab CTA state
 const showLabCta = ref(false);
 const labCtaDismissed = ref(readPreference(LAB_CTA_DISMISSED_STORAGE_KEY) === 'true');
 
@@ -825,7 +841,6 @@ const editingPresetId = ref(props.editingPresetId);
 let editingOriginal = editingPresetId.value
   ? (selectedConfig?.value ?? storage.getAllConfigs().find(({ id }) => id === editingPresetId.value))
   : undefined;
-let overwriteOriginal: BreathingConfig | undefined;
 watch(showConfigModal, (open) => {
   if (open) return;
   editingPresetId.value = undefined;
@@ -858,13 +873,13 @@ function dismissLabCta() {
   showLabCta.value = false;
   labCtaDismissed.value = true;
   try {
+    assertDataWritable();
     localStorage.setItem(LAB_CTA_DISMISSED_STORAGE_KEY, 'true');
   } catch (error) {
     console.warn('Unable to save the dismissed Lab suggestion:', error);
   }
 }
 
-// Configuration - start with defaults, will be overwritten by saved config
 const config = reactive<BreathingConfig>({
   ...DEFAULT_BREATHING_CONFIG,
   name: 'Quick Practice',
@@ -917,14 +932,15 @@ const configFieldLabels: Record<string, string> = {
 // Reading it here keeps a theme change from rewriting the rest of these settings.
 function parseCurrentConfig() {
   return BreathingConfigSchema.safeParse({
-    ...DEFAULT_BREATHING_CONFIG,
     ...config,
     soundTheme: storage.soundTheme.value,
   });
 }
 
+const parsedConfig = computed(() => parseCurrentConfig());
+
 const configValidationError = computed(() => {
-  const result = parseCurrentConfig();
+  const result = parsedConfig.value;
   if (result.success) return '';
 
   const issue = result.error.issues[0];
@@ -941,13 +957,13 @@ function describeConfigIssue(issue: ConfigIssue): string {
   if (issue.code === 'too_small') return `Use at least ${issue.minimum}`;
   if (issue.code === 'too_big') return `Use ${issue.maximum} or less`;
   // The schema's only custom rules reject a timed hold without a duration.
-  return issue.code === 'custom' ? 'A timed hold needs at least 1 second' : issue.message;
+  return issue.code === 'custom' ? 'Enter a hold time greater than zero' : issue.message;
 }
 
 const canUseConfig = computed(() => configValidationError.value === '');
 
 function getValidatedConfig(): BreathingConfig | null {
-  const result = parseCurrentConfig();
+  const result = parsedConfig.value;
   return result.success ? result.data : null;
 }
 
@@ -1002,7 +1018,7 @@ for (const { enabled, mode, duration } of extendedHolds) {
     () => config.extendedHoldEnabled && config[enabled] && config[mode] === 'TIMED',
     () => {
       // A cleared or out-of-range draft must not block saving once this control disappears.
-      if (!Number.isFinite(config[duration]) || config[duration] < 1 || config[duration] > 300) {
+      if (!Number.isFinite(config[duration]) || config[duration] <= 0 || config[duration] > 300) {
         config[duration] = 15;
       }
     }
@@ -1021,7 +1037,7 @@ async function openAudio() {
   audioPanel.value?.scrollIntoView?.({ block: 'start' });
   audioPanel.value?.querySelector('button')?.focus({ preventScroll: true });
 }
-const ttsVoices = ref<SpeechSynthesisVoice[]>([]);
+const ttsVoices = shallowRef<SpeechSynthesisVoice[]>([]);
 const isTtsAvailable = computed(() => ttsVoices.value.length > 0 || ttsService.hasNativeSupport());
 const userLang = typeof navigator !== 'undefined' ? navigator.language.toLowerCase() : 'en';
 const userLangBase = userLang.split('-')[0];
@@ -1050,7 +1066,6 @@ const sortedVoices = computed(() => {
   });
 });
 
-// Session state
 const currentSession = ref<Session | null>(null);
 const sessionMetronomeEnabled = ref(config.soundEnabled);
 const sessionVoiceEnabled = ref(config.ttsEnabled);
@@ -1071,7 +1086,7 @@ const sessionAudioControls = computed(() => [
     toggle: toggleSessionVoice,
   },
 ]);
-const currentSetData = ref<SessionSet | null>(null);
+let currentSetData: SessionSet | null = null;
 const pendingSet = ref<SessionSet | null>(null);
 const completedSets = computed(() => pendingSet.value?.setNumber ?? currentSession.value?.completedSets ?? 0);
 const sessionDescription = computed(() =>
@@ -1085,21 +1100,18 @@ const notesError = ref('');
 let saveNotesTimeout: ReturnType<typeof setTimeout> | undefined;
 watch(sessionNotes, () => {
   clearTimeout(saveNotesTimeout);
-  saveNotesTimeout = setTimeout(persistSessionNotes, 600);
+  saveNotesTimeout = setTimeout(() => saveNotes(), 600);
 });
 
-const skipEveryTime = ref(false);
+const skipEveryTime = ref(readPreference(SKIP_CHECK_INS_STORAGE_KEY) === 'true');
 const checkInPreferenceError = ref('');
-try {
-  skipEveryTime.value = localStorage.getItem(SKIP_CHECK_INS_STORAGE_KEY) === 'true';
-} catch {
-  // Keep optional prompts available when preferences cannot be read.
-}
 
 function setSkipEveryTime(value: boolean) {
   try {
+    assertDataWritable();
     localStorage.setItem(SKIP_CHECK_INS_STORAGE_KEY, String(value));
     skipEveryTime.value = value;
+    newerElsewhere.delete('checkIns');
     checkInPreferenceError.value = '';
   } catch {
     checkInPreferenceError.value = 'Your preference could not be saved. Please try again.';
@@ -1116,7 +1128,7 @@ const cautionDialogRef = ref<HTMLElement | null>(null);
 useModalIsolation(cautionDialogRef, showCaution, { onEscape: cancelSessionStart });
 const beforeCheckInError = ref('');
 const showAfterCheckIn = ref(false);
-const completedSessionId = ref<string | null>(null);
+let completedSessionId: string | null = null;
 const completionSaveFailed = ref(false);
 const afterCheckInError = ref('');
 
@@ -1138,7 +1150,6 @@ if (!savedConfig && !selectedConfig?.value && !props.openSettings) {
   );
 }
 
-// Register browser lifecycle and refresh voice availability on mount
 onMounted(async () => {
   window.addEventListener('keydown', handleKeydown);
   window.addEventListener('storage', handleStorage);
@@ -1147,7 +1158,6 @@ onMounted(async () => {
 
   refreshVoices();
 
-  // Check if Lab CTA should be shown
   if (!labCtaDismissed.value) {
     try {
       const hrvStorageInstance = useHrvStorage();
@@ -1159,7 +1169,6 @@ onMounted(async () => {
   }
 });
 
-// Save config to localStorage whenever it changes (debounced to avoid excessive writes)
 let saveConfigTimeout: ReturnType<typeof setTimeout> | null = null;
 const configSaveError = ref('');
 
@@ -1170,93 +1179,89 @@ function cancelConfigSave() {
 
 function persistCurrentConfig() {
   cancelConfigSave();
-  if (storage.practiceResetVersion.value !== initialPracticeResetVersion) return;
+  if (storage.practiceResetVersion.value !== initialPracticeResetVersion) return false;
   const validConfig = getValidatedConfig();
-  if (!validConfig) return;
+  if (!validConfig) return false;
   try {
+    assertDataWritable();
     localStorage.setItem(LAST_CONFIG_STORAGE_KEY, JSON.stringify(validConfig));
     newerElsewhere.delete('settings');
     configSaveError.value = '';
+    return true;
   } catch {
     configSaveError.value = 'Your settings could not be saved. Free some device storage and try again.';
+    return false;
   }
 }
 
-watch(
-  config,
-  () => {
+let saveBase: string | null;
+function flushConfigSave() {
+  if (saveConfigTimeout === null) return;
+  // A storage event can arrive after the debounce. Only explicit Apply may replace a newer draft.
+  if (newerElsewhere.has('settings') || readPreference(LAST_CONFIG_STORAGE_KEY) !== saveBase) {
     cancelConfigSave();
-    // Settings taken from another window are already saved. A late copy could undo its next change.
-    if (JSON.stringify(getValidatedConfig()) === readPreference(LAST_CONFIG_STORAGE_KEY)) {
-      configSaveError.value = '';
-      return;
-    }
-    saveConfigTimeout = setTimeout(persistCurrentConfig, 300);
+    newerElsewhere.add('settings');
+    followOtherWindows();
+    return;
+  }
+  persistCurrentConfig();
+}
+
+watch(config, () => {
+  cancelConfigSave();
+  saveBase = readPreference(LAST_CONFIG_STORAGE_KEY);
+  if (JSON.stringify(getValidatedConfig()) === saveBase) {
+    configSaveError.value = '';
+    return;
+  }
+  saveConfigTimeout = setTimeout(flushConfigSave, 300);
+});
+
+watch(
+  voiceGuidanceEnabled,
+  (enabled) => {
+    ttsService.setEnabled(enabled);
   },
-  { deep: true }
+  { immediate: true, flush: 'sync' }
 );
 
-// Track TTS watchers for cleanup
-const ttsWatchStopHandles: (() => void)[] = [];
-
-ttsWatchStopHandles.push(
-  watch(
-    voiceGuidanceEnabled,
-    (enabled) => {
-      ttsService.setEnabled(enabled);
-    },
-    { immediate: true, flush: 'sync' }
-  )
+watch(
+  () => config.ttsVoice,
+  (voiceUri) => {
+    ttsService.setVoiceByUri(voiceUri);
+  },
+  { immediate: true, flush: 'sync' }
 );
 
-ttsWatchStopHandles.push(
-  watch(
-    () => config.ttsVoice,
-    (voiceUri) => {
-      ttsService.setVoiceByUri(voiceUri);
-    },
-    { immediate: true, flush: 'sync' }
-  )
-);
-
-// Timer
 const timer = useBreathingTimer(config, {
   onPhaseChange: (phase, state) => {
     if (
       phase === 'INHALE' &&
       state.currentRepetition === 1 &&
       currentSession.value &&
-      currentSetData.value?.setNumber !== state.currentSet
+      currentSetData?.setNumber !== state.currentSet
     ) {
-      currentSetData.value = {
-        setNumber: state.currentSet,
-        completedRepetitions: 0,
-        extendedHolds: [],
-        startedAt: new Date(),
-      };
+      beginSet(state.currentSet);
     }
     announcePhase(phase, state);
   },
   onRepetitionComplete: (rep, _state) => {
-    if (currentSetData.value) {
-      currentSetData.value.completedRepetitions = rep;
+    if (currentSetData) {
+      currentSetData.completedRepetitions = rep;
     }
   },
   onSetComplete: (set) => {
-    if (currentSession.value && currentSetData.value) {
-      currentSetData.value.completedAt = new Date();
+    if (currentSession.value && currentSetData) {
+      currentSetData.completedAt = new Date();
       // The timer calls onSessionComplete next for the final set. Persist both in one write.
       if (config.targetSets > 0 && set >= config.targetSets) return;
-      pendingSet.value = currentSetData.value;
+      pendingSet.value = currentSetData;
       return retrySet();
     }
   },
-  onExtendedHoldStart: (_type, _state) => {
-    // Extended hold started
-  },
   onExtendedHoldEnd: (duration, type, _state) => {
-    if (currentSession.value && currentSetData.value) {
-      currentSetData.value.extendedHolds.push(recordHold(type, duration));
+    if (currentSession.value && currentSetData) {
+      currentSetData.extendedHolds.push(recordHold(type, duration));
     }
   },
   onSessionComplete: (_state) => {
@@ -1266,7 +1271,8 @@ const timer = useBreathingTimer(config, {
   },
 });
 
-const isBetweenSets = computed(() => timer.phase.value === 'SET_REST' || timer.phase.value === 'SET_COMPLETE');
+const activePhase = computed(() => timer.pausedPhase.value ?? timer.phase.value);
+const isBetweenSets = computed(() => activePhase.value === 'SET_REST' || activePhase.value === 'SET_COMPLETE');
 const isComplete = computed(() => timer.phase.value === 'SESSION_COMPLETE');
 const inBreath = computed(() => !isBetweenSets.value && !isComplete.value);
 
@@ -1295,11 +1301,21 @@ const savedChoices = {
 type SavedChoice = keyof typeof savedChoices;
 const choiceEntries = Object.entries(savedChoices) as Array<[SavedChoice, Ref]>;
 // Saves only what changed here. Writing every choice would undo one just made in another window.
+const unsavedChoices = reactive(new Set<SavedChoice>());
 for (const [key, choice] of choiceEntries) {
   watch(choice, (value) => {
-    if (preferences.value?.[key] !== value) updatePractice({ [key]: value });
+    if (storage.practiceResetVersion.value !== initialPracticeResetVersion) return;
+    if (preferences.value?.[key] === value || updatePractice({ [key]: value })) unsavedChoices.delete(key);
+    else unsavedChoices.add(key);
   });
 }
+
+function retryChoices() {
+  const patch = Object.fromEntries([...unsavedChoices].map((key) => [key, savedChoices[key].value]));
+  if (updatePractice(patch)) unsavedChoices.clear();
+}
+
+const appActive = ref(true);
 const muted = ref(false);
 watch(
   () => timer.isRunning.value,
@@ -1310,13 +1326,14 @@ watch(
 let music: ReturnType<typeof soundService.startAmbience>;
 watch(
   () =>
-    previewing.value ||
-    (timer.isRunning.value &&
-      !muted.value &&
-      !timer.isPaused.value &&
-      !showStopConfirmation.value &&
-      !isComplete.value &&
-      !pendingSet.value)
+    appActive.value &&
+    (previewing.value ||
+      (timer.isRunning.value &&
+        !muted.value &&
+        !timer.isPaused.value &&
+        !showStopConfirmation.value &&
+        !isComplete.value &&
+        !pendingSet.value))
       ? ambience.value
       : 'off',
   (kind, _, onCleanup) => {
@@ -1339,26 +1356,20 @@ const nextCue = computed(() => {
   return timer.currentRepetition.value < config.repetitions ? 'Next · Inhale for ' + config.inhaleTime + 's' : '';
 });
 const remaining = computed(() =>
-  remainingPracticeTime(
-    config,
-    timer.pausedPhase.value ?? timer.phase.value,
-    timer.currentRepetition.value,
-    timer.currentTime.value
-  )
+  remainingPracticeTime(config, activePhase.value, timer.currentRepetition.value, timer.currentTime.value)
 );
 
 /** How the extended hold in progress ends, also while it is paused. */
 const extendedHoldMode = computed(() => {
-  const phase = timer.pausedPhase.value ?? timer.phase.value;
-  if (!phase.startsWith('EXTENDED_')) return null;
+  if (!activePhase.value.startsWith('EXTENDED_')) return null;
   return timer.isFirstExtendedHold.value ? config.extendedHoldMode : config.secondExtendedHoldMode;
 });
 
 watch(
-  () => ({ running: timer.isRunning.value, paused: timer.isPaused.value }),
-  ({ running, paused }) => {
-    void setScreenAwake(running && !paused);
-    if (!running || paused) ttsService.stop();
+  () => appActive.value && timer.isRunning.value && !timer.isPaused.value,
+  (awake) => {
+    void setScreenAwake(awake);
+    if (!awake) ttsService.stop();
   },
   { immediate: true }
 );
@@ -1370,17 +1381,33 @@ function flushHiddenNotes() {
 useAppLifecycle({
   nativeOnly: true,
   onInactive: () => {
+    appActive.value = false;
     previewing.value = false;
     resumeAfterStopConfirmation = false;
     persistSessionNotes();
-    if (timer.isRunning.value && !timer.isPaused.value) {
+    if (timer.isRunning.value && !timer.isPaused.value && timer.phase.value !== 'SET_COMPLETE') {
       pauseSession();
     }
   },
-  onActive: () => {},
+  onActive: () => {
+    appActive.value = true;
+  },
 });
 
-// Cleanup watchers and services on unmount
+// Stop the old practice immediately, before the parent remounts it or another timer tick can write.
+watch(
+  storage.practiceResetVersion,
+  () => {
+    cancelConfigSave();
+    preparing.value = false;
+    cancelSessionStart();
+    skipAfterCheckIn();
+    if (currentSession.value?.id) storage.releaseSession(currentSession.value.id);
+    stopExercise();
+  },
+  { flush: 'sync' }
+);
+
 onUnmounted(() => {
   window.removeEventListener('keydown', handleKeydown);
   window.removeEventListener('storage', handleStorage);
@@ -1390,13 +1417,10 @@ onUnmounted(() => {
   persistSessionNotes();
   document.body.style.overflow = bodyOverflowBeforeSession;
   void setScreenAwake(false);
-  // Stop all TTS watchers
-  ttsWatchStopHandles.forEach((stop) => stop());
   soundService.setEnabled(false);
-  // Reset TTS service
   ttsService.setEnabled(false);
   // Persist the final valid edit even when navigation beats the debounce.
-  if (saveConfigTimeout !== null) persistCurrentConfig();
+  flushConfigSave();
 });
 
 watch(
@@ -1405,7 +1429,6 @@ watch(
   { immediate: true, flush: 'sync' }
 );
 
-// Watch for config changes from parent (when loading presets)
 watch(
   () => selectedConfig?.value,
   (newConfig: BreathingConfig | null | undefined) => {
@@ -1421,32 +1444,30 @@ watch(
       } catch {
         notify('The routine’s beat sound could not be saved. Please try again.', 'error');
       }
-      // Clear the selected config so it doesn't persist if user navigates away and back
       clearSelectedConfig?.();
     }
   },
   { immediate: true }
 );
 
-// Check if practice is running
-const isRunning = ref(false);
-watch(
-  () => timer.isRunning.value,
-  (running: boolean) => {
-    isRunning.value = running;
-  },
-  { immediate: true }
-);
+const isRunning = timer.isRunning;
 
 const isSessionVisible = computed(() => isRunning.value || isComplete.value);
 
 // All windows share the practice settings and view choices, so this one follows a change made in
 // another. A practice, or a routine being edited, keeps its own until it closes.
-const newerElsewhere = new Set<SavedChoice | 'settings'>();
-const inUse = computed(() => isSessionVisible.value || !!pendingStartConfig.value || !!editingPresetId.value);
+const newerElsewhere = new Set<SavedChoice | 'settings' | 'checkIns'>();
+const inUse = computed(
+  () =>
+    isSessionVisible.value || !!pendingStartConfig.value || !!editingPresetId.value || showOverwriteConfirmation.value
+);
 
 function followOtherWindows() {
   if (inUse.value) return;
+  if (newerElsewhere.has('checkIns')) {
+    skipEveryTime.value = readPreference(SKIP_CHECK_INS_STORAGE_KEY) === 'true';
+    checkInPreferenceError.value = '';
+  }
   for (const [key, choice] of choiceEntries) {
     if (newerElsewhere.has(key)) choice.value = preferences.value?.[key] ?? choice.value;
   }
@@ -1460,8 +1481,7 @@ function followOtherWindows() {
 }
 
 watch(inUse, () => {
-  // An edit made just before closing is newer than what another window saved.
-  if (saveConfigTimeout !== null) persistCurrentConfig();
+  flushConfigSave();
   followOtherWindows();
 });
 watch(preferences, (saved, previous) => {
@@ -1472,8 +1492,11 @@ watch(preferences, (saved, previous) => {
 });
 
 function handleStorage({ key }: StorageEvent) {
-  if (key !== LAST_CONFIG_STORAGE_KEY) return;
-  newerElsewhere.add('settings');
+  if (key === null || key === SKIP_CHECK_INS_STORAGE_KEY) newerElsewhere.add('checkIns');
+  if (key === null || key === LAST_CONFIG_STORAGE_KEY) {
+    cancelConfigSave();
+    newerElsewhere.add('settings');
+  }
   followOtherWindows();
 }
 
@@ -1484,7 +1507,7 @@ useSurfaceTone(() => {
 useModalIsolation(sessionDialogRef, isSessionVisible, {
   initialFocus: () => sessionDialogRef.value,
   onEscape: handleSessionEscape,
-  onBack: handleSystemBack,
+  onBack: () => (isComplete.value ? resetExercise() : confirmExit()),
 });
 
 let bodyOverflowBeforeSession = '';
@@ -1507,29 +1530,11 @@ function handleSessionEscape() {
 }
 
 function handleKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape') {
-    if (showCaution.value) {
-      cancelSessionStart();
-      return;
-    }
-    if (showBeforeCheckIn.value || showAfterCheckIn.value) return;
-    if (
-      showOverwriteConfirmation.value ||
-      showNotification.value ||
-      showConfigModal.value ||
-      showStopConfirmation.value
-    ) {
-      handleSystemBack();
-    } else if (isSessionVisible.value) {
-      handleSessionEscape();
-    }
-    return;
-  }
-
   // Space or Enter releases a hold that has no countdown. Otherwise Space pauses and resumes.
   if (event.defaultPrevented || event.repeat || (event.key !== ' ' && event.key !== 'Enter')) return;
   const releasesHold = extendedHoldMode.value === 'TOLERANCE' && !timer.isPaused.value;
-  if (!isRunning.value || !(releasesHold || (event.key === ' ' && inBreath.value))) return;
+  const canPauseOrResume = inBreath.value || (isBetweenSets.value && timer.isPaused.value);
+  if (!isRunning.value || !(releasesHold || (event.key === ' ' && canPauseOrResume))) return;
   if (
     showStopConfirmation.value ||
     showOverwriteConfirmation.value ||
@@ -1544,53 +1549,9 @@ function handleKeydown(event: KeyboardEvent) {
   if (target?.closest('input, textarea, select, button, a[href], [role="button"], [contenteditable="true"]')) return;
 
   event.preventDefault();
-  if (releasesHold) endExtendedHold();
+  if (releasesHold) timer.endExtendedHold();
   else if (timer.isPaused.value) resumeSession();
   else pauseSession();
-}
-
-function handleSystemBack(): boolean {
-  if (showCaution.value) {
-    cancelSessionStart();
-    return true;
-  }
-  if (preparing.value) {
-    finishCountdown(false);
-    return true;
-  }
-  if (showStopConfirmation.value) {
-    dismissStopConfirmation();
-    return true;
-  }
-  if (showOverwriteConfirmation.value) {
-    showOverwriteConfirmation.value = false;
-    return true;
-  }
-  if (showNotification.value) {
-    showNotification.value = false;
-    return true;
-  }
-  if (showConfigModal.value) {
-    showConfigModal.value = false;
-    return true;
-  }
-  if (showAfterCheckIn.value) {
-    skipAfterCheckIn();
-    return true;
-  }
-  if (showBeforeCheckIn.value) {
-    cancelSessionStart();
-    return true;
-  }
-  if (isComplete.value) {
-    resetExercise();
-    return true;
-  }
-  if (isSessionVisible.value) {
-    confirmExit();
-    return true;
-  }
-  return false;
 }
 
 function startValidatedExercise(candidate: BreathingConfig, before?: FeelingScore): boolean {
@@ -1599,7 +1560,7 @@ function startValidatedExercise(candidate: BreathingConfig, before?: FeelingScor
 
   // Create the session first; a rejected start leaves no session, so a submitted
   // pre-session score is never persisted as an orphan check-in.
-  let session: Session | undefined;
+  let session: Session;
   try {
     session = storage.createSession(candidate, before === undefined ? undefined : { before });
   } catch (error) {
@@ -1609,10 +1570,6 @@ function startValidatedExercise(candidate: BreathingConfig, before?: FeelingScor
         : 'This session could not be saved. Please free some storage and try again.';
     return false;
   }
-  if (!session?.id) {
-    beforeCheckInError.value = 'This session could not be saved. Please try again.';
-    return false;
-  }
   sessionMetronomeEnabled.value = candidate.soundEnabled;
   sessionVoiceEnabled.value = candidate.ttsEnabled;
   currentSession.value = session;
@@ -1620,21 +1577,11 @@ function startValidatedExercise(candidate: BreathingConfig, before?: FeelingScor
   pendingSet.value = null;
   clearNotes();
 
-  // Create first set
-  currentSetData.value = {
-    setNumber: 1,
-    completedRepetitions: 0,
-    extendedHolds: [],
-    startedAt: new Date(),
-  };
-
+  beginSet(1);
   timer.start();
   return true;
 }
 
-// Single seam for beginning a session. A start request opens the optional
-// pre-session check-in; the session itself begins only once the check-in is
-// continued or skipped. Callers (start, repeat, Start Practice) stay the same.
 function requestSessionStart(candidate: BreathingConfig, alreadyPreviewed = false) {
   pendingStartConfig.value = BreathingConfigSchema.parse({
     ...candidate,
@@ -1658,12 +1605,12 @@ function openCheckIn() {
 }
 
 const preparing = ref(false);
-let countdownScore: FeelingScore | undefined;
+const pendingScore = ref<FeelingScore>();
 function continueSessionStart(before?: FeelingScore) {
   // Audio must be unlocked in the tap itself; a countdown outlasts the browser's permission.
   if (pendingStartConfig.value?.soundEnabled || ambience.value !== 'off') soundService.unlock();
   if (prepare.value && pendingStartConfig.value) {
-    countdownScore = before;
+    pendingScore.value = before;
     showBeforeCheckIn.value = false;
     preparing.value = true;
     return;
@@ -1674,9 +1621,8 @@ function continueSessionStart(before?: FeelingScore) {
 function finishCountdown(start: boolean) {
   if (!preparing.value) return;
   preparing.value = false;
-  if (start) beginPractice(countdownScore);
+  if (start) beginPractice(pendingScore.value);
   else cancelSessionStart();
-  countdownScore = undefined;
 }
 
 function beginPractice(before?: FeelingScore) {
@@ -1689,6 +1635,7 @@ function beginPractice(before?: FeelingScore) {
   }
   showBeforeCheckIn.value = false;
   pendingStartConfig.value = null;
+  pendingScore.value = undefined;
   beforeCheckInError.value = '';
 }
 
@@ -1696,11 +1643,16 @@ function cancelSessionStart() {
   showCaution.value = false;
   showBeforeCheckIn.value = false;
   pendingStartConfig.value = null;
+  pendingScore.value = undefined;
 }
 
 function refreshCurrentSession(id: string) {
   const saved = storage.getSession(id);
   if (saved && saved.id === currentSession.value?.id) currentSession.value = saved;
+}
+
+function requireSavedSession(saved: Session | undefined) {
+  if (!saved) throw new Error('This session changed in another window and could not be saved. Please try again.');
 }
 
 function persistSetProgress(id: string, set: SessionSet, finish = false) {
@@ -1713,13 +1665,15 @@ function persistSetProgress(id: string, set: SessionSet, finish = false) {
       // A failed cancellation may already have saved this set's partial progress.
       const sets = previous.slice();
       sets[index === -1 ? sets.length : index] = snapshot;
-      storage.updateSession(id, {
-        sets,
-        completedSets: sets.filter((saved) => saved.completedAt).length,
-        ...(finish && { status: 'COMPLETED', completedAt: set.completedAt }),
-      });
+      requireSavedSession(
+        storage.updateSession(id, {
+          sets,
+          completedSets: sets.filter((saved) => saved.completedAt).length,
+          ...(finish && { status: 'COMPLETED', completedAt: set.completedAt }),
+        })
+      );
     } else {
-      storage.addSetToSession(id, snapshot);
+      requireSavedSession(storage.addSetToSession(id, snapshot));
     }
   } finally {
     // Writes and rollbacks can both replace the repository's session object.
@@ -1749,14 +1703,14 @@ function retrySet(): boolean {
 // Completion is persisted before the post-session prompt appears, and the
 // completed session id is retained so a submitted response can be saved without
 // completing the session a second time.
-function finalizeCompletedSession(id: string): boolean {
+function finalizeCompletedSession(id: string) {
   try {
     persistPendingSet(id);
-    const finalSet = currentSetData.value;
+    const finalSet = currentSetData;
     if (finalSet?.completedAt && finalSet.setNumber === config.targetSets) {
       persistSetProgress(id, finalSet, true);
     } else {
-      storage.completeSession(id);
+      requireSavedSession(storage.completeSession(id));
     }
   } catch (error) {
     completionSaveFailed.value = true;
@@ -1764,20 +1718,19 @@ function finalizeCompletedSession(id: string): boolean {
       error instanceof Error ? error.message : 'The completed session could not be saved. Please try again.',
       'error'
     );
-    return false;
+    return;
   } finally {
     refreshCurrentSession(id);
   }
   completionSaveFailed.value = false;
-  if (skipEveryTime.value) return true;
-  completedSessionId.value = id;
+  if (skipEveryTime.value) return;
+  completedSessionId = id;
   afterCheckInError.value = '';
   showAfterCheckIn.value = true;
-  return true;
 }
 
 function saveAfterCheckIn(after: FeelingScore) {
-  const id = completedSessionId.value;
+  const id = completedSessionId;
   if (!id) return;
   try {
     const saved = storage.setSessionCheckIn(id, { after });
@@ -1788,14 +1741,12 @@ function saveAfterCheckIn(after: FeelingScore) {
     return;
   }
   refreshCurrentSession(id);
-  showAfterCheckIn.value = false;
-  completedSessionId.value = null;
-  afterCheckInError.value = '';
+  skipAfterCheckIn();
 }
 
 function skipAfterCheckIn() {
   showAfterCheckIn.value = false;
-  completedSessionId.value = null;
+  completedSessionId = null;
   afterCheckInError.value = '';
 }
 
@@ -1841,7 +1792,7 @@ function stopExercise() {
   soundService.setEnabled(false);
   timer.stop();
   currentSession.value = null;
-  currentSetData.value = null;
+  currentSetData = null;
   clearNotes();
   pendingSet.value = null;
 }
@@ -1868,7 +1819,12 @@ function toggleSessionVoice() {
 
 function confirmExit() {
   resumeAfterStopConfirmation = timer.isRunning.value && !timer.isPaused.value && timer.phase.value !== 'SET_COMPLETE';
-  if (resumeAfterStopConfirmation) pauseSession();
+  if (resumeAfterStopConfirmation) {
+    pauseSession();
+    // Pausing first catches up any boundary crossed since the last tick.
+    if (isComplete.value || pendingSet.value) return;
+    resumeAfterStopConfirmation = timer.isPaused.value;
+  }
   showStopConfirmation.value = true;
 }
 
@@ -1892,10 +1848,10 @@ function recordHold(type: 'INHALE' | 'EXHALE', actualDuration: number) {
 }
 
 function persistPartialSetProgress() {
-  if (!currentSession.value || !currentSetData.value || currentSetData.value.completedAt) return;
+  if (!currentSession.value || !currentSetData || currentSetData.completedAt) return;
   // A failed save can be followed by Resume. Keep the partial hold off the running set.
-  const snapshot = { ...currentSetData.value };
-  const phase = timer.pausedPhase.value ?? timer.phase.value;
+  const snapshot = { ...currentSetData };
+  const phase = activePhase.value;
   if (phase === 'EXTENDED_INHALE_HOLD' || phase === 'EXTENDED_EXHALE_HOLD') {
     snapshot.partialHold = recordHold(
       phase === 'EXTENDED_INHALE_HOLD' ? 'INHALE' : 'EXHALE',
@@ -1905,15 +1861,31 @@ function persistPartialSetProgress() {
   persistSetProgress(currentSession.value.id!, snapshot);
 }
 
+function leavePartialSession() {
+  showNotification.value = false;
+  if (currentSession.value?.id) storage.releaseSession(currentSession.value.id);
+  stopExercise();
+}
+
 function exitWithoutSavingSession() {
   resumeAfterStopConfirmation = false;
   showStopConfirmation.value = false;
 
-  if (currentSession.value?.id) {
+  const id = currentSession.value?.id;
+  if (id) {
     try {
-      storage.deleteSession(currentSession.value.id);
+      // A different window may already have removed this record.
+      if (!storage.deleteSession(id)) storage.releaseSession(id);
     } catch {
-      notify('This session could not be deleted. Please try again.', 'error');
+      if (completionSaveFailed.value) {
+        leavePartialSession();
+        notify('The session could not be deleted. A partial record may remain in your Journal.', 'error');
+      } else {
+        notify(
+          'This session could not be deleted. If you leave, a partial record may remain in your Journal.',
+          'discard-failed'
+        );
+      }
       return;
     }
   }
@@ -1930,7 +1902,7 @@ function saveIncompleteSession() {
     try {
       persistPendingSet(id);
       persistPartialSetProgress();
-      storage.cancelSession(id);
+      requireSavedSession(storage.cancelSession(id));
     } catch (error) {
       notify(error instanceof Error ? error.message : 'This session could not be saved. Please try again.', 'error');
       return;
@@ -1944,19 +1916,13 @@ function saveIncompleteSession() {
   stopExercise();
 }
 
-function endExtendedHold() {
-  timer.endExtendedHold();
+function beginSet(setNumber: number) {
+  currentSetData = { setNumber, completedRepetitions: 0, extendedHolds: [], startedAt: new Date() };
 }
 
 function startNextSet() {
-  // Create new set data
-  currentSetData.value = {
-    setNumber: timer.currentSet.value + 1,
-    completedRepetitions: 0,
-    extendedHolds: [],
-    startedAt: new Date(),
-  };
-
+  beginSet(timer.currentSet.value + 1);
+  soundService.setEnabled(sessionMetronomeEnabled.value);
   timer.nextSet();
 }
 
@@ -1967,24 +1933,25 @@ function finishSession() {
   else timer.finish();
 }
 
+function leaveWithoutSavingNotes() {
+  clearTimeout(saveNotesTimeout);
+  notesError.value = '';
+  stopExercise();
+}
+
 function resetExercise() {
   if (completionSaveFailed.value) {
     finishSession();
     return;
   }
-  if (!persistSessionNotes()) return;
-  timer.stop();
-  currentSession.value = null;
-  currentSetData.value = null;
-  clearNotes();
+  void saveNotes(true);
 }
 
 function applyConfigAndClose() {
   const validatedConfig = getValidatedConfig();
   if (!validatedConfig) return;
   Object.assign(config, validatedConfig);
-  persistCurrentConfig();
-  showConfigModal.value = false;
+  if (persistCurrentConfig()) showConfigModal.value = false;
 }
 
 function saveConfig() {
@@ -1996,51 +1963,39 @@ function saveConfig() {
     return;
   }
 
-  const existingConfigs = storage.getAllConfigs();
-  const existingConfig = existingConfigs?.find((c) => c.name.toLowerCase() === configName.value.trim().toLowerCase());
+  const draft = { ...validatedConfig, name: configName.value.trim() };
+  const existingConfig = storage.getAllConfigs().find((c) => c.name.toLowerCase() === draft.name.toLowerCase());
 
   if (editingPresetId.value && editingOriginal) {
     if (existingConfig && existingConfig.id !== editingPresetId.value) {
       notify('Another routine already uses this name. Choose a different one.', 'warning');
       return;
     }
-    savePreset(validatedConfig, editingOriginal);
+    savePreset(draft, editingOriginal);
     return;
   }
 
   if (existingConfig) {
-    overwriteOriginal = existingConfig;
-    showOverwriteConfirmation.value = true;
+    overwrite.value = { original: existingConfig, draft };
     return;
   }
 
-  savePreset(validatedConfig);
+  savePreset(draft);
 }
 
 function confirmOverwrite() {
-  showOverwriteConfirmation.value = false;
-
-  const validatedConfig = getValidatedConfig();
-  if (!validatedConfig) return;
-
-  // Guard against undefined configName
-  if (!configName.value) {
-    return;
-  }
-
-  // Preserve the preset identity so historical sessions keep their config link.
-  if (overwriteOriginal) savePreset(validatedConfig, overwriteOriginal);
+  const pending = overwrite.value;
+  overwrite.value = null;
+  if (pending) savePreset(pending.draft, pending.original);
 }
 
-function savePreset(validatedConfig: BreathingConfig, original?: BreathingConfig) {
-  const input = {
-    ...CreateBreathingConfigSchema.parse(validatedConfig),
-    name: configName.value.trim(),
-  };
+function savePreset(draft: BreathingConfig, original?: BreathingConfig) {
   try {
+    const input = CreateBreathingConfigSchema.parse(draft);
     const saved = original?.id ? storage.updateConfig(original.id, input, original) : storage.createConfig(input);
     if (original && !saved) {
       // Leave the editor active so newer settings from another window cannot replace this draft.
+      editingPresetId.value = original.id;
       editingOriginal = undefined;
       notify(
         'This routine changed or was deleted in another window. Save under a new name or reopen the routine.',
@@ -2059,6 +2014,7 @@ function savePreset(validatedConfig: BreathingConfig, original?: BreathingConfig
     }
     confirmSaved('Saved to Routines');
   } catch {
+    if (original) editingPresetId.value = original.id;
     notify('Your routine could not be saved. Please try again.', 'error');
   }
 }
@@ -2068,26 +2024,42 @@ function clearNotes() {
   savedNotes.value = '';
 }
 
+// Journal edits and Practice saves share a lock. On pagehide the browser can
+// suspend the page immediately, so the lifecycle handlers still flush synchronously.
+async function saveNotes(leave = false) {
+  clearTimeout(saveNotesTimeout);
+  const id = currentSession.value?.id;
+  if (!id || sessionNotes.value.trim() === savedNotes.value) {
+    if (leave) stopExercise();
+    return;
+  }
+  try {
+    await storage.withJournalWrite(() => {
+      if (currentSession.value?.id !== id || storage.practiceResetVersion.value !== initialPracticeResetVersion) return;
+      if (persistSessionNotes() && leave) stopExercise();
+    });
+  } catch {
+    notesError.value = 'Your notes could not be saved. Try again, or leave without saving.';
+  }
+}
+
 // Shows a failed write next to the notes and returns false, so the typed text stays on screen.
 function persistSessionNotes(): boolean {
   clearTimeout(saveNotesTimeout);
   notesError.value = '';
+  if (storage.practiceResetVersion.value !== initialPracticeResetVersion) return true;
   const id = currentSession.value?.id;
-  const notes = sessionNotes.value;
+  const notes = sessionNotes.value.trim();
   if (!id || notes === savedNotes.value) return true;
   try {
-    // A pagehide flush can precede another window's storage event.
-    const stored = storage.getSession(id, true);
-    if (!stored || (stored.notes ?? '') !== savedNotes.value) {
-      if (!notes) return true;
-      notesError.value = 'This session changed in another window. Copy your notes, then clear them to leave.';
+    if (!storage.updateSession(id, { notes: notes || undefined }, savedNotes.value)) {
+      notesError.value = 'This session changed in another window. Copy your notes before leaving.';
       return false;
     }
-    storage.updateSession(id, { notes });
     savedNotes.value = notes;
     return true;
   } catch {
-    notesError.value = 'Your notes could not be saved. Try again, or clear them to leave without saving.';
+    notesError.value = 'Your notes could not be saved. Try again, or leave without saving.';
     return false;
   }
 }
@@ -2097,17 +2069,11 @@ async function refreshVoices() {
   try {
     const voices = await ttsService.loadVoices();
     ttsVoices.value = voices;
-    const hasVoices = voices.length > 0;
     const hasDeviceVoices = voices.some((voice) => !voice.voiceURI.startsWith('kokoro:'));
     if (config.ttsVoice && hasDeviceVoices && !voices.some((v) => v.voiceURI === config.ttsVoice)) {
       config.ttsVoice = undefined;
     }
     selectDefaultVoice();
-    if (config.ttsVoice) {
-      ttsService.setVoiceByUri(config.ttsVoice);
-    } else if (!hasVoices) {
-      ttsService.setVoiceByUri(null);
-    }
   } finally {
     loadingVoices.value = false;
   }
@@ -2119,10 +2085,7 @@ function selectDefaultVoice() {
   config.ttsVoice = (voices.find((voice) => voice.lang?.toLowerCase().startsWith('en')) ?? voices[0])?.voiceURI;
 }
 
-function toggleVoiceGuidance() {
-  config.ttsEnabled = !config.ttsEnabled;
-  selectDefaultVoice();
-}
+watch([() => config.ttsEnabled, () => config.ttsVoice], selectDefaultVoice);
 
 function formatVoiceLabel(voice: SpeechSynthesisVoice): string {
   const parts: string[] = [];

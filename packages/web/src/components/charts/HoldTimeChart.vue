@@ -39,7 +39,7 @@
           <Line
             :data="chartData"
             :options="chartOptions"
-            :plugins="[latestValues]"
+            :plugins="plugins"
             aria-label="Length of each breath hold over time"
           />
         </div>
@@ -62,11 +62,12 @@
 import { computed } from 'vue';
 import { Line } from 'vue-chartjs';
 import type { ChartData, ChartOptions, Plugin } from 'chart.js';
-import { formatDuration, type ExtendedHoldType, type Session } from '@breath-in-flow/shared';
+import { formatDuration, mean, type ExtendedHoldType, type Session } from '@breath-in-flow/shared';
 import { isSameDay } from 'date-fns';
+import { shortDayFormat } from '../../utils/formatting';
 import FlowIcon from '../FlowIcon.vue';
 import { paperChartColors as colors } from './chartColors';
-import { axisTicks, chartMotion, drawValue, tooltipStyle, valueAxis } from './paperChart';
+import { axisTicks, drawValue, tooltipStyle, useChartMotion, valueAxis } from './paperChart';
 
 const props = defineProps<{ sessions: Session[] }>();
 
@@ -85,7 +86,6 @@ const series = {
 // Past this many holds the points touch and the lines alone read better.
 const MOST_MARKED_HOLDS = 40;
 
-const shortDay = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 const fullDay = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const dayAndTime = new Intl.DateTimeFormat(undefined, {
   month: 'short',
@@ -113,8 +113,6 @@ const sessionsWithHolds = computed(
   () => props.sessions.filter(({ sets }) => sets.some(({ extendedHolds }) => extendedHolds.length)).length
 );
 
-const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
-
 // Inhale and exhale holds differ in length, so each type is only compared with itself.
 const summary = computed(() =>
   (['EXHALE', 'INHALE'] as const).flatMap((type) => {
@@ -122,12 +120,13 @@ const summary = computed(() =>
     if (!durations.length) return [];
     // Compare equally sized, non-overlapping groups of up to three holds.
     const group = Math.min(3, Math.floor(durations.length / 2));
+    const difference = mean(durations.slice(-group)) - mean(durations.slice(0, group));
     return [
       {
         type,
         average: mean(durations),
-        longest: Math.max(...durations),
-        change: group ? Math.round(mean(durations.slice(-group)) - mean(durations.slice(0, group))) : undefined,
+        longest: durations.reduce((max, duration) => Math.max(max, duration)),
+        change: group ? Math.sign(difference) * Math.round(Math.abs(difference)) : undefined,
       },
     ];
   })
@@ -151,12 +150,20 @@ const dateTicks = computed(() => {
   return ticks;
 });
 
+const latestHoldIndices = computed(() => {
+  const byType: Partial<Record<ExtendedHoldType, number>> = {};
+  holds.value.forEach(({ type }, index) => {
+    byType[type] = index;
+  });
+  return summary.value.map(({ type }) => byType[type]!);
+});
+
+const hasMinuteHold = computed(() => holds.value.some(({ duration }) => duration >= 59.5));
+
 const latestValues: Plugin<'line'> = {
   id: 'latestValues',
   afterDatasetsDraw(chart) {
-    const types = holds.value.map(({ type }) => type);
-    const ends = summary.value.flatMap(({ type }, dataset) => {
-      const index = types.lastIndexOf(type);
+    const ends = latestHoldIndices.value.flatMap((index, dataset) => {
       const point = chart.getDatasetMeta(dataset).data[index];
       return point ? [{ x: point.x, y: point.y, text: formatDuration(holds.value[index].duration) }] : [];
     });
@@ -167,11 +174,12 @@ const latestValues: Plugin<'line'> = {
     );
   },
 };
+const plugins = [latestValues];
 
 const chartData = computed<ChartData<'line', (number | null)[]>>(() => {
   const marked = holds.value.length <= MOST_MARKED_HOLDS;
   return {
-    labels: holds.value.map(({ date }) => shortDay.format(date)),
+    labels: holds.value.map(({ date }) => shortDayFormat.format(date)),
     datasets: summary.value.map(({ type }) => ({
       label: series[type].label,
       data: holds.value.map((hold) => (hold.type === type ? hold.duration : null)),
@@ -194,13 +202,14 @@ const chartData = computed<ChartData<'line', (number | null)[]>>(() => {
   };
 });
 
+const animation = useChartMotion();
 const chartOptions = computed<ChartOptions<'line'>>(() => ({
   responsive: true,
   maintainAspectRatio: false,
-  animation: chartMotion(),
+  animation: animation.value,
   interaction: { mode: 'nearest', axis: 'x', intersect: false },
   // Room for the latest value at the end of each line.
-  layout: { padding: { top: 10, right: holds.value.some(({ duration }) => duration >= 59.5) ? 54 : 34 } },
+  layout: { padding: { top: 10, right: hasMinuteHold.value ? 54 : 34 } },
   plugins: {
     tooltip: {
       ...tooltipStyle,

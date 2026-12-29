@@ -1,8 +1,5 @@
 #!/bin/bash
 
-# Breath in Flow Build Script
-# Builds the app for various platforms and collects outputs in dist/
-
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -11,11 +8,9 @@ WEB_DIR="$ROOT_DIR/packages/web"
 DIST_DIR="$ROOT_DIR/dist"
 RELEASE_DIR="$WEB_DIR/release"
 
-# App configuration - change these when renaming the app
 APP_NAME="Breath in Flow"
-APP_NAME_SLUG="breath-in-flow"  # Used for APK filename
+APP_NAME_SLUG="breath-in-flow"
 
-# Colors for output
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
@@ -145,7 +140,6 @@ build_store_web() {
     fi
 }
 
-# Ensure Java and Android SDK are available for Android builds
 setup_android_env() {
     if [[ -z "$JAVA_HOME" ]]; then
         if [[ -d "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" ]]; then
@@ -172,35 +166,22 @@ setup_android_env() {
     fi
 }
 
-# Create dist directory structure (preserves existing files)
 setup_dist() {
-    print_header "Setting up dist directory"
-    
-    mkdir -p "$DIST_DIR/mac"
-    mkdir -p "$DIST_DIR/win"
-    mkdir -p "$DIST_DIR/linux"
-    mkdir -p "$DIST_DIR/android"
-    mkdir -p "$DIST_DIR/ios"
-    mkdir -p "$DIST_DIR/web"
-    
-    print_success "Created dist directory structure"
+    mkdir -p "$DIST_DIR"/{mac,win,linux,android,ios,web}
 }
 
-# Clean dist directory (for full rebuilds)
 clean_dist() {
     print_header "Cleaning dist directory"
     rm -rf -- "$DIST_DIR"
     setup_dist
 }
 
-# Build web assets
 build_web() {
     print_header "Building Web Assets"
     
     cd "$ROOT_DIR"
     pnpm build
     
-    # Clean and copy web build to dist
     require_directory "$WEB_DIR/dist" "Web build directory"
     clear_output_directory "$DIST_DIR/web"
     cp -R -- "$WEB_DIR/dist/." "$DIST_DIR/web/"
@@ -208,75 +189,43 @@ build_web() {
     print_success "Web assets built and copied to dist/web/"
 }
 
-# Build macOS app
-build_mac() {
-    print_header "Building macOS App ($APP_NAME)"
+build_desktop() {
+    local target="$1" platform output
+    local -a platforms=("$target")
+    print_header "Building Desktop App ($target)"
+    if [[ "$target" == all ]]; then
+        # The combined build already prepared shared when it built the web app.
+        platforms=(mac win linux)
+    else
+        cd "$ROOT_DIR"
+        pnpm --filter @breath-in-flow/shared build
+    fi
 
-    cd "$ROOT_DIR"
-    pnpm --filter @breath-in-flow/shared build
-    
     cd "$WEB_DIR"
-    
-    # Clean electron-builder release folder to prevent old artifacts
     rm -rf -- "${RELEASE_VERSION_DIR:?}"
-    
-    pnpm build:mac
-    
-    # Clean and copy macOS builds to dist
-    clear_output_directory "$DIST_DIR/mac"
-    require_directory "$RELEASE_VERSION_DIR" "macOS release directory"
-    copy_required_artifacts "$RELEASE_VERSION_DIR" "*${VERSION}*.dmg" "$DIST_DIR/mac" "macOS DMG"
-    copy_required_artifacts "$RELEASE_VERSION_DIR" "*${VERSION}*.zip" "$DIST_DIR/mac" "macOS ZIP"
-    
-    print_success "macOS app built and copied to dist/mac/"
+    pnpm "build:$target"
+    require_directory "$RELEASE_VERSION_DIR" "Desktop release directory"
+    for platform in "${platforms[@]}"; do
+        output="$DIST_DIR/$platform"
+        clear_output_directory "$output"
+        case "$platform" in
+            mac)
+                copy_required_artifacts "$RELEASE_VERSION_DIR" "*${VERSION}*.dmg" "$output" "macOS DMG"
+                copy_required_artifacts "$RELEASE_VERSION_DIR" "*${VERSION}*.zip" "$output" "macOS ZIP"
+                ;;
+            win)
+                copy_required_artifacts "$RELEASE_VERSION_DIR" "$APP_NAME Setup $VERSION.exe" "$output" "Windows installer"
+                copy_required_artifacts "$RELEASE_VERSION_DIR" "$APP_NAME $VERSION.exe" "$output" "Windows portable executable"
+                ;;
+            linux)
+                copy_required_artifacts "$RELEASE_VERSION_DIR" "*${VERSION}*.AppImage" "$output" "Linux AppImage"
+                copy_required_artifacts "$RELEASE_VERSION_DIR" "*${VERSION}*.deb" "$output" "Linux Debian package"
+                ;;
+        esac
+        print_success "Copied desktop packages to dist/$platform/"
+    done
 }
 
-# Build Windows app
-build_win() {
-    print_header "Building Windows App ($APP_NAME)"
-
-    cd "$ROOT_DIR"
-    pnpm --filter @breath-in-flow/shared build
-    
-    cd "$WEB_DIR"
-    
-    # Clean electron-builder release folder to prevent old artifacts
-    rm -rf -- "${RELEASE_VERSION_DIR:?}"
-    
-    pnpm build:win
-    
-    # Clean and copy Windows builds to dist
-    clear_output_directory "$DIST_DIR/win"
-    require_directory "$RELEASE_VERSION_DIR" "Windows release directory"
-    copy_required_artifacts "$RELEASE_VERSION_DIR" "*${VERSION}*.exe" "$DIST_DIR/win" "Windows executable"
-    
-    print_success "Windows app built and copied to dist/win/"
-}
-
-# Build Linux app
-build_linux() {
-    print_header "Building Linux App ($APP_NAME)"
-
-    cd "$ROOT_DIR"
-    pnpm --filter @breath-in-flow/shared build
-    
-    cd "$WEB_DIR"
-    
-    # Clean electron-builder release folder to prevent old artifacts
-    rm -rf -- "${RELEASE_VERSION_DIR:?}"
-    
-    pnpm build:linux
-    
-    # Clean and copy Linux builds to dist
-    clear_output_directory "$DIST_DIR/linux"
-    require_directory "$RELEASE_VERSION_DIR" "Linux release directory"
-    copy_required_artifacts "$RELEASE_VERSION_DIR" "*${VERSION}*.AppImage" "$DIST_DIR/linux" "Linux AppImage"
-    copy_required_artifacts "$RELEASE_VERSION_DIR" "*${VERSION}*.deb" "$DIST_DIR/linux" "Linux Debian package"
-    
-    print_success "Linux app built and copied to dist/linux/"
-}
-
-# Build an Android APK, or the App Bundle that Google Play requires
 build_android() {
     local variant="${1:-debug}"
     print_header "Building Android $variant ($APP_NAME)"
@@ -334,7 +283,7 @@ build_android() {
         "$signer" verify "$apk_path"
     fi
 
-    clear_output_directory "$DIST_DIR/android"
+    rm -f -- "$DIST_DIR/android/$APP_NAME_SLUG-"*.apk
     cp -f -- "$apk_path" \
         "$DIST_DIR/android/$APP_NAME_SLUG-$VERSION.apk"
     
@@ -355,12 +304,11 @@ collect_play_bundle() {
         return 1
     fi
 
-    rm -f -- "$DIST_DIR/android/"*.aab
+    rm -f -- "$DIST_DIR/android/$APP_NAME_SLUG-"*.aab
     cp -f -- "$bundle_path" "$DIST_DIR/android/$APP_NAME_SLUG-$VERSION.aab"
     print_success "Google Play bundle built and copied to dist/android/"
 }
 
-# Build iOS (requires Xcode on macOS)
 build_ios() {
     print_header "Building iOS App ($APP_NAME)"
     
@@ -374,11 +322,9 @@ build_ios() {
     pnpm exec cap sync ios
     verify_native_web_assets ios
     
-    # Copy iOS project reference to dist
     require_directory "$WEB_DIR/ios/App/App.xcodeproj" "iOS Xcode project"
     clear_output_directory "$DIST_DIR/ios"
-    
-    # Create a README in the ios dist folder with instructions
+
     cat > "$DIST_DIR/ios/README.txt" << EOF
 iOS Build Instructions for $APP_NAME
 =====================================
@@ -416,36 +362,10 @@ EOF
     print_success "iOS project synced. See dist/ios/README.txt for instructions"
 }
 
-# Build all desktop platforms at once (more efficient, single electron build)
-build_desktop() {
-    print_header "Building All Desktop Platforms ($APP_NAME)"
-    
-    cd "$WEB_DIR"
-    
-    # Clean electron-builder release folder to prevent old artifacts
-    rm -rf -- "${RELEASE_VERSION_DIR:?}"
-    
-    pnpm build:all
-    
-    # Clean and copy all desktop builds to dist
-    clear_output_directory "$DIST_DIR/mac"
-    clear_output_directory "$DIST_DIR/win"
-    clear_output_directory "$DIST_DIR/linux"
-    require_directory "$RELEASE_VERSION_DIR" "Desktop release directory"
-    copy_required_artifacts "$RELEASE_VERSION_DIR" "*${VERSION}*.dmg" "$DIST_DIR/mac" "macOS DMG"
-    copy_required_artifacts "$RELEASE_VERSION_DIR" "*${VERSION}*.zip" "$DIST_DIR/mac" "macOS ZIP"
-    copy_required_artifacts "$RELEASE_VERSION_DIR" "*${VERSION}*.exe" "$DIST_DIR/win" "Windows executable"
-    copy_required_artifacts "$RELEASE_VERSION_DIR" "*${VERSION}*.AppImage" "$DIST_DIR/linux" "Linux AppImage"
-    copy_required_artifacts "$RELEASE_VERSION_DIR" "*${VERSION}*.deb" "$DIST_DIR/linux" "Linux Debian package"
-    
-    print_success "All desktop apps built and copied to dist/"
-}
-
-# Build all platforms
 build_all() {
-    clean_dist
+    setup_dist
     build_web
-    build_desktop
+    build_desktop all
     build_android
     build_ios
     
@@ -455,7 +375,6 @@ build_all() {
     print_existing_artifacts "$DIST_DIR"
 }
 
-# Show usage
 usage() {
     echo "$APP_NAME Build Script"
     echo ""
@@ -481,7 +400,6 @@ usage() {
     echo "  $0            # Build everything"
 }
 
-# Main
 cd "$ROOT_DIR"
 
 case "${1:-all}" in
@@ -492,17 +410,9 @@ case "${1:-all}" in
         setup_dist
         build_web
         ;;
-    mac)
+    mac|win|linux)
         setup_dist
-        build_mac
-        ;;
-    win)
-        setup_dist
-        build_win
-        ;;
-    linux)
-        setup_dist
-        build_linux
+        build_desktop "$1"
         ;;
     android)
         setup_dist
@@ -523,11 +433,10 @@ case "${1:-all}" in
     desktop)
         setup_dist
         build_web
-        build_desktop
+        build_desktop all
         ;;
     mobile)
-        clean_dist
-        build_web
+        setup_dist
         build_android
         build_ios
         ;;

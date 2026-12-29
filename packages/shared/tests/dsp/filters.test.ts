@@ -1,23 +1,12 @@
+import { createRng, randomInt } from '../random.js';
 import { describe, it, expect } from 'vitest';
 import {
   BiquadFilter,
-  SOSFilter,
   createLowpassFilter,
   createHighpassFilter,
   createBandpassFilter,
 } from '../../src/dsp/filters.js';
-
-function createRng(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 0x100000000;
-  };
-}
-
-function randomInt(rng: () => number, min: number, max: number): number {
-  return Math.floor(rng() * (max - min + 1)) + min;
-}
+import { rms } from '../../src/dsp/statistics.js';
 
 /**
  * Generate a composite sinusoidal signal.
@@ -40,13 +29,19 @@ function generateSineSignal(
   return signal;
 }
 
-/**
- * Compute the RMS power of a signal.
- */
-function rms(signal: number[]): number {
-  if (signal.length === 0) return 0;
-  const sumSq = signal.reduce((acc, val) => acc + val * val, 0);
-  return Math.sqrt(sumSq / signal.length);
+// Project one whole second of steady-state samples onto both quadratures
+// to isolate each injected tone despite filter phase delay.
+function toneAmplitude(output: number[], frequency: number, sampleRate: number): number {
+  const samples = output.slice(-sampleRate);
+  expect(samples).toHaveLength(sampleRate);
+  let cos = 0;
+  let sin = 0;
+  for (const [index, value] of samples.entries()) {
+    const phase = (2 * Math.PI * frequency * index) / sampleRate;
+    cos += value * Math.cos(phase);
+    sin += value * Math.sin(phase);
+  }
+  return (2 * Math.hypot(cos, sin)) / sampleRate;
 }
 
 describe('BiquadFilter', () => {
@@ -58,14 +53,11 @@ describe('BiquadFilter', () => {
 
   it('reset clears internal state', () => {
     const filter = new BiquadFilter([0.5, 0.5, 0], [1, 0, 0]);
-    filter.filter(1);
+    const impulse = () => [1, 0, 0, 0].map((value) => filter.filter(value));
+    expect(impulse()).toEqual([0.5, 0.5, 0, 0]);
     filter.filter(1);
     filter.reset();
-    // After reset, behavior should match fresh filter
-    const freshFilter = new BiquadFilter([0.5, 0.5, 0], [1, 0, 0]);
-    const resetResult = filter.filter(1);
-    const freshResult = freshFilter.filter(1);
-    expect(resetResult).toBeCloseTo(freshResult);
+    expect(impulse()).toEqual([0.5, 0.5, 0, 0]);
   });
 });
 
@@ -79,9 +71,7 @@ describe('SOSFilter', () => {
     const batchResult = filter1.filterBatch(signal);
     const sequentialResult = signal.map((s) => filter2.filter(s));
 
-    batchResult.forEach((val, i) => {
-      expect(val).toBeCloseTo(sequentialResult[i], 10);
-    });
+    expect(batchResult).toEqual(sequentialResult);
   });
 
   it('reset clears state so repeated filterBatch gives same result', () => {
@@ -92,56 +82,40 @@ describe('SOSFilter', () => {
     filter.reset();
     const result2 = filter.filterBatch(signal);
 
-    result1.forEach((val, i) => {
-      expect(val).toBeCloseTo(result2[i], 10);
-    });
+    expect(result1).toHaveLength(signal.length);
+    expect(result2).toEqual(result1);
   });
 });
 
-describe('createLowpassFilter', () => {
+describe.each([
+  { kind: 'lowpass', create: createLowpassFilter },
+  { kind: 'highpass', create: createHighpassFilter },
+])('$kind filter', ({ kind, create }) => {
   it.each([1, 2, 3, 4, 5, 6])('has the Butterworth magnitude response for order %i', (order) => {
     for (const frequency of [5, 10, 20]) {
       const signal = generateSineSignal([frequency], [1], 100, 2000);
-      const output = createLowpassFilter(10, 100, order).filterBatch(signal);
-      const warpedRatio = Math.tan((Math.PI * frequency) / 100) / Math.tan((Math.PI * 10) / 100);
+      const output = create(10, 100, order).filterBatch(signal);
+      const ratio = Math.tan((Math.PI * frequency) / 100) / Math.tan((Math.PI * 10) / 100);
+      const warpedRatio = kind === 'lowpass' ? ratio : 1 / ratio;
       const expectedGain = 1 / Math.sqrt(1 + warpedRatio ** (2 * order));
       expect(rms(output.slice(1000)) / rms(signal.slice(1000))).toBeCloseTo(expectedGain, 8);
     }
   });
+});
 
-  it('attenuates high frequencies while passing low frequencies', () => {
-    const fs = 1000; // 1 kHz sample rate
-    const cutoff = 10; // 10 Hz cutoff
-    const numSamples = 2000;
-
-    // Signal with 1 Hz (pass) and 50 Hz (stop) components of equal amplitude
-    const signal = generateSineSignal([1, 50], [1, 1], fs, numSamples);
-
-    const filter = createLowpassFilter(cutoff, fs);
-    const filtered = filter.filterBatch(signal);
-
-    // Skip transient (first 500 samples)
-    const steadyState = filtered.slice(500);
-
-    // Generate a pure 1 Hz signal to compare against
-    const lowFreqOnly = generateSineSignal([1], [1], fs, numSamples).slice(500);
-    const lowFreqRms = rms(lowFreqOnly);
-    const filteredRms = rms(steadyState);
-
-    // Filtered signal should be close to 1 Hz amplitude (not much attenuation)
-    // and much less than input (which had 2x amplitude)
-    expect(filteredRms).toBeGreaterThan(0.5 * lowFreqRms);
-    // High frequency should be significantly attenuated (filtered RMS < 75% of input RMS)
-    expect(filteredRms).toBeLessThan(0.75 * rms(signal.slice(500)));
+describe('createLowpassFilter', () => {
+  it('attenuates 50 Hz and passes 1 Hz in the same signal', () => {
+    const signal = generateSineSignal([1, 50], [1, 1], 1000, 2000);
+    const output = createLowpassFilter(10, 1000).filterBatch(signal);
+    expect(toneAmplitude(output, 1, 1000)).toBeGreaterThan(0.99);
+    expect(toneAmplitude(output, 50, 1000)).toBeLessThan(0.05);
   });
 
   it('passes DC component largely unchanged', () => {
     const fs = 1000;
     const filter = createLowpassFilter(50, fs);
-    // Process many samples of DC = 1
     const dcSignal = new Array(1000).fill(1);
     const filtered = filter.filterBatch(dcSignal);
-    // Steady-state output should be close to 1
     const steadyState = filtered.slice(500);
     const avg = steadyState.reduce((a, b) => a + b, 0) / steadyState.length;
     expect(avg).toBeCloseTo(1, 1);
@@ -149,38 +123,11 @@ describe('createLowpassFilter', () => {
 });
 
 describe('createHighpassFilter', () => {
-  it.each([1, 2, 3, 4, 5, 6])('has the Butterworth magnitude response for order %i', (order) => {
-    for (const frequency of [5, 10, 20]) {
-      const signal = generateSineSignal([frequency], [1], 100, 2000);
-      const output = createHighpassFilter(10, 100, order).filterBatch(signal);
-      const warpedRatio = Math.tan((Math.PI * 10) / 100) / Math.tan((Math.PI * frequency) / 100);
-      const expectedGain = 1 / Math.sqrt(1 + warpedRatio ** (2 * order));
-      expect(rms(output.slice(1000)) / rms(signal.slice(1000))).toBeCloseTo(expectedGain, 8);
-    }
-  });
-
-  it('attenuates low frequencies while passing high frequencies', () => {
-    const fs = 1000;
-    const cutoff = 10; // 10 Hz cutoff
-    const numSamples = 2000;
-
-    // Signal with 1 Hz (stop) and 100 Hz (pass) components of equal amplitude
-    const signal = generateSineSignal([1, 100], [1, 1], fs, numSamples);
-
-    const filter = createHighpassFilter(cutoff, fs);
-    const filtered = filter.filterBatch(signal);
-
-    const steadyState = filtered.slice(500);
-    const filteredRms = rms(steadyState);
-
-    // Generate pure 100 Hz signal
-    const highFreqOnly = generateSineSignal([100], [1], fs, numSamples).slice(500);
-    const highFreqRms = rms(highFreqOnly);
-
-    // Filtered signal should preserve high frequency component
-    expect(filteredRms).toBeGreaterThan(0.5 * highFreqRms);
-    // Low frequency should be attenuated
-    expect(filteredRms).toBeLessThan(0.75 * rms(signal.slice(500)));
+  it('attenuates 1 Hz and passes 100 Hz in the same signal', () => {
+    const signal = generateSineSignal([1, 100], [1, 1], 1000, 2000);
+    const output = createHighpassFilter(10, 1000).filterBatch(signal);
+    expect(toneAmplitude(output, 1, 1000)).toBeLessThan(0.02);
+    expect(toneAmplitude(output, 100, 1000)).toBeGreaterThan(0.99);
   });
 
   it('blocks DC component', () => {
@@ -188,7 +135,6 @@ describe('createHighpassFilter', () => {
     const filter = createHighpassFilter(5, fs);
     const dcSignal = new Array(1000).fill(1);
     const filtered = filter.filterBatch(dcSignal);
-    // Steady-state output should be near zero for DC
     const steadyState = filtered.slice(500);
     const avg = Math.abs(steadyState.reduce((a, b) => a + b, 0) / steadyState.length);
     expect(avg).toBeLessThan(0.1);
@@ -213,26 +159,11 @@ describe('createBandpassFilter', () => {
   });
 
   it('passes only the target frequency band', () => {
-    const fs = 1000;
-    const numSamples = 3000;
-
-    // Three frequency components: 1 Hz (below), 20 Hz (in band), 100 Hz (above)
-    const signal = generateSineSignal([1, 20, 100], [1, 1, 1], fs, numSamples);
-
-    const filter = createBandpassFilter(10, 40, fs);
-    const filtered = filter.filterBatch(signal);
-
-    const steadyState = filtered.slice(1000);
-    const filteredRms = rms(steadyState);
-
-    // Compare to only the 20 Hz component
-    const bandOnly = generateSineSignal([20], [1], fs, numSamples).slice(1000);
-    const bandRms = rms(bandOnly);
-
-    // Filtered signal should capture most of the 20 Hz component
-    expect(filteredRms).toBeGreaterThan(0.3 * bandRms);
-    // But should be significantly less than the full 3-component signal
-    expect(filteredRms).toBeLessThan(0.8 * rms(signal.slice(1000)));
+    const signal = generateSineSignal([1, 20, 100], [1, 1, 1], 1000, 3000);
+    const output = createBandpassFilter(10, 40, 1000).filterBatch(signal);
+    expect(toneAmplitude(output, 1, 1000)).toBeLessThan(0.02);
+    expect(toneAmplitude(output, 20, 1000)).toBeGreaterThan(0.9);
+    expect(toneAmplitude(output, 100, 1000)).toBeLessThan(0.16);
   });
 });
 
@@ -244,8 +175,8 @@ describe('SOSFilter.settleAt', () => {
     band.settleAt(190);
     low.settleAt(190);
 
-    for (const value of band.filterBatch(level)) expect(value).toBeCloseTo(0, 6);
-    for (const value of low.filterBatch(level)) expect(value).toBeCloseTo(190, 6);
+    expect(band.filterBatch(level)).toEqual(level.map(() => expect.closeTo(0, 6)));
+    expect(low.filterBatch(level)).toEqual(level.map(() => expect.closeTo(190, 6)));
     // From zero, the same filter swings by far more than a 3-unit pulse.
     const swing = createBandpassFilter(0.7, 3.5, 30, 4).filterBatch(level);
     expect(Math.max(...swing.map(Math.abs))).toBeGreaterThan(50);
@@ -259,7 +190,8 @@ describe('SOSFilter.settleAt', () => {
     warm.filterBatch(Array.from({ length: 3000 }, () => 190));
 
     const expected = warm.filterBatch(signal);
-    settled.filterBatch(signal).forEach((value, i) => expect(value).toBeCloseTo(expected[i], 6));
+    expect(expected).toHaveLength(signal.length);
+    expect(settled.filterBatch(signal)).toEqual(expected.map((value) => expect.closeTo(value, 6)));
   });
 
   it('guards against zero or near-zero DC denominator in BiquadFilter.settleAt', () => {

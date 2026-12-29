@@ -1,3 +1,4 @@
+import { createRng, randomInt } from './random.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   BreathingTimer,
@@ -7,19 +8,7 @@ import {
   calculateSetTime,
   calculateSessionTime,
 } from '../src/timer';
-import { BreathingConfig, DEFAULT_BREATHING_CONFIG } from '../src/schemas';
-
-function createRng(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 0x100000000;
-  };
-}
-
-function randomInt(rng: () => number, min: number, max: number): number {
-  return Math.floor(rng() * (max - min + 1)) + min;
-}
+import { BreathingConfig, DEFAULT_BREATHING_CONFIG, INITIAL_TIMER_STATE } from '../src/schemas';
 
 describe('BreathingTimer', () => {
   let timer: BreathingTimer;
@@ -171,25 +160,14 @@ describe('BreathingTimer', () => {
       const timeBeforePause = timer.getState().currentTime;
 
       timer.pause();
-      vi.advanceTimersByTime(1000);
+      vi.advanceTimersByTime(2000);
+      expect(timer.getState().currentTime).toBe(timeBeforePause);
       timer.resume();
 
       const state = timer.getState();
       expect(state.isPaused).toBe(false);
       expect(state.phase).toBe('INHALE');
       expect(state.currentTime).toBe(timeBeforePause);
-    });
-
-    it('should not advance time while paused', () => {
-      timer.start();
-      vi.advanceTimersByTime(500);
-      const timeBeforePause = timer.getState().currentTime;
-
-      timer.pause();
-      vi.advanceTimersByTime(2000);
-
-      timer.resume();
-      expect(timer.getState().currentTime).toBe(timeBeforePause);
     });
   });
 
@@ -247,7 +225,6 @@ describe('BreathingTimer', () => {
       timer.start();
       vi.advanceTimersByTime(5500); // 2s inhale + 1s hold + 2s exhale + buffer
 
-      // Should start next repetition
       expect(timer.getState().phase).toBe('INHALE');
       expect(timer.getState().currentRepetition).toBe(2);
     });
@@ -274,14 +251,135 @@ describe('BreathingTimer', () => {
   });
 
   describe('repetition callbacks', () => {
+    it.each(['onRepetitionComplete', 'onSetComplete', 'onExtendedHoldEnd'] as const)(
+      'respects stop inside %s',
+      (callback) => {
+        const phases: string[] = [];
+        timer = new BreathingTimer(
+          {
+            ...config,
+            repetitions: callback === 'onRepetitionComplete' ? 2 : 1,
+            extendedHoldEnabled: callback === 'onExtendedHoldEnd',
+            extendedHoldMode: 'TIMED',
+            extendedHoldDuration: 1,
+          },
+          {
+            [callback]: () => timer.stop(),
+            onPhaseChange: (phase) => phases.push(phase),
+          }
+        );
+        timer.start();
+        vi.advanceTimersByTime(7000);
+        expect(phases.at(-1)).toBe('IDLE');
+        expect(timer.getState()).toEqual(INITIAL_TIMER_STATE);
+        expect(vi.getTimerCount()).toBe(0);
+      }
+    );
+
+    it('ignores requests to finish an already completing phase', () => {
+      const onRepetitionComplete = vi.fn(() => timer.skipPhase());
+      const onExtendedHoldEnd = vi.fn(() => timer.endExtendedHold());
+      timer = new BreathingTimer(
+        { ...config, repetitions: 1, extendedHoldEnabled: true },
+        {
+          onRepetitionComplete,
+          onExtendedHoldEnd,
+        }
+      );
+      timer.start();
+      vi.advanceTimersByTime(6000);
+      timer.endExtendedHold();
+      expect(onRepetitionComplete).toHaveBeenCalledTimes(1);
+      expect(onExtendedHoldEnd).toHaveBeenCalledTimes(1);
+      expect(timer.getState().phase).toBe('SET_COMPLETE');
+    });
+
+    it('releases the transition when a completion callback throws', () => {
+      const onRepetitionComplete = vi.fn().mockImplementationOnce(() => {
+        throw new Error('callback failure');
+      });
+      timer = new BreathingTimer(config, { onRepetitionComplete });
+      timer.start();
+      vi.advanceTimersByTime(5000);
+      expect(() => timer.skipPhase()).toThrow('callback failure');
+      timer.skipPhase();
+      expect(timer.getState()).toMatchObject({ phase: 'INHALE', currentRepetition: 2 });
+    });
+
+    it('does not advance a new session started inside a callback', () => {
+      timer = new BreathingTimer(config, {
+        onRepetitionComplete: () => {
+          timer.stop();
+          timer.start();
+        },
+      });
+      timer.start();
+      vi.advanceTimersByTime(6000);
+      expect(timer.getState()).toMatchObject({ phase: 'INHALE', currentRepetition: 1 });
+    });
+
+    it('resumes after a completion callback without repeating the notification', () => {
+      const onRepetitionComplete = vi.fn(() => timer.pause());
+      timer = new BreathingTimer(config, { onRepetitionComplete });
+      timer.start();
+      vi.advanceTimersByTime(7000);
+      expect(timer.getState().phase).toBe('PAUSED');
+      timer.resume();
+      vi.advanceTimersByTime(1000);
+      expect(onRepetitionComplete).toHaveBeenCalledTimes(1);
+      expect(timer.getState()).toMatchObject({
+        phase: 'INHALE',
+        currentTime: 1,
+        currentRepetition: 2,
+      });
+    });
+
+    it.each(['SESSION_COMPLETE', 'EXTENDED_EXHALE_HOLD'])(
+      'suppresses stale notifications after stopping on %s',
+      (phase) => {
+        const notify = vi.fn();
+        timer = new BreathingTimer(
+          {
+            ...config,
+            targetSets: 1,
+            repetitions: 1,
+            extendedHoldEnabled: phase === 'EXTENDED_EXHALE_HOLD',
+          },
+          {
+            onPhaseChange: (next) => {
+              if (next === phase) timer.stop();
+            },
+            onSessionComplete: notify,
+            onExtendedHoldStart: notify,
+          }
+        );
+        timer.start();
+        vi.advanceTimersByTime(6000);
+        expect(timer.getState()).toEqual(INITIAL_TIMER_STATE);
+        expect(notify).not.toHaveBeenCalled();
+      }
+    );
+
+    it('keeps the next set ticking when started from a phase callback', () => {
+      timer = new BreathingTimer(config, {
+        onPhaseChange: (phase) => {
+          if (phase === 'SET_COMPLETE') timer.nextSet();
+        },
+      });
+      timer.start();
+      vi.advanceTimersByTime(14000);
+      expect(timer.getState()).toMatchObject({ phase: 'INHALE_HOLD', currentSet: 2 });
+    });
+
     it('should call onRepetitionComplete after each rep', () => {
       const onRepetitionComplete = vi.fn();
       timer = new BreathingTimer(config, { onRepetitionComplete });
 
       timer.start();
-      vi.advanceTimersByTime(6500); // First cycle complete + buffer
-
-      expect(onRepetitionComplete).toHaveBeenCalledWith(1, expect.any(Object));
+      vi.advanceTimersByTime(6000);
+      expect(onRepetitionComplete.mock.calls.map(([rep]) => rep)).toEqual([1]);
+      vi.advanceTimersByTime(6000);
+      expect(onRepetitionComplete.mock.calls.map(([rep]) => rep)).toEqual([1, 2]);
     });
   });
 
@@ -341,7 +439,6 @@ describe('BreathingTimer', () => {
     it('should use timed mode when configured', () => {
       config.extendedHoldMode = 'TIMED';
       config.extendedHoldDuration = 5;
-      timer = new BreathingTimer(config);
 
       const onExtendedHoldEnd = vi.fn();
       timer = new BreathingTimer(config, { onExtendedHoldEnd });

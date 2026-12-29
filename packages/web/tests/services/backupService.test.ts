@@ -1,17 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
-import type {
-  AssessmentResult,
-  BreathingConfig,
-  Session,
-  SoundTheme,
-  UserPreferences,
-} from '@breath-in-flow/shared';
-import { MAX_BACKUP_BYTES } from '@breath-in-flow/shared';
-import {
-  useHrvStorage,
-  type HrvMeasurement,
-  type HrvStorageSnapshot,
-} from '../../src/composables/useHrvStorage';
+import type { BreathingConfig, Session, UserPreferences } from '@breath-in-flow/shared';
+import { makeMeasurement, makeAssessment } from '../utils/hrvStorage';
+import { DEFAULT_BREATHING_CONFIG, MAX_BACKUP_BYTES } from '@breath-in-flow/shared';
+import { useHrvStorage, type HrvStorageSnapshot } from '../../src/composables/useHrvStorage';
 import type { PracticeStorageSnapshot } from '../../src/composables/useStorage';
 import {
   BackupRestoreError,
@@ -20,10 +11,6 @@ import {
   type BackupRepositories,
   type BackupService,
 } from '../../src/services/backupService';
-
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
 
 const clone = <T>(value: T): T => structuredClone(value);
 
@@ -37,26 +24,11 @@ const realParseMeasurement = useHrvStorage().parseMeasurement;
 
 function makeConfig(overrides: Partial<BreathingConfig> = {}): BreathingConfig {
   return {
+    ...DEFAULT_BREATHING_CONFIG,
     id: crypto.randomUUID(),
     name: 'Box Breathing',
-    inhaleTime: 4,
     inhaleHoldTime: 4,
-    exhaleTime: 4,
     exhaleHoldTime: 4,
-    repetitions: 4,
-    extendedHoldEnabled: false,
-    extendedHoldType: 'EXHALE',
-    extendedHoldMode: 'TOLERANCE',
-    extendedHoldDuration: 0,
-    secondExtendedHoldEnabled: false,
-    secondExtendedHoldType: 'INHALE',
-    secondExtendedHoldMode: 'TIMED',
-    secondExtendedHoldDuration: 15,
-    targetSets: 0,
-    restBetweenSetsSeconds: 0,
-    soundEnabled: true,
-    soundTheme: 'wood',
-    ttsEnabled: false,
     createdAt: new Date('2026-01-01T00:00:00.000Z'),
     updatedAt: new Date('2026-01-02T00:00:00.000Z'),
     ...overrides,
@@ -95,70 +67,6 @@ function makeSession(): Session {
   };
 }
 
-function makeMeasurement(): HrvMeasurement {
-  return {
-    id: crypto.randomUUID(),
-    type: 'quick-check',
-    startedAt: new Date('2026-02-01T08:00:00.000Z'),
-    completedAt: new Date('2026-02-01T08:02:00.000Z'),
-    durationSeconds: 120,
-    sensorMode: 'camera',
-    analysis: {
-      timeDomain: {
-        meanRR: 800,
-        sdnn: 50,
-        rmssd: 40,
-        pnn50: 20,
-        meanHR: 75,
-        minHR: 65,
-        maxHR: 85,
-        hrRange: 20,
-      },
-      frequencyDomain: {
-        available: true,
-        value: {
-          lfPowerNorm: 60,
-          hfPowerNorm: 40,
-          lfHfRatio: 1.5,
-          lfPeak: 0.1,
-          hfPeak: 0.25,
-          spectrum: [],
-        },
-      },
-      poincare: { available: true, value: { points: [] } },
-      resonance: {
-        available: true,
-        value: {
-          peakToTroughAmplitude: 15,
-          waveformSmoothness: 0.7,
-          phaseSynchrony: 0.8,
-          lfPeakCount: 1,
-          lfPeakAmplitude: 50,
-        },
-      },
-      quality: {
-        totalSamples: 120,
-        artifactsDetected: 2,
-        artifactPercentage: 1.7,
-        meanSignalQuality: 0.85,
-      },
-      raw: { rrIntervals: [], timestamps: [], instantaneousHR: [] },
-    },
-  };
-}
-
-function makeAssessment(): AssessmentResult {
-  return {
-    id: crypto.randomUUID(),
-    trials: [
-      { rate: 6.0, inhaleTime: 5, exhaleTime: 5, repetitions: 5, comfortRating: 4, symptoms: [] },
-    ],
-    selectedRate: 6.0,
-    completedAt: new Date('2026-03-01T09:00:00.000Z'),
-    config: { warmupDurationSeconds: 120, warmupRate: 6.0, restDurationSeconds: 120 },
-  };
-}
-
 interface SeedState {
   practice: PracticeStorageSnapshot;
   preferences: UserPreferences | null;
@@ -171,17 +79,23 @@ function seededState(): SeedState {
     practice: {
       configs: [makeConfig()],
       sessions: [makeSession()],
-      soundTheme: 'wood' as SoundTheme,
+      soundTheme: 'wood',
     },
     preferences: { version: 1, goal: 'RELAX' },
     lastConfig: makeConfig(),
-    hrv: { measurements: [makeMeasurement()], assessments: [makeAssessment()] },
+    hrv: {
+      measurements: [
+        makeMeasurement({
+          startedAt: new Date('2026-02-01T08:00:00.000Z'),
+          completedAt: new Date('2026-02-01T08:02:00.000Z'),
+        }),
+      ],
+      assessments: [makeAssessment({ completedAt: new Date('2026-03-01T09:00:00.000Z') })],
+    },
   };
 }
 
-// ---------------------------------------------------------------------------
 // Repository fakes with deterministic failure injection
-// ---------------------------------------------------------------------------
 
 type ThrowMode = null | 'once' | 'always';
 
@@ -196,13 +110,6 @@ interface FakeControls {
   hrv: { throwOnExportCall: number | null; replaceThrows: ThrowMode; corruptReplace: ThrowMode };
 }
 
-interface Fakes {
-  repositories: BackupRepositories;
-  clearAll: () => void;
-  log: string[];
-  ctl: FakeControls;
-}
-
 function consume(mode: ThrowMode, reset: () => void): boolean {
   if (mode === 'always') return true;
   if (mode === 'once') {
@@ -212,7 +119,7 @@ function consume(mode: ThrowMode, reset: () => void): boolean {
   return false;
 }
 
-function makeFakes(seed: SeedState): Fakes {
+function makeFakes(seed: SeedState) {
   const log: string[] = [];
 
   let practiceState = clone(seed.practice);
@@ -315,7 +222,18 @@ function makeFakes(seed: SeedState): Fakes {
     hrvState = { measurements: [], assessments: [] };
   }
 
-  return { repositories, clearAll, log, ctl };
+  return {
+    repositories,
+    clearAll,
+    log,
+    ctl,
+    inspect: () => ({
+      practice: practiceState,
+      preferences: prefState,
+      lastConfig: lastState,
+      hrv: hrvState,
+    }),
+  };
 }
 
 // Builds a valid ParsedBackup from an isolated service so restore tests can be
@@ -334,10 +252,6 @@ async function captureError(run: () => Promise<unknown>): Promise<BackupRestoreE
   }
   throw new Error('Expected a BackupRestoreError to be thrown');
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 describe('backupService.createBackup', () => {
   it('puts every store in the file, and the same data each time', async () => {
@@ -604,24 +518,42 @@ describe('backupService restore safety', () => {
     expect(fakes.log).toEqual([]);
   });
 
+  it('undoes practice when a partial replacement fails before it returns', async () => {
+    const original = seededState();
+    const fakes = makeFakes(original);
+    const write = fakes.repositories.practice.replaceState;
+    vi.spyOn(fakes.repositories.practice, 'replaceState').mockImplementationOnce((value) => {
+      write({ ...original.practice, configs: value.configs });
+      throw new Error('session write failed');
+    });
+    const service = createBackupService(fakes.repositories);
+    const incoming = await buildParsed(seededState());
+    await expect(service.restoreBackup(incoming)).rejects.toMatchObject({ stage: 'write' });
+    expect(fakes.inspect()).toEqual(original);
+  });
+
   it('rolls back and throws stage "write" when a write fails', async () => {
     const parsed = await buildParsed(seededState());
-    const fakes = makeFakes(seededState());
+    const original = seededState();
+    const fakes = makeFakes(original);
     fakes.ctl.preferences.replaceThrows = 'once';
     const service = createBackupService(fakes.repositories);
 
     const error = await captureError(() => service.restoreBackup(parsed));
     expect(error.stage).toBe('write');
+    expect(fakes.inspect()).toEqual(original);
   });
 
   it('rolls back and throws stage "verify" when read-back does not match', async () => {
     const parsed = await buildParsed(seededState());
-    const fakes = makeFakes(seededState());
+    const original = seededState();
+    const fakes = makeFakes(original);
     fakes.ctl.hrv.corruptReplace = 'once';
     const service = createBackupService(fakes.repositories);
 
     const error = await captureError(() => service.restoreBackup(parsed));
     expect(error.stage).toBe('verify');
+    expect(fakes.inspect()).toEqual(original);
   });
 
   it.each<[string, (data: HrvStorageSnapshot) => void]>([
@@ -661,13 +593,15 @@ describe('backupService restore safety', () => {
 
   it('rolls back and throws stage "verify" when read-back export throws', async () => {
     const parsed = await buildParsed(seededState());
-    const fakes = makeFakes(seededState());
+    const original = seededState();
+    const fakes = makeFakes(original);
     // Call 1 is the snapshot; call 2 is the read-back verification.
     fakes.ctl.practice.throwOnExportCall = 2;
     const service = createBackupService(fakes.repositories);
 
     const error = await captureError(() => service.restoreBackup(parsed));
     expect(error.stage).toBe('verify');
+    expect(fakes.inspect()).toEqual(original);
   });
 
   it('reports stage "rollback" when the rollback itself throws', async () => {
@@ -698,6 +632,50 @@ describe('backupService restore safety', () => {
 
     const error = await captureError(() => service.restoreBackup(parsed));
     expect(error.stage).toBe('rollback');
+  });
+
+  it('verifies and restores valid backups whose HRV records are not pre-sorted descending', async () => {
+    const olderM = {
+      ...makeMeasurement(),
+      id: '00000000-0000-4000-8000-000000000001',
+      completedAt: new Date('2026-01-01T08:00:00Z'),
+    };
+    const newerM = {
+      ...makeMeasurement(),
+      id: '00000000-0000-4000-8000-000000000002',
+      completedAt: new Date('2026-02-01T08:00:00Z'),
+    };
+    const olderA = {
+      ...makeAssessment(),
+      id: '00000000-0000-4000-8000-000000000011',
+      completedAt: new Date('2026-01-05T08:00:00Z'),
+    };
+    const newerA = {
+      ...makeAssessment(),
+      id: '00000000-0000-4000-8000-000000000012',
+      completedAt: new Date('2026-02-05T08:00:00Z'),
+    };
+
+    const incoming = seededState();
+    incoming.hrv = { measurements: [olderM, newerM], assessments: [olderA, newerA] };
+    const parsed = await buildParsed(incoming);
+
+    const fakes = makeFakes(seededState());
+    // Simulate real IndexedDB ('prev' cursor): exportState returns (completedAt DESC, id DESC).
+    const origExport = fakes.repositories.hrv.exportState;
+    fakes.repositories.hrv.exportState = async () => {
+      const snap = await origExport();
+      const byCursor = <T extends { id: string; completedAt: Date }>(a: T, b: T) =>
+        b.completedAt.getTime() - a.completedAt.getTime() ||
+        (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+      return {
+        measurements: [...snap.measurements].sort(byCursor),
+        assessments: [...snap.assessments].sort(byCursor),
+      };
+    };
+
+    const service = createBackupService(fakes.repositories);
+    await expect(service.restoreBackup(parsed)).resolves.toBeUndefined();
   });
 });
 

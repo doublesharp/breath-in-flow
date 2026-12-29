@@ -1,6 +1,54 @@
+import { isProxy, toRaw } from 'vue';
+
 export type SafeParseSchema<T> = {
   safeParse(value: unknown): { success: true; data: T } | { success: false; error: unknown };
 };
+
+const STORAGE_DATE_FIELDS: ReadonlySet<string> = new Set([
+  'startedAt',
+  'completedAt',
+  'createdAt',
+  'updatedAt',
+]);
+
+export function restoreDate(value: unknown): unknown {
+  if (value instanceof Date) return new Date(value.getTime());
+  return typeof value === 'string' ? new Date(value) : value;
+}
+
+/** Re-hydrates ISO date strings in persisted records while preserving existing Dates. */
+export function restoreDateFields(
+  value: unknown,
+  fields: ReadonlySet<string> = STORAGE_DATE_FIELDS
+): unknown {
+  if (value instanceof Date) return new Date(value.getTime());
+  if (Array.isArray(value)) return value.map((item) => restoreDateFields(item, fields));
+  if (!value || typeof value !== 'object') return value;
+
+  return Object.fromEntries(
+    Object.entries(value).map(([key, nestedValue]) => [
+      key,
+      fields.has(key) && typeof nestedValue === 'string'
+        ? new Date(nestedValue)
+        : restoreDateFields(nestedValue, fields),
+    ])
+  );
+}
+
+/** Produces a detached, non-reactive plain copy safe for backup export and IndexedDB writes. */
+export function unwrapReactiveValue<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value;
+
+  const source = isProxy(value) ? toRaw(value) : value;
+  if (source instanceof Date) return new Date(source.getTime()) as T;
+  if (Array.isArray(source)) return source.map((item) => unwrapReactiveValue(item)) as T;
+
+  const result: Record<string, unknown> = {};
+  for (const [key, nested] of Object.entries(source)) {
+    result[key] = unwrapReactiveValue(nested);
+  }
+  return result as T;
+}
 
 export interface ValidateStoredArrayOptions<T> {
   key: string;
@@ -9,7 +57,6 @@ export interface ValidateStoredArrayOptions<T> {
   normalize?: (value: unknown) => unknown;
   // Only independently persisted records need IDs. Embedded/ad hoc configs do not.
   getId?: (record: T) => string | undefined;
-  logLimit?: number;
 }
 
 export function assertUniqueRecordIds(
@@ -25,16 +72,15 @@ export function assertUniqueRecordIds(
   }
 }
 
-export function createStoredRecordWarningLogger(key: string, logLimit: number = 3) {
+const RECORD_WARNING_LIMIT = 3;
+
+export function createStoredRecordWarningLogger(key: string) {
   let skipped = 0;
-  let logged = 0;
-  const boundedLogLimit = Math.max(0, logLimit);
 
   return {
     warn(index: number, error?: unknown) {
-      if (logged < boundedLogLimit) {
+      if (skipped < RECORD_WARNING_LIMIT) {
         console.warn(`Skipping invalid ${key} record at index ${index}`, error);
-        logged += 1;
       }
       skipped += 1;
     },
@@ -56,7 +102,6 @@ export function validateStoredArray<T>({
   schema,
   normalize = (record) => record,
   getId,
-  logLimit = 3,
 }: ValidateStoredArrayOptions<T>): T[] {
   if (!value) return [];
 
@@ -75,7 +120,7 @@ export function validateStoredArray<T>({
 
   const records: T[] = [];
   const seenIds = new Set<string>();
-  const warnings = createStoredRecordWarningLogger(key, logLimit);
+  const warnings = createStoredRecordWarningLogger(key);
 
   for (const [index, record] of parsed.entries()) {
     try {

@@ -8,7 +8,8 @@
       aria-modal="true"
       aria-labelledby="session-details-title"
       class="flow-overlay z-[100]"
-      @click.self="close"
+      :aria-busy="saving"
+      @click.self="dismiss"
     >
       <div class="flow-paper session-details animate-scale-in">
         <div class="session-details-body">
@@ -25,7 +26,7 @@
               <dd><FlowIcon v-if="icon" :name="icon" /> {{ value }}</dd>
             </div>
           </dl>
-          <!-- Check-ins could hold a comment of their own until version 0.2.1. -->
+          <!-- Check-ins could hold a comment of their own through version 0.2.1. -->
           <template v-if="session.checkIn?.comment">
             <p class="form-label">Check-in note</p>
             <blockquote>“{{ session.checkIn.comment }}”</blockquote>
@@ -56,19 +57,31 @@
           <template v-if="confirmingDelete">
             <p id="delete-session-question">Delete this session and its notes? This can’t be undone.</p>
             <p v-if="deleteError" role="alert" class="!text-danger">{{ deleteError }}</p>
-            <button ref="keepRef" type="button" class="btn-secondary" @click="keepSession">Keep</button>
-            <button type="button" class="btn-danger" aria-describedby="delete-session-question" @click="deleteSession">
+            <button ref="keepRef" type="button" class="btn-secondary" :disabled="saving" @click="dismiss">Keep</button>
+            <button
+              type="button"
+              class="btn-danger"
+              :disabled="saving"
+              aria-describedby="delete-session-question"
+              @click="deleteSession"
+            >
               Delete
             </button>
           </template>
           <template v-else-if="noteError">
             <p role="alert" class="!text-danger">{{ noteError }}</p>
-            <button type="button" class="btn-secondary" @click="emit('close')">Close without saving</button>
-            <button type="button" class="btn-primary" @click="close">Try again</button>
+            <button type="button" class="btn-secondary" :disabled="saving" @click="emit('close')">
+              Close without saving
+            </button>
+            <button type="button" class="btn-primary" :disabled="saving" @click="leave(pendingAction)">
+              Try again
+            </button>
           </template>
           <template v-else>
-            <button type="button" class="btn-secondary" @click="repeat">Practice again</button>
-            <button type="button" class="btn-primary" @click="close">Done</button>
+            <button type="button" class="btn-secondary" :disabled="saving" @click="leave('repeat')">
+              Practice again
+            </button>
+            <button type="button" class="btn-primary" :disabled="saving" @click="leave('close')">Done</button>
           </template>
         </div>
       </div>
@@ -120,7 +133,7 @@ const keepRef = ref<HTMLButtonElement | null>(null);
 useModalIsolation(
   dialogRef,
   computed(() => props.session !== null),
-  { initialFocus: () => titleRef.value, onEscape: () => (confirmingDelete.value ? keepSession() : close()) }
+  { initialFocus: () => titleRef.value, onEscape: dismiss }
 );
 
 const saving = ref(false);
@@ -129,11 +142,13 @@ const noteError = ref('');
 const confirmingDelete = ref(false);
 const deleteError = ref('');
 let openedNotes = '';
+let pendingAction: 'close' | 'repeat' = 'close';
 watch(
   () => props.session?.id,
   () => {
     openedNotes = props.session?.notes ?? '';
     draft.value = openedNotes;
+    pendingAction = 'close';
     noteError.value = '';
     confirmingDelete.value = false;
   },
@@ -141,38 +156,31 @@ watch(
 );
 
 // Leaving saves the notes. A failed write keeps the text on screen.
-async function leave(done: () => void) {
-  if (saving.value) return;
-  const id = props.session?.id;
+async function leave(action: 'close' | 'repeat') {
+  if (saving.value || !props.session) return;
+  pendingAction = action;
+  const { id, configSnapshot } = props.session;
+  const done = () => (action === 'repeat' ? emit('repeat', configSnapshot) : emit('close'));
   const notes = draft.value.trim();
-  if (!id || notes === openedNotes.trim()) return done();
+  if (!id || draft.value === openedNotes || (notes === openedNotes.trim() && (notes !== '' || openedNotes === ''))) {
+    return done();
+  }
   saving.value = true;
   try {
     await storage.withJournalWrite(() => {
-      const stored = storage.getSession(id);
-      if (!stored) {
-        noteError.value = 'This session was deleted in another window. Copy your text before you close it.';
-      } else if ((stored.notes ?? '') !== openedNotes) {
-        noteError.value = 'These notes changed in another window. Copy your text, then open the session again.';
-      } else {
-        storage.updateSession(id, { notes: notes || undefined });
+      if (storage.updateSession(id, { notes: notes || undefined }, openedNotes)) {
         done();
+        return;
       }
+      noteError.value = storage.getSession(id)
+        ? 'These notes changed in another window. Copy your text, then open the session again.'
+        : 'This session was deleted in another window. Copy your text before you close it.';
     });
   } catch {
     noteError.value = 'Your notes could not be saved. Free some device storage, then try again.';
   } finally {
     saving.value = false;
   }
-}
-
-function close() {
-  void leave(() => emit('close'));
-}
-
-function repeat() {
-  const config = props.session?.configSnapshot;
-  if (config) void leave(() => emit('repeat', config));
 }
 
 async function askToDelete() {
@@ -182,7 +190,9 @@ async function askToDelete() {
   keepRef.value?.focus();
 }
 
-async function keepSession() {
+async function dismiss() {
+  if (saving.value) return;
+  if (!confirmingDelete.value) return leave('close');
   confirmingDelete.value = false;
   await nextTick();
   titleRef.value?.focus({ preventScroll: true });

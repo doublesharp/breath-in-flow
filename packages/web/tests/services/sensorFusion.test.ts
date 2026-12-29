@@ -1,3 +1,4 @@
+import { createRng, randomInt } from '../../../shared/tests/random';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   createSensorFusionService,
@@ -15,34 +16,24 @@ function makeSample(
   return { timestamp, interval, quality, provenance: { source, method: 'peak-detected' } };
 }
 
-function createRng(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 0x100000000;
-  };
-}
-
-function randomInt(rng: () => number, min: number, max: number): number {
-  return Math.floor(rng() * (max - min + 1)) + min;
+function collect(service = sensorFusionService) {
+  const emitted: FusedIBISample[] = [];
+  service.setCallbacks({ onFusedIBI: (sample) => emitted.push(sample) });
+  return emitted;
 }
 
 describe('SensorFusionService', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    sensorFusionService.reset();
   });
 
   afterEach(() => {
-    vi.useRealTimers();
     sensorFusionService.reset();
+    vi.useRealTimers();
   });
 
   it('emits fused sample when both sensors agree', () => {
-    const emitted: FusedIBISample[] = [];
-    sensorFusionService.setCallbacks({
-      onFusedIBI: (s) => emitted.push(s),
-    });
+    const emitted = collect();
 
     sensorFusionService.addPPGSample(makeSample(1000, 800, 0.8, 'ppg'));
     sensorFusionService.addSCGSample(makeSample(1050, 810, 0.7, 'scg'));
@@ -61,10 +52,10 @@ describe('SensorFusionService', () => {
     ['wrong-source', { source: 'scg' as const, method: 'peak-detected' as const }],
   ])('rejects %s PPG provenance without upgrading or queueing it', (_label, provenance) => {
     const service = createSensorFusionService();
-    const emitted: FusedIBISample[] = [];
-    service.setCallbacks({ onFusedIBI: (sample) => emitted.push(sample) });
+    const emitted = collect(service);
 
     service.addPPGSample({ timestamp: 1_000, interval: 800, quality: 0.8, provenance });
+    expect(vi.getTimerCount()).toBe(0);
     vi.advanceTimersByTime(200);
 
     expect(emitted).toHaveLength(0);
@@ -73,34 +64,33 @@ describe('SensorFusionService', () => {
 
   it('rejects SCG samples carrying PPG provenance', () => {
     const service = createSensorFusionService();
-    const emitted: FusedIBISample[] = [];
-    service.setCallbacks({ onFusedIBI: (sample) => emitted.push(sample) });
+    const emitted = collect(service);
 
     service.addSCGSample(makeSample(1_000, 800, 0.8, 'ppg'));
+    expect(vi.getTimerCount()).toBe(0);
     vi.advanceTimersByTime(200);
 
     expect(emitted).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('keeps an unmatched event through the offset-discovery horizon', () => {
+  it.each([0, 140])('matches each reversed pair only once after %i ms', (delay) => {
     const service = createSensorFusionService();
-    const emitted: FusedIBISample[] = [];
-    service.setCallbacks({ onFusedIBI: (sample) => emitted.push(sample) });
+    const emitted = collect(service);
 
     service.addSCGSample(makeSample(1_000, 800, 0.8, 'scg'));
-    vi.advanceTimersByTime(140);
+    vi.advanceTimersByTime(delay);
     expect(emitted).toHaveLength(0);
 
     service.addPPGSample(makeSample(1_140, 805, 0.8, 'ppg'));
+    vi.runOnlyPendingTimers();
     expect(emitted).toHaveLength(1);
-    expect(emitted[0].source).toBe('fused');
+    expect(emitted[0]).toMatchObject({ source: 'fused', ppgInterval: 805, scgInterval: 800 });
   });
 
   it.each([140, -120])('learns and applies a stable signed offset of %ims', (offset) => {
     const service = createSensorFusionService();
-    const emitted: FusedIBISample[] = [];
-    service.setCallbacks({ onFusedIBI: (sample) => emitted.push(sample) });
+    const emitted = collect(service);
 
     for (let index = 0; index < 4; index++) {
       const scgTimestamp = 1_000 + index * 1_000;
@@ -115,8 +105,7 @@ describe('SensorFusionService', () => {
 
   it('tracks gradual bounded offset drift without duplicating matched beats', () => {
     const service = createSensorFusionService();
-    const emitted: FusedIBISample[] = [];
-    service.setCallbacks({ onFusedIBI: (sample) => emitted.push(sample) });
+    const emitted = collect(service);
 
     [130, 140, 150, 160, 170].forEach((offset, index) => {
       const scgTimestamp = 1_000 + index * 1_000;
@@ -130,23 +119,21 @@ describe('SensorFusionService', () => {
     expect(service.getEstimatedOffset()).toBe(150);
   });
 
-  it('pairs a reversed-arrival offset match exactly once after timers flush', () => {
-    const service = createSensorFusionService();
-    const emitted: FusedIBISample[] = [];
-    service.setCallbacks({ onFusedIBI: (sample) => emitted.push(sample) });
-
-    service.addSCGSample(makeSample(1_000, 800, 0.8, 'scg'));
-    service.addPPGSample(makeSample(1_140, 805, 0.8, 'ppg'));
-    vi.runOnlyPendingTimers();
-
-    expect(emitted).toHaveLength(1);
-    expect(emitted[0]).toMatchObject({ source: 'fused', ppgInterval: 805, scgInterval: 800 });
+  it('expires samples in order when the wall clock moves backward', () => {
+    const emitted = collect();
+    sensorFusionService.addPPGSample(makeSample(1000, 800, 0.8, 'ppg'));
+    vi.advanceTimersByTime(50);
+    vi.setSystemTime(Date.now() - 60_000);
+    sensorFusionService.addPPGSample(makeSample(2000, 800, 0.8, 'ppg'));
+    vi.advanceTimersByTime(110);
+    expect(emitted.map(({ timestamp }) => timestamp)).toEqual([1000]);
+    vi.advanceTimersByTime(50);
+    expect(emitted.map(({ timestamp }) => timestamp)).toEqual([1000, 2000]);
   });
 
   it('retains a newer candidate when an older unmatched sample times out', () => {
     const service = createSensorFusionService();
-    const emitted: FusedIBISample[] = [];
-    service.setCallbacks({ onFusedIBI: (sample) => emitted.push(sample) });
+    const emitted = collect(service);
 
     service.addPPGSample(makeSample(1_000, 800, 0.8, 'ppg'));
     vi.advanceTimersByTime(50);
@@ -162,10 +149,7 @@ describe('SensorFusionService', () => {
   });
 
   it('uses quality-weighted average when intervals agree within 30ms', () => {
-    const emitted: FusedIBISample[] = [];
-    sensorFusionService.setCallbacks({
-      onFusedIBI: (s) => emitted.push(s),
-    });
+    const emitted = collect();
 
     // PPG: quality=0.8, interval=800; SCG: quality=0.4, interval=810
     // weighted avg = (800*0.8 + 810*0.4) / (0.8+0.4) = (640+324)/1.2 = 964/1.2 ≈ 803.33
@@ -180,8 +164,7 @@ describe('SensorFusionService', () => {
   });
 
   it('uses the unweighted mean when both matched samples have zero quality', () => {
-    const emitted: FusedIBISample[] = [];
-    sensorFusionService.setCallbacks({ onFusedIBI: (sample) => emitted.push(sample) });
+    const emitted = collect();
 
     sensorFusionService.addPPGSample(makeSample(1_000, 800, 0, 'ppg'));
     sensorFusionService.addSCGSample(makeSample(1_020, 820, 0, 'scg'));
@@ -192,10 +175,7 @@ describe('SensorFusionService', () => {
   });
 
   it('uses higher-quality source when intervals disagree', () => {
-    const emitted: FusedIBISample[] = [];
-    sensorFusionService.setCallbacks({
-      onFusedIBI: (s) => emitted.push(s),
-    });
+    const emitted = collect();
 
     // Intervals differ by 50ms (>30ms) — PPG has higher quality
     sensorFusionService.addPPGSample(makeSample(1000, 800, 0.9, 'ppg'));
@@ -208,10 +188,7 @@ describe('SensorFusionService', () => {
   });
 
   it('emits single-source sample after timeout when only one sensor fires', () => {
-    const emitted: FusedIBISample[] = [];
-    sensorFusionService.setCallbacks({
-      onFusedIBI: (s) => emitted.push(s),
-    });
+    const emitted = collect();
 
     sensorFusionService.addPPGSample(makeSample(1000, 800, 0.8, 'ppg'));
 
@@ -228,10 +205,7 @@ describe('SensorFusionService', () => {
   });
 
   it('emits SCG-only sample after timeout when only SCG fires', () => {
-    const emitted: FusedIBISample[] = [];
-    sensorFusionService.setCallbacks({
-      onFusedIBI: (s) => emitted.push(s),
-    });
+    const emitted = collect();
 
     sensorFusionService.addSCGSample(makeSample(1000, 800, 0.7, 'scg'));
     vi.advanceTimersByTime(161);
@@ -243,8 +217,7 @@ describe('SensorFusionService', () => {
   });
 
   it.each(['scg', 'ppg'] as const)('keeps one timeline when %s leads by 250 ms', (source) => {
-    const emitted: FusedIBISample[] = [];
-    sensorFusionService.setCallbacks({ onFusedIBI: (sample) => emitted.push(sample) });
+    const emitted = collect();
     let now = 0;
     const intervals = Array.from({ length: 133 }, (_, index) => (index % 2 ? 960 : 1040));
     for (const interval of intervals) {
@@ -270,10 +243,7 @@ describe('SensorFusionService', () => {
   });
 
   it('drops an overlapping unmatched interval when both sensors expire together', () => {
-    const emitted: FusedIBISample[] = [];
-    sensorFusionService.setCallbacks({
-      onFusedIBI: (s) => emitted.push(s),
-    });
+    const emitted = collect();
 
     sensorFusionService.addPPGSample(makeSample(1000, 800, 0.8, 'ppg'));
     sensorFusionService.addSCGSample(makeSample(1201, 760, 0.7, 'scg'));
@@ -291,10 +261,7 @@ describe('SensorFusionService', () => {
   });
 
   it('does not overwrite an earlier same-sensor beat while waiting for a match', () => {
-    const emitted: FusedIBISample[] = [];
-    sensorFusionService.setCallbacks({
-      onFusedIBI: (sample) => emitted.push(sample),
-    });
+    const emitted = collect();
 
     sensorFusionService.addPPGSample(makeSample(1_000, 800, 0.8, 'ppg'));
     sensorFusionService.addPPGSample(makeSample(2_000, 790, 0.75, 'ppg'));
@@ -319,24 +286,19 @@ describe('SensorFusionService', () => {
   });
 
   it('keeps the closest candidate when multiple beats fall inside the pairing window', () => {
-    const emitted: FusedIBISample[] = [];
-    sensorFusionService.setCallbacks({ onFusedIBI: (sample) => emitted.push(sample) });
+    const emitted = collect();
 
     sensorFusionService.addPPGSample(makeSample(1_000, 800, 0.8, 'ppg'));
     sensorFusionService.addPPGSample(makeSample(1_100, 790, 0.75, 'ppg'));
-    sensorFusionService.addSCGSample(makeSample(1_010, 805, 0.7, 'scg'));
+    sensorFusionService.addSCGSample(makeSample(1_090, 805, 0.7, 'scg'));
 
     expect(emitted).toHaveLength(1);
-    expect(emitted[0]).toMatchObject({ source: 'fused', timestamp: 1_005, ppgInterval: 800 });
+    expect(emitted[0]).toMatchObject({ source: 'fused', timestamp: 1_095, ppgInterval: 790 });
   });
 
   it('increases confidence after consecutive matches', () => {
-    const emitted: FusedIBISample[] = [];
-    sensorFusionService.setCallbacks({
-      onFusedIBI: (s) => emitted.push(s),
-    });
+    const emitted = collect();
 
-    // Fire 5 matching beats
     for (let i = 0; i < 5; i++) {
       const t = 1000 + i * 900;
       sensorFusionService.addPPGSample(makeSample(t, 800, 0.8, 'ppg'));
@@ -344,6 +306,7 @@ describe('SensorFusionService', () => {
     }
 
     expect(emitted).toHaveLength(5);
+    expect(emitted.slice(0, 4).map((beat) => beat.confidence)).toEqual([0.8, 0.8, 0.8, 0.8]);
     // After 5 consecutive matches the 1.2 multiplier should apply
     // (0.8+0.8)/2 * 1.2 = 0.96
     expect(emitted[4].confidence).toBeCloseTo(0.96, 5);
@@ -353,8 +316,7 @@ describe('SensorFusionService', () => {
     'waits through the learned %ims sensor offset before falling back',
     (learnedOffset) => {
       const service = createSensorFusionService();
-      const emitted: FusedIBISample[] = [];
-      service.setCallbacks({ onFusedIBI: (sample) => emitted.push(sample) });
+      const emitted = collect(service);
 
       for (let index = 0; index < 3; index++) {
         const scgTimestamp = 1_000 + index * 1_000;
@@ -384,19 +346,14 @@ describe('SensorFusionService', () => {
   );
 
   it('resets consecutive matches on disagreement', () => {
-    const emitted: FusedIBISample[] = [];
-    sensorFusionService.setCallbacks({
-      onFusedIBI: (s) => emitted.push(s),
-    });
+    const emitted = collect();
 
-    // Build up 5 consecutive matches
     for (let i = 0; i < 5; i++) {
       const t = 1000 + i * 900;
       sensorFusionService.addPPGSample(makeSample(t, 800, 0.8, 'ppg'));
       sensorFusionService.addSCGSample(makeSample(t + 30, 805, 0.8, 'scg'));
     }
 
-    // Now a disagreeing beat
     sensorFusionService.addPPGSample(makeSample(5500, 800, 0.9, 'ppg'));
     sensorFusionService.addSCGSample(makeSample(5540, 850, 0.5, 'scg'));
 
@@ -411,10 +368,7 @@ describe('SensorFusionService', () => {
   });
 
   it('handles PPG-only and SCG-only gracefully', () => {
-    const emitted: FusedIBISample[] = [];
-    sensorFusionService.setCallbacks({
-      onFusedIBI: (s) => emitted.push(s),
-    });
+    const emitted = collect();
 
     sensorFusionService.addPPGSample(makeSample(1000, 800, 0.8, 'ppg'));
     vi.advanceTimersByTime(161);
@@ -425,6 +379,27 @@ describe('SensorFusionService', () => {
     expect(emitted).toHaveLength(2);
     expect(emitted[0].source).toBe('ppg');
     expect(emitted[1].source).toBe('scg');
+  });
+
+  it('keeps the timeline-consistent interval after a single-sensor fallback beat at 80 BPM', () => {
+    const service = createSensorFusionService();
+    const emitted = collect(service);
+
+    // Beat 1: both agree at 750 ms (80 BPM)
+    service.addPPGSample(makeSample(1_000, 750, 0.85, 'ppg'));
+    service.addSCGSample(makeSample(1_000, 750, 0.7, 'scg'));
+
+    // Beat 2: PPG misses; SCG falls back after timeout
+    service.addSCGSample(makeSample(1_750, 750, 0.7, 'scg'));
+    vi.advanceTimersByTime(161);
+
+    // Beat 3: PPG spans the missed beat (1500 ms) with higher quality, SCG reports 750 ms
+    service.addPPGSample(makeSample(2_500, 1_500, 0.85, 'ppg'));
+    service.addSCGSample(makeSample(2_500, 750, 0.7, 'scg'));
+
+    expect(emitted).toHaveLength(3);
+    expect(emitted[1]).toMatchObject({ source: 'scg', timestamp: 1_750, interval: 750 });
+    expect(emitted[2]).toMatchObject({ source: 'fused', timestamp: 2_500, interval: 750 });
   });
 
   it('reports the better sensor, and drops to zero once both lose the signal', () => {
@@ -447,16 +422,13 @@ describe('SensorFusionService', () => {
   });
 
   it('reset clears all state', () => {
-    const emitted: FusedIBISample[] = [];
-    sensorFusionService.setCallbacks({
-      onFusedIBI: (s) => emitted.push(s),
-    });
+    const emitted = collect();
 
     sensorFusionService.addPPGSample(makeSample(1000, 800, 0.8, 'ppg'));
-    // Reset before the SCG sample or timeout
+    expect(vi.getTimerCount()).toBe(1);
     sensorFusionService.reset();
 
-    // Advance timers — no timeout should fire
+    expect(vi.getTimerCount()).toBe(0);
     vi.advanceTimersByTime(200);
     expect(emitted).toHaveLength(0);
 
@@ -465,10 +437,7 @@ describe('SensorFusionService', () => {
 
   it('fuzzes paired sensor samples and keeps fused output bounded', () => {
     const rng = createRng(0x51a7e);
-    const emitted: FusedIBISample[] = [];
-    sensorFusionService.setCallbacks({
-      onFusedIBI: (s) => emitted.push(s),
-    });
+    const emitted = collect();
 
     for (let i = 0; i < 60; i++) {
       const baseTimestamp = 10_000 + i * 1_000;

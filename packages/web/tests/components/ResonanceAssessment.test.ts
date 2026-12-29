@@ -3,7 +3,6 @@ import { advanceGuide } from '../timing';
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import ResonanceAssessment, {
   buildAssessmentTrials,
-  RESONANCE_TRIAL_DURATION_SECONDS,
 } from '../../src/components/ResonanceAssessment.vue';
 import {
   ASSESSMENT_TRIALS,
@@ -19,8 +18,6 @@ import { ttsService } from '../../src/services/ttsService';
 import { scgService } from '../../src/services/scgService';
 import { ppgService, type PPGCallbacks } from '../../src/services/ppgService';
 import type { IBISample } from '@breath-in-flow/shared';
-
-enableAutoUnmount(afterEach);
 
 const { saveAssessment, getAssessments, requestSensorPermissions, getPermissionDeniedMessage } =
   vi.hoisted(() => ({
@@ -39,7 +36,6 @@ vi.mock('../../src/composables/useAppLifecycle', () => ({
     onActive: () => void | Promise<void>;
   }) => {
     lastLifecycleOptions = options;
-    return { dispose: vi.fn().mockResolvedValue(undefined) };
   },
 }));
 
@@ -83,14 +79,11 @@ vi.mock('../../src/services/scgService', () => ({
 
 vi.mock('../../src/services/sensorFusion', () => ({
   sensorFusionService: {
-    start: vi.fn(),
-    stop: vi.fn(),
     reset: vi.fn(),
     setCallbacks: vi.fn(),
     addPPGSample: vi.fn(),
     addSCGSample: vi.fn(),
     setSourceQuality: vi.fn(),
-    getQuality: vi.fn(() => 0),
   },
 }));
 
@@ -162,13 +155,17 @@ const timeLeft = (wrapper: Assessment) => wrapper.get('[data-testid="time-left"]
 const openTrialDetails = (wrapper: Assessment, index: number) =>
   trialCards(wrapper)[index].get('[data-testid="trial-details-toggle"]').trigger('click');
 
-// Several tests advance hundreds of virtual seconds (warmup + full trials) against the
-// production 100ms breathing-timer interval, which re-renders Vue on every tick. That is
-// thousands of scheduler flushes per test: on an idle machine the heaviest case runs ~2.8s,
-// so under CPU contention it intermittently exceeds vitest's default 5000ms real-time test
-// timeout (the pre-existing "sensor-timing" flake). This raises only the real-wall-clock
-// budget for this suite; no assertion is loosened, no timer behavior is changed, and no
-// retries are added.
+function deferPermission() {
+  let resolve!: (permissions: { camera: 'granted'; motion: 'granted' }) => void;
+  requestSensorPermissions.mockReturnValueOnce(
+    new Promise((done) => {
+      resolve = done;
+    })
+  );
+  return () => resolve({ camera: 'granted', motion: 'granted' });
+}
+
+// The longest trials include hundreds of simulated seconds with real Vue flushes between them.
 describe('ResonanceAssessment', () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -186,6 +183,7 @@ describe('ResonanceAssessment', () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
+  enableAutoUnmount(afterEach);
 
   it('restores guidance, cues camera-trial breathing, and stops the voice on unmount', async () => {
     ttsService.setEnabled(false);
@@ -252,15 +250,13 @@ describe('ResonanceAssessment', () => {
   });
 
   it('builds every configured trial to last at least two minutes', () => {
-    const trials = buildAssessmentTrials(ASSESSMENT_TRIALS, RESONANCE_TRIAL_DURATION_SECONDS);
+    const trials = buildAssessmentTrials(ASSESSMENT_TRIALS);
 
     expect(trials).toHaveLength(ASSESSMENT_TRIALS.length);
     for (const trial of trials) {
       const cycleSeconds = trial.inhaleTime + trial.exhaleTime;
-      expect(trial.repetitions).toBe(Math.ceil(RESONANCE_TRIAL_DURATION_SECONDS / cycleSeconds));
-      expect(trial.repetitions * cycleSeconds).toBeGreaterThanOrEqual(
-        RESONANCE_TRIAL_DURATION_SECONDS
-      );
+      expect(trial.repetitions * cycleSeconds).toBeGreaterThanOrEqual(120);
+      expect((trial.repetitions - 1) * cycleSeconds).toBeLessThan(120);
     }
   });
 
@@ -294,17 +290,19 @@ describe('ResonanceAssessment', () => {
     expect(wrapper.text()).toContain('Start assessment');
   });
 
-  it('focuses and politely announces each replaced assessment phase heading', async () => {
+  it.each([
+    ['WARMUP', 'Warm-up'],
+    ['SCORING', 'Rate your trials'],
+    ['RESULT', 'Your chosen rate'],
+  ] as const)('focuses and politely announces the %s heading', async (phase, title) => {
     const wrapper = mount(ResonanceAssessment, { attachTo: document.body });
-
-    await showPhase(wrapper, 'SCORING');
+    await showPhase(wrapper, phase);
     await wrapper.vm.$nextTick();
 
     const heading = phaseHeading(wrapper);
-    expect(heading.text()).toBe('Rate your trials');
+    expect(heading.text()).toBe(title);
     expect(heading.attributes('aria-live')).toBe('polite');
     expect(document.activeElement).toBe(heading.element);
-    wrapper.unmount();
   });
 
   it('paces the warm-up at the chosen rate and for the chosen time', async () => {
@@ -336,42 +334,17 @@ describe('ResonanceAssessment', () => {
     expect(wrapper.find('[data-testid="breathing-visualizer"]').exists()).toBe(true);
   });
 
-  it('requests motion permission from the Start gesture before entering warmup', async () => {
-    let resolvePermission!: (permissions: { camera: 'granted'; motion: 'granted' }) => void;
-    requestSensorPermissions.mockReturnValueOnce(
-      new Promise((resolve) => {
-        resolvePermission = resolve;
-      })
-    );
-    const wrapper = mount(ResonanceAssessment);
-    await chooseSensor(wrapper, 'accelerometer');
-
-    await wrapper.find('[data-testid="start-btn"]').trigger('click');
-
-    expect(requestSensorPermissions).toHaveBeenCalledWith('accelerometer');
-    expect(wrapper.text()).toContain('Start assessment');
-
-    resolvePermission({ camera: 'granted', motion: 'granted' });
-    await flushPromises();
-
-    expect(phaseHeading(wrapper).text()).toBe('Warm-up');
-  });
-
   it('invalidates pending permission after inactive then active and requires another Start', async () => {
-    let resolvePermission!: (permissions: { camera: 'granted'; motion: 'granted' }) => void;
-    requestSensorPermissions.mockReturnValueOnce(
-      new Promise((resolve) => {
-        resolvePermission = resolve;
-      })
-    );
+    const grant = deferPermission();
     const wrapper = mount(ResonanceAssessment);
 
     await wrapper.find('[data-testid="start-btn"]').trigger('click');
     expect(requestSensorPermissions).toHaveBeenCalledOnce();
 
     await lastLifecycleOptions?.onInactive();
+    expect(requestSensorPermissions.mock.calls[0][1].aborted).toBe(true);
     await lastLifecycleOptions?.onActive();
-    resolvePermission({ camera: 'granted', motion: 'granted' });
+    grant();
     await flushPromises();
 
     expect(wrapper.text()).toContain('Start assessment');
@@ -384,85 +357,70 @@ describe('ResonanceAssessment', () => {
     expect(phaseHeading(wrapper).text()).toBe('Warm-up');
   });
 
-  it('returns to setup with actionable permission guidance when motion is denied', async () => {
-    requestSensorPermissions.mockResolvedValueOnce({ camera: 'granted', motion: 'denied' });
-    getPermissionDeniedMessage.mockReturnValueOnce(
-      'Motion sensor permission denied. Please allow access in your browser settings and reload.'
-    );
-    const wrapper = mount(ResonanceAssessment);
-    await chooseSensor(wrapper, 'accelerometer');
-
-    await wrapper.find('[data-testid="start-btn"]').trigger('click');
-    await flushPromises();
-
-    expect(wrapper.text()).toContain('Start assessment');
-    expect(wrapper.text()).toContain('Motion sensor permission denied');
-    expect(wrapper.find('[data-testid="breathing-visualizer"]').exists()).toBe(false);
-  });
-
-  it.each(['camera', 'dual'] as const)(
+  it.each(['camera', 'dual', 'accelerometer'] as const)(
     'asks for %s permission from the Start tap',
     async (mode) => {
-      let resolvePermission!: (permissions: { camera: 'granted'; motion: 'granted' }) => void;
-      requestSensorPermissions.mockReturnValueOnce(
-        new Promise((resolve) => {
-          resolvePermission = resolve;
-        })
-      );
+      const grant = deferPermission();
       const wrapper = mount(ResonanceAssessment);
       await chooseSensor(wrapper, mode);
 
-      await wrapper.find('[data-testid="start-btn"]').trigger('click');
-
-      expect(requestSensorPermissions).toHaveBeenCalledWith(mode);
+      const started = wrapper.get('[data-testid="start-btn"]').trigger('click');
+      expect(requestSensorPermissions).toHaveBeenCalledWith(mode, expect.any(AbortSignal));
+      await started;
       const options = wrapper.get('[data-testid="sensor-selection"]').findAll('button');
+      expect(options).toHaveLength(4);
+      expect(wrapper.findAll('select')).toHaveLength(2);
       expect(options.every((option) => option.element.disabled)).toBe(true);
       expect(wrapper.findAll('select').every((select) => select.element.disabled)).toBe(true);
       expect(wrapper.text()).toContain('Start assessment');
       expect(wrapper.find('[data-testid="breathing-visualizer"]').exists()).toBe(false);
 
-      resolvePermission({ camera: 'granted', motion: 'granted' });
+      grant();
       await flushPromises();
       expect(phaseHeading(wrapper).text()).toBe('Warm-up');
     }
   );
 
-  it.each(['camera', 'dual'] as const)('explains a denied %s permission in setup', async (mode) => {
-    requestSensorPermissions.mockResolvedValueOnce({ camera: 'denied', motion: 'granted' });
-    getPermissionDeniedMessage.mockReturnValueOnce(
-      'Camera permission denied. Please allow access in your browser settings and reload.'
-    );
-    const wrapper = mount(ResonanceAssessment);
-    await chooseSensor(wrapper, mode);
-
-    await wrapper.find('[data-testid="start-btn"]').trigger('click');
-    await flushPromises();
-
-    expect(wrapper.text()).toContain('Start assessment');
-    expect(wrapper.text()).toContain('Camera permission denied');
-    expect(wrapper.text()).not.toContain(TRIAL_GOES_ON);
-    expect(wrapper.find('[data-testid="breathing-visualizer"]').exists()).toBe(false);
-    expect(ppgService.start).not.toHaveBeenCalled();
-  });
-
-  it('shows cancel confirmation during active phases', async () => {
-    const wrapper = mount(ResonanceAssessment);
-    await wrapper.find('[data-testid="start-btn"]').trigger('click');
-    await wrapper.find('[data-testid="cancel-btn"]').trigger('click');
-    expect(wrapper.text()).toContain('End the assessment?');
-  });
+  it.each(['camera', 'dual', 'accelerometer'] as const)(
+    'explains a denied %s permission in setup',
+    async (mode) => {
+      const motion = mode === 'accelerometer';
+      requestSensorPermissions.mockResolvedValueOnce(
+        motion ? { camera: 'granted', motion: 'denied' } : { camera: 'denied', motion: 'granted' }
+      );
+      const message = motion ? 'Motion sensor permission denied.' : 'Camera permission denied.';
+      getPermissionDeniedMessage.mockReturnValueOnce(message);
+      const wrapper = mount(ResonanceAssessment);
+      await chooseSensor(wrapper, mode);
+      await wrapper.get('[data-testid="start-btn"]').trigger('click');
+      await flushPromises();
+      expect(wrapper.text()).toContain('Start assessment');
+      expect(wrapper.text()).toContain(message);
+      expect(wrapper.text()).not.toContain(TRIAL_GOES_ON);
+      expect(wrapper.find('[data-testid="breathing-visualizer"]').exists()).toBe(false);
+      expect(ppgService.start).not.toHaveBeenCalled();
+      expect(scgService.start).not.toHaveBeenCalled();
+    }
+  );
 
   it('pauses and resumes an active warmup', async () => {
-    const wrapper = mount(ResonanceAssessment);
+    const wrapper = mount(ResonanceAssessment, { props: { soundEnabled: true } });
     await wrapper.find('[data-testid="start-btn"]').trigger('click');
 
     const pauseButton = buttonNamed(wrapper, 'Pause');
     await pauseButton!.trigger('click');
     expect(wrapper.text()).toContain('Resume');
+    expect(soundService.setEnabled).toHaveBeenLastCalledWith(false);
+    const paused = timeLeft(wrapper).text();
+    await advanceGuide(3000);
+    expect(timeLeft(wrapper).text()).toBe(paused);
 
     const resumeButton = buttonNamed(wrapper, 'Resume');
     await resumeButton!.trigger('click');
     expect(wrapper.text()).toContain('Pause');
+    expect(soundService.setEnabled).toHaveBeenLastCalledWith(true);
+    await advanceGuide(3000);
+    expect(timeLeft(wrapper).text()).not.toBe(paused);
   });
 
   it('cleans up and emits cancel when active cancellation is confirmed', async () => {
@@ -470,7 +428,9 @@ describe('ResonanceAssessment', () => {
     await wrapper.find('[data-testid="start-btn"]').trigger('click');
     await wrapper.find('[data-testid="cancel-btn"]').trigger('click');
 
+    expect(wrapper.text()).toContain('End the assessment?');
     await buttonNamed(wrapper, 'End assessment').trigger('click');
+    expect(soundService.setEnabled).toHaveBeenLastCalledWith(false);
 
     expect(wrapper.emitted('cancel')).toBeTruthy();
     expect(wrapper.text()).not.toContain('End the assessment?');
@@ -490,6 +450,7 @@ describe('ResonanceAssessment', () => {
     await wrapper.vm.$nextTick();
 
     expect(ppgService.stop).toHaveBeenCalledOnce();
+    expect(soundService.setEnabled).toHaveBeenLastCalledWith(false);
     expect(saveAssessment).not.toHaveBeenCalled();
     expect(wrapper.text()).toContain('Start assessment');
     expect(wrapper.text()).toContain('interrupted');
@@ -507,6 +468,7 @@ describe('ResonanceAssessment', () => {
     await advanceGuide(100);
 
     expect(ppgService.stop).toHaveBeenCalledOnce();
+    expect(soundService.setEnabled).toHaveBeenLastCalledWith(false);
     expect(saveAssessment).not.toHaveBeenCalled();
     expect(wrapper.text()).toContain('Start assessment');
     expect(wrapper.text()).toContain('interrupted');
@@ -530,11 +492,33 @@ describe('ResonanceAssessment', () => {
     finishSensorStart({ ok: true });
     await flushPromises();
 
-    expect(ppgService.stop).toHaveBeenCalledTimes(2);
+    expect(ppgService.stop).toHaveBeenCalledOnce();
     expect(wrapper.text()).toContain('Start assessment');
     expect(wrapper.text()).toContain(
       'Assessment interrupted when the app became inactive. Return to setup and restart when ready.'
     );
+    expect(wrapper.text()).not.toContain(TRIAL_GOES_ON);
+  });
+
+  it('ignores the outcome of an older interrupted startup after a replacement trial starts', async () => {
+    let settle!: (result: { ok: true }) => void;
+    vi.mocked(ppgService.start).mockReturnValueOnce(
+      new Promise((resolve) => {
+        settle = resolve;
+      })
+    );
+    const wrapper = mount(ResonanceAssessment);
+    const state = stateOf(wrapper);
+    const first = state.startTrial(0);
+    await lastLifecycleOptions?.onInactive();
+    await lastLifecycleOptions?.onActive();
+    await state.startTrial(0);
+    settle({ ok: true });
+    await first;
+    await flushPromises();
+    expect(ppgService.stop).toHaveBeenCalledOnce();
+    expect(state.phase).toBe('TRIAL_BREATHING');
+    expect(wrapper.text()).toContain('Keep your fingertip over the rear camera');
     expect(wrapper.text()).not.toContain(TRIAL_GOES_ON);
   });
 
@@ -690,7 +674,9 @@ describe('ResonanceAssessment', () => {
 
       expect(wrapper.text()).toContain('Rate comfort for all 5 trials to continue');
 
+      expect(trialCards(wrapper)).toHaveLength(5);
       for (const card of trialCards(wrapper)) {
+        expect(calculate.attributes('disabled')).toBeDefined();
         await card
           .findAll('button')
           .find((button) => button.text() === '5')!
@@ -755,8 +741,8 @@ describe('ResonanceAssessment', () => {
     expect(state.phase).toBe('TRIAL_REST');
     expect(wrapper.text()).toContain('That trial did not produce enough clean beats');
 
-    // The next trial tries the sensor again.
-    await state.startTrial(2);
+    await advanceGuide(120_000);
+    expect(state.phase).toBe('TRIAL_BREATHING');
     await flushPromises();
     expect(ppgService.start).toHaveBeenCalledTimes(2);
     expect(wrapper.text()).toContain('Keep your fingertip over the rear camera');
@@ -837,8 +823,8 @@ describe('ResonanceAssessment', () => {
       }
       await flushPromises();
 
-      expect(elapsedSeconds).toBeGreaterThan(120);
-      expect(elapsedSeconds).toBeLessThanOrEqual(132);
+      expect(elapsedSeconds).toBe(131);
+      expect(state.phase).toBe('TRIAL_REST');
       expect(ppgService.stop).toHaveBeenCalledOnce();
       const analysis = state.trialAnalyses[trialIndex];
       expect(analysis).not.toBeNull();
@@ -985,7 +971,6 @@ describe('ResonanceAssessment', () => {
   });
 
   describe('Result phase', () => {
-    // The routine an earlier assessment made, linked to it.
     function addEarlierRoutine(name = 'My Resonance Frequency — 5 breaths/min') {
       const routine = useStorage().createConfig({ ...DEFAULT_BREATHING_CONFIG, name });
       getAssessments.mockResolvedValue([
@@ -1234,6 +1219,37 @@ describe('ResonanceAssessment', () => {
       expect(wrapper.emitted('complete')).toEqual([[]]);
     });
 
+    it('persists a reverted result before allowing dismissal during an outstanding write', async () => {
+      const { wrapper } = await rateTrialsAndShowResult();
+      await flushPromises();
+      const loaded = saveAssessment.mock.calls[0][0];
+      expect(loaded.selectedRate).toBe(4.5);
+      await buttonNamed(wrapper, 'Edit ratings').trigger('click');
+      const ratings = () => trialCards(wrapper)[1].findAll('[data-testid="comfort-rating"] button');
+      await ratings()[4].trigger('click');
+      let finish!: () => void;
+      saveAssessment.mockReturnValueOnce(
+        new Promise<void>((done) => {
+          finish = done;
+        })
+      );
+      await buttonNamed(wrapper, 'See your result').trigger('click');
+      expect(saveAssessment.mock.calls[1][0].selectedRate).toBe(6);
+      await buttonNamed(wrapper, 'Edit ratings').trigger('click');
+      await ratings()[0].trigger('click');
+      await buttonNamed(wrapper, 'See your result').trigger('click');
+      await wrapper.get('[data-testid="cancel-btn"]').trigger('click');
+      expect(wrapper.emitted('complete')).toBeUndefined();
+      finish();
+      await flushPromises();
+      expect(saveAssessment.mock.calls.map(([r]) => r.selectedRate)).toEqual([4.5, 6, 4.5]);
+      expect(saveAssessment.mock.calls[2][0]).toMatchObject({
+        id: loaded.id,
+        completedAt: loaded.completedAt,
+      });
+      expect(wrapper.emitted('complete')).toEqual([[]]);
+    });
+
     it('asks before dropping a new choice that could not be saved, and keeps the saved result', async () => {
       const { wrapper } = await rateTrialsAndShowResult();
       await flushPromises();
@@ -1310,17 +1326,21 @@ describe('ResonanceAssessment', () => {
     });
 
     it('leaves without asking when only the routine failed, because the assessment is saved', async () => {
-      vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      const setItemSpy = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
         throw new Error('Storage full');
       });
-      const { wrapper, save } = await rateTrialsAndShowResult();
-      await save.trigger('click');
-      await flushPromises();
-      expect(wrapper.get('[role="alert"]').text()).toContain('Your assessment was saved');
+      try {
+        const { wrapper, save } = await rateTrialsAndShowResult();
+        await save.trigger('click');
+        await flushPromises();
+        expect(wrapper.get('[role="alert"]').text()).toContain('Your assessment was saved');
 
-      await buttonNamed(wrapper, 'Done').trigger('click');
-      expect(wrapper.find('[data-testid="cancel-assessment-dialog"]').exists()).toBe(false);
-      expect(wrapper.emitted('complete')).toEqual([[]]);
+        await buttonNamed(wrapper, 'Done').trigger('click');
+        expect(wrapper.find('[data-testid="cancel-assessment-dialog"]').exists()).toBe(false);
+        expect(wrapper.emitted('complete')).toEqual([[]]);
+      } finally {
+        setItemSpy.mockRestore();
+      }
     });
 
     it('does not create a routine when authoritative assessment persistence fails', async () => {
@@ -1331,11 +1351,10 @@ describe('ResonanceAssessment', () => {
           rejectAssessment = reject;
         })
       );
-      const wrapper = mount(ResonanceAssessment);
-      await showPhase(wrapper, 'RESULT');
-
-      await buttonNamed(wrapper, 'Save as routine').trigger('click');
-
+      const { wrapper, save } = await rateTrialsAndShowResult();
+      await flushPromises();
+      saveAssessment.mockRejectedValueOnce(new Error('IndexedDB unavailable'));
+      await save.trigger('click');
       expect(localStorage.getItem(CONFIGS_STORAGE_KEY)).toBeNull();
       expect(wrapper.emitted('complete')).toBeUndefined();
 
@@ -1344,5 +1363,80 @@ describe('ResonanceAssessment', () => {
       expect(wrapper.text()).toContain('could not be saved');
       expect(localStorage.getItem(CONFIGS_STORAGE_KEY)).toBeNull();
     });
+
+    it('serializes rate changes and routine saves against the initial background result save', async () => {
+      let resolveInitial!: () => void;
+      saveAssessment
+        .mockReturnValueOnce(new Promise<void>((resolve) => (resolveInitial = resolve)))
+        .mockResolvedValue(undefined);
+      const { wrapper, save } = await rateTrialsAndShowResult();
+      expect(saveAssessment).toHaveBeenCalledTimes(1);
+
+      // Change the chosen rate and immediately click Save as routine while write #1 is in flight.
+      const rateButtons = wrapper.findAll('[aria-label="Practice rate"] button');
+      await rateButtons[1].trigger('click');
+      const saveClick = save.trigger('click');
+      await Promise.resolve();
+      // Must wait for the initial save instead of overlapping IndexedDB transactions.
+      expect(saveAssessment).toHaveBeenCalledTimes(1);
+
+      resolveInitial();
+      await saveClick;
+      await flushPromises();
+
+      const writes = saveAssessment.mock.calls.map(([record]) => record);
+      expect(writes.map((record) => record.selectedRate)).toEqual([4.5, 6, 6]);
+      expect(writes[2]).toMatchObject({ createdPresetId: expect.any(String) });
+      expect(new Set(writes.map((record) => record.id)).size).toBe(1);
+      expect(useStorage().getConfig(writes[2].createdPresetId)?.name).toContain('6 breaths/min');
+      expect(wrapper.emitted('complete')).toHaveLength(1);
+    });
+  });
+
+  it('resets trial progress and reveals the interruption notice on INTRO after backgrounding', async () => {
+    const scrollIntoView = vi
+      .spyOn(Element.prototype, 'scrollIntoView')
+      .mockImplementation(() => {});
+    const wrapper = mount(ResonanceAssessment, { attachTo: document.body });
+    const state = stateOf(wrapper);
+    await state.startTrial(2);
+    await flushPromises();
+
+    await lastLifecycleOptions?.onInactive();
+    await flushPromises();
+    await wrapper.vm.$nextTick();
+
+    expect(state.phase).toBe('INTRO');
+    expect(scrollIntoView).toHaveBeenCalled();
+    expect(document.activeElement).toBe(phaseHeading(wrapper).element);
+
+    // Restarting must begin warm-up with zero completed trial bars.
+    await lastLifecycleOptions?.onActive();
+    await wrapper.get('[data-testid="start-btn"]').trigger('click');
+    await flushPromises();
+    expect(state.phase).toBe('WARMUP');
+    expect(wrapper.findAll('ol li.bg-sage')).toHaveLength(0);
+    wrapper.unmount();
+  });
+
+  it('shows Waiting for a pulse during sensor startup and chest guidance when dual degrades to SCG', async () => {
+    let resolvePpg!: (outcome: { ok: false; reason: 'unavailable'; message: string }) => void;
+    vi.mocked(ppgService.start).mockReturnValueOnce(
+      new Promise((resolve) => (resolvePpg = resolve))
+    );
+    vi.mocked(scgService.start).mockResolvedValueOnce({ ok: true });
+    const wrapper = mount(ResonanceAssessment);
+    await chooseSensor(wrapper, 'dual');
+    const trialPromise = stateOf(wrapper).startTrial(0);
+    await wrapper.vm.$nextTick();
+
+    expect(wrapper.text()).toContain('Waiting for a pulse');
+    expect(wrapper.text()).not.toContain('Letting the signal settle');
+
+    resolvePpg({ ok: false, reason: 'unavailable', message: 'No camera' });
+    await trialPromise;
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Keep the phone flat on your chest');
   });
 }, 30_000);

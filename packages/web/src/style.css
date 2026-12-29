@@ -69,11 +69,10 @@ html {
 
 body {
   padding-bottom: var(--keyboard);
-  @apply text-white min-h-screen antialiased;
+  @apply min-h-screen antialiased;
   font-family: 'Avenir Next', 'Helvetica Neue', system-ui, sans-serif;
   background: var(--surface-page);
   color: var(--text-primary);
-  background-attachment: fixed;
   /* Keeps the last line of a paragraph from holding a single word. */
   text-wrap: pretty;
 }
@@ -114,39 +113,32 @@ button {
   padding-right: max(var(--gutter-x, 0px), var(--safe-area-inset-right));
 }
 
-/* Keep ambient decoration still so the breathing guide owns motion. */
-.animated-bg {
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background: var(--surface-page);
+/* Mobile WebKit reserves space on both axes for a custom scrollbar, even when
+   the page only scrolls vertically. Leave touch devices their overlay bars. */
+@media (hover: hover) and (pointer: fine) {
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--surface-inset);
+    border-radius: 999px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--line-strong);
+    border-radius: 999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--text-muted);
+  }
 }
 
-/* Custom scrollbar */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-::-webkit-scrollbar-track {
-  background: var(--surface-inset);
-  border-radius: 999px;
-}
-
-::-webkit-scrollbar-thumb {
-  background: var(--line-strong);
-  border-radius: 999px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: var(--text-muted);
-}
-
-/* Breathing circle animations */
+/* Breathing circle */
 .breathing-circle {
-  @apply rounded-full transition-all duration-300 ease-out;
-  will-change: transform, box-shadow;
+  @apply rounded-full;
 }
 
 /* One slider for every platform, because each draws its own. `--filled` is the part before the thumb. */
@@ -338,14 +330,18 @@ button:disabled {
 }
 
 /* App navigation */
+.app-header {
+  background: var(--surface-page);
+}
 .app-brand {
   font-size: 1.05rem;
-  font-weight: 550;
-  letter-spacing: -0.035em;
+  font-weight: 650;
+  letter-spacing: -0.045em;
 }
 .desktop-nav {
   background: rgba(229, 220, 197, 0.025);
-  border: 1px solid var(--line-subtle);
+  border: 0;
+  gap: 0.5rem;
 }
 .nav-link {
   font-size: 0.875rem;
@@ -370,9 +366,9 @@ button:disabled {
 }
 .mobile-nav [aria-current='page']::before {
   position: absolute;
-  top: 0;
+  top: -4px;
   width: 1.75rem;
-  height: 2px;
+  height: 3px;
   border-radius: 999px;
   background: var(--accent-sage);
   content: '';
@@ -384,9 +380,6 @@ button:disabled {
 /* An on-screen keyboard needs the room. On an iPhone it covers the tab bar anyway. */
 html[data-keyboard] .mobile-nav {
   display: none;
-}
-.muted-copy {
-  color: var(--text-muted);
 }
 .page-heading {
   display: flex;
@@ -409,10 +402,6 @@ html[data-keyboard] .mobile-nav {
 
 /* Practice */
 .practice-start {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.65rem;
   padding: 0.85rem 1.5rem;
 }
 
@@ -495,11 +484,22 @@ html[data-keyboard] .mobile-nav {
   font-size: 0.8rem;
   line-height: 1.5;
 }
+/* Move whole phases to a second line rather than squeezing fractional timings together. */
+.pattern-summary-compact .pattern-phases {
+  flex-wrap: wrap;
+  row-gap: 0.75rem;
+}
 .pattern-summary-compact .pattern-phases > div {
-  padding: 0 0.8rem;
+  flex: 1 0 auto;
+  max-width: 100%;
+  padding-inline: 0.65rem;
+  overflow-wrap: anywhere;
 }
 .pattern-summary-compact .pattern-phases > div:first-child {
   padding-left: 0;
+}
+.pattern-summary-compact .pattern-phases > div:last-child {
+  padding-right: 0;
 }
 .pattern-summary-compact .pattern-phases dd {
   font-size: 1.35rem;
@@ -653,7 +653,7 @@ html[data-keyboard] .mobile-nav {
   flex-wrap: wrap;
   gap: 0.5rem;
   justify-content: center;
-  margin: 0.75rem -0.5rem 0;
+  margin-top: 0.75rem;
 }
 .pinned-routines button {
   display: inline-flex;
@@ -912,7 +912,6 @@ html[data-keyboard] .mobile-nav {
     transition-duration: 0.01ms !important;
   }
 
-  .animated-bg::before,
   .animate-scale-in {
     animation: none !important;
     transform: none !important;

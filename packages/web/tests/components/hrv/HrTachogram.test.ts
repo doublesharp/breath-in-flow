@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount } from '@vue/test-utils';
+import './canvas';
 import HrTachogram from '@/components/hrv/HrTachogram.vue';
 
 describe('HrTachogram', () => {
@@ -24,18 +25,24 @@ describe('HrTachogram', () => {
   const beats = (count: number, quality = 0.9) =>
     Array.from({ length: count }, (_, i) => ({ time: 100 + i, hr: 60 + (i % 3), quality }));
 
-  it('scales to the visible window so one early outlier cannot flatten the rest', () => {
+  it('ignores a weak outlier just before the first visible segment', () => {
     const wrapper = mount(HrTachogram, {
-      props: { hrData: [{ time: 2, hr: 150, quality: 0.2 }, ...beats(30)], duration: 20 },
+      props: {
+        hrData: [
+          { time: 67, hr: 150, quality: 0.2 },
+          ...beats(62).map((p) => ({ ...p, time: p.time - 32 })),
+        ],
+        duration: 60,
+      },
     });
+    expect(wrapper.text()).not.toContain('weak');
     const fillText = vi.mocked(wrapper.get('canvas').element.getContext('2d')!.fillText);
-    fillText.mockClear();
     drawFrame();
 
     const bpmLabels = fillText.mock.calls.map(([text]) => Number(text)).filter(Number.isFinite);
     expect(bpmLabels).toContain(60);
     expect(Math.max(...bpmLabels)).toBeLessThan(75);
-    expect(wrapper.get('[data-testid="current-pulse"]').text()).toBe('62 BPM');
+    expect(wrapper.get('[data-testid="current-pulse"]').text()).toBe('61 BPM');
   });
 
   it('skips old points when drawing a long recording', async () => {
@@ -48,11 +55,25 @@ describe('HrTachogram', () => {
       },
     });
     const wrapper = mount(HrTachogram, { props: { hrData: points, duration: 60 } });
+    const ctx = wrapper.get('canvas').element.getContext('2d')!;
     drawFrame();
+    expect(vi.mocked(ctx.lineTo).mock.calls.at(-2)?.[0]).toBeCloseTo(386 - 346 / 60);
     seen.mockClear();
     await wrapper.setProps({ duration: 30 });
     drawFrame();
+    expect(vi.mocked(ctx.lineTo).mock.calls.at(-2)?.[0]).toBeCloseTo(386 - 346 / 30);
     expect(seen).not.toHaveBeenCalled();
+  });
+
+  it('clips a crossing segment at the window edge and keeps its quality', () => {
+    const wrapper = mount(HrTachogram, {
+      props: { hrData: [{ time: 98, hr: 80, quality: 0.2 }, ...beats(2)], duration: 2 },
+    });
+    const ctx = wrapper.get('canvas').element.getContext('2d')!;
+    drawFrame();
+    expect(wrapper.text()).toContain('weak');
+    expect(vi.mocked(ctx.moveTo).mock.calls.at(-2)).toEqual([40, expect.closeTo(53.5)]);
+    expect(ctx.setLineDash).toHaveBeenCalledWith([0.5, 5]);
   });
 
   it('dots the line where the signal was weak and explains why', async () => {
@@ -60,7 +81,6 @@ describe('HrTachogram', () => {
     const ctx = wrapper.get('canvas').element.getContext('2d')!;
     const dashes = () =>
       vi.mocked(ctx.setLineDash).mock.calls.filter(([dash]) => [...dash].length > 0);
-    vi.mocked(ctx.setLineDash).mockClear();
     drawFrame();
     expect(dashes()).toHaveLength(0);
     expect(wrapper.text()).not.toContain('weak');
@@ -80,5 +100,7 @@ describe('HrTachogram', () => {
     await wrapper.setProps({ hrData: beats(2) });
     await wrapper.setProps({ hrData: beats(3) });
     expect(frames.size).toBe(1);
+    drawFrame();
+    expect(frames.size).toBe(0);
   });
 });

@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { assertUniqueRecordIds, validateStoredArray } from '../../src/utils/storedRecordValidation';
+import {
+  assertUniqueRecordIds,
+  restoreDateFields,
+  validateStoredArray,
+} from '../../src/utils/storedRecordValidation';
 
 type StoredRecord = { id: string; createdAt: Date; enabled: boolean };
 
@@ -38,13 +42,18 @@ describe('validateStoredArray', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const records = validateStoredArray({
       key: 'records',
-      value: JSON.stringify([{ id: '' }, { id: 'first' }, { id: 'first' }, { id: 'last' }]),
+      value: JSON.stringify([
+        { id: '' },
+        { id: 'first', enabled: false },
+        { id: 'first', enabled: true },
+        { id: 'last' },
+      ]),
       schema: RecordSchema,
       normalize: (record) => ({ ...(record as object), createdAt: new Date('2026-01-01') }),
       getId: (record) => record.id,
     });
 
-    expect(records.map((record) => record.id)).toEqual(['first', 'last']);
+    expect(records).toMatchObject([{ id: 'first', enabled: false }, { id: 'last' }]);
     expect(warn).toHaveBeenCalledWith('Skipped 2 invalid records from records');
   });
 
@@ -62,23 +71,16 @@ describe('validateStoredArray', () => {
   });
 
   it('uses identity normalization by default', () => {
-    const record = { id: 'current', createdAt: new Date('2026-07-20T00:00:00.000Z') };
+    const record = { id: 'current', createdAt: '2026-07-20T00:00:00.000Z', enabled: false };
+    const safeParse = vi.fn((value: unknown) => ({ success: true as const, data: value }));
+    const records = validateStoredArray({
+      key: 'records',
+      value: JSON.stringify([record]),
+      schema: { safeParse },
+    });
 
-    expect(
-      validateStoredArray({
-        key: 'records',
-        value: JSON.stringify([{ id: record.id, createdAt: record.createdAt.toISOString() }]),
-        schema: {
-          safeParse(value) {
-            const parsed = value as { id: string; createdAt: string };
-            return {
-              success: true as const,
-              data: { ...record, id: parsed.id, enabled: true },
-            };
-          },
-        },
-      })
-    ).toEqual([{ ...record, enabled: true }]);
+    expect(safeParse).toHaveBeenCalledWith(record);
+    expect(records).toEqual([record]);
   });
 
   it('keeps valid siblings in source order and normalizes legacy defaults before validation', () => {
@@ -90,13 +92,7 @@ describe('validateStoredArray', () => {
         { id: 'last', createdAt: '2026-07-21T00:00:00.000Z', enabled: false },
       ]),
       schema: RecordSchema,
-      normalize: (value) => {
-        const record = value as Record<string, unknown>;
-        return {
-          ...record,
-          createdAt: new Date(record.createdAt as string),
-        };
-      },
+      normalize: restoreDateFields,
     });
 
     expect(records).toEqual([
@@ -118,10 +114,7 @@ describe('validateStoredArray', () => {
         { id: 'valid', createdAt: '2026-07-20T00:00:00.000Z' },
       ]),
       schema: RecordSchema,
-      normalize: (value) => ({
-        ...(value as Record<string, unknown>),
-        createdAt: new Date((value as { createdAt: string }).createdAt),
-      }),
+      normalize: restoreDateFields,
     });
 
     expect(records).toHaveLength(1);

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.2
+
+- Repeating a routine keeps the hold length you saved, including fractions of a second. Stopping just after a breath or hold ends now counts the completed work.
+- If a session cannot be saved, you can retry or leave the completion screen. A failed start keeps your check-in ready to submit again.
+- Backup and restore stop if the app cannot read your saved data. While a restore or erase is in progress, other windows cannot save over it.
+- The Journal keeps pending saves and deletions from running after you dismiss a confirmation. Changes from another window no longer switch the routine being saved.
+- Pulse checks recover more reliably when a camera or motion sensor is interrupted. The guide and charts handle interrupted readings and gaps more consistently.
+
 ## 0.3.1
 
 - On Android, the tabs and Practice settings buttons stay clear of the system navigation buttons, including when you turn your phone sideways.

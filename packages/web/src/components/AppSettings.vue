@@ -12,7 +12,7 @@
             type="button"
             data-testid="export-backup"
             class="btn-primary"
-            :disabled="exporting || erasing"
+            :disabled="backupBusy || confirmOpen || eraseOpen"
             @click="startExport"
           >
             Export backup
@@ -24,7 +24,7 @@
               type="file"
               accept="application/json,.json"
               class="sr-only"
-              :disabled="erasing || readingBackup"
+              :disabled="backupBusy || confirmOpen || eraseOpen"
               @change="handleFileChange"
             />
           </label>
@@ -140,6 +140,9 @@
         <p v-if="feedbackStatus" data-testid="feedback-status" role="status" class="mt-2 text-sm text-secondary">
           {{ feedbackStatus }}
         </p>
+        <button v-if="emailDraft" type="button" class="settings-link mt-2" @click="copyFeedback">
+          Copy feedback details
+        </button>
       </section>
 
       <section aria-labelledby="erase-title">
@@ -151,7 +154,7 @@
           type="button"
           data-testid="erase-all-data"
           class="btn-danger"
-          :disabled="erasing || exporting || readingBackup || confirmOpen"
+          :disabled="backupBusy || confirmOpen"
           @click="openErase"
         >
           Erase all local data
@@ -257,6 +260,7 @@ import ReminderSettings from './ReminderSettings.vue';
 import SwitchRow from './SwitchRow.vue';
 import { useBackupExport } from '@/composables/useBackupExport';
 import { useBackupReminder, clearBackupReminder } from '@/composables/useBackupReminder';
+import { withDataReplacement } from '@/services/dataReplacement';
 import { cancelReminders } from '@/services/reminders';
 import FlowIcon from './FlowIcon.vue';
 import { computed, ref, shallowRef } from 'vue';
@@ -265,25 +269,26 @@ import { AppConfig, type UserGoal } from '@breath-in-flow/shared';
 import { clearUpdateSettings, downloadsUrl, selfDistributed, useReleaseUpdates } from '@/composables/useReleaseUpdates';
 import { usePreferences } from '@/composables/usePreferences';
 import { useHrvStorage } from '@/composables/useHrvStorage';
-import { restartOtherWindows, useStorage } from '@/composables/useStorage';
+import { useStorage } from '@/composables/useStorage';
 import { useModalIsolation } from '@/composables/useModalIsolation';
+import { restoreLightSystemBars } from '@/composables/useSurfaceTone';
 import { createDefaultBackupService } from '@/services/appBackupService';
 import { BackupRestoreError, type ParsedBackup } from '@/services/backupService';
-import { sendSupportMessage } from '@/services/supportService';
+import { clearCachedBackups, sendSupportMessage } from '@/services/supportService';
 import { goals } from '@/constants/goals';
 
 const { selectedGoal, setGoal, replacePreferences } = usePreferences();
 const { enabled, setEnabled, checking, check, error: updateError, available, latest } = useReleaseUpdates();
 const privacyPolicyUrl = `${import.meta.env.BASE_URL}privacy.html`;
 
-function openPrivacyPolicy(event: MouseEvent) {
+async function openPrivacyPolicy(event: MouseEvent) {
   // The bundled WebViews cannot open their local asset URLs in an external tab.
   if (!Capacitor.isNativePlatform() && window.location.protocol !== 'file:') return;
   event.preventDefault();
+  if (Capacitor.isNativePlatform()) await restoreLightSystemBars();
   window.location.assign(privacyPolicyUrl);
 }
 
-// Built once; wiring is lazy, so no storage/native work happens until an action runs.
 const { reminderEnabled, reminderError, setReminder, lastExport } = useBackupReminder();
 const { exporting, exportStatus, exportBackup } = useBackupExport();
 const backupService = createDefaultBackupService();
@@ -298,7 +303,6 @@ function chooseGoal(event: Event) {
   if (!isSaved) select.value = selectedGoal.value ?? '';
 }
 
-// --- Restore ---
 // Shallow, because a backup can hold thousands of readings.
 const pendingRestore = shallowRef<ParsedBackup | null>(null);
 const readingBackup = ref(false);
@@ -345,11 +349,13 @@ function restoreErrorMessage(error: unknown): string {
 
 // Each message is about the last thing you did, so starting something new clears the other one.
 function startExport() {
+  if (backupBusy.value || confirmOpen.value || eraseOpen.value) return;
   restoreStatus.value = null;
   void exportBackup();
 }
 
 async function handleFileChange(event: Event) {
+  if (backupBusy.value || confirmOpen.value || eraseOpen.value) return;
   exportStatus.value = null;
   restoreStatus.value = null;
   pendingRestore.value = null;
@@ -371,7 +377,7 @@ async function handleFileChange(event: Event) {
 
 async function confirmRestore() {
   const parsed = pendingRestore.value;
-  if (!parsed) return;
+  if (!parsed || backupBusy.value) return;
   restoring.value = true;
   restoreStatus.value = null;
   try {
@@ -392,6 +398,7 @@ function cancelRestore() {
 
 const eraseOpen = ref(false);
 const erasing = ref(false);
+const backupBusy = computed(() => exporting.value || readingBackup.value || restoring.value || erasing.value);
 const eraseStatus = ref<{ ok: boolean; text: string } | null>(null);
 const eraseDialogRef = ref<HTMLElement | null>(null);
 const cancelEraseRef = ref<HTMLButtonElement | null>(null);
@@ -411,45 +418,66 @@ function cancelErase() {
 }
 
 async function confirmErase() {
-  if (erasing.value) return;
+  if (backupBusy.value) return;
   erasing.value = true;
+  const storage = useStorage();
+  const clearPractice = () => storage.clearPracticeData({ bumpResetVersion: false });
   const steps: Array<() => unknown> = [
     () => cancelReminders(),
     () => clearBackupReminder(),
+    () => clearCachedBackups(),
     () => useHrvStorage().clearHrvData(),
-    () => useStorage().clearPracticeData(),
+    clearPractice,
     () => clearUpdateSettings(),
     () => replacePreferences(null),
   ];
   try {
     // A slow or failed notification request must not delay clearing the journal.
-    const results = await Promise.allSettled(steps.map(async (step) => step()));
-    restartOtherWindows();
+    const results = await withDataReplacement(
+      () => Promise.allSettled(steps.map(async (step) => step())),
+      clearPractice
+    );
     eraseStatus.value = results.some((result) => result.status === 'rejected')
       ? { ok: false, text: 'Some local data could not be erased. Please try again.' }
       : { ok: true, text: 'All local data was erased.' };
+  } catch {
+    eraseStatus.value = { ok: false, text: 'Some local data could not be erased. Please try again.' };
   } finally {
+    // Remount active tabs only after IndexedDB and localStorage erasures have settled.
+    storage.practiceResetVersion.value += 1;
     erasing.value = false;
     eraseOpen.value = false;
   }
 }
 
-// --- Feedback ---
 const sendingFeedback = ref(false);
 const feedbackStatus = ref<string | null>(null);
 
+const emailDraft = ref('');
+
+async function copyFeedback() {
+  try {
+    await navigator.clipboard.writeText(emailDraft.value);
+    feedbackStatus.value = FEEDBACK_LABELS.clipboard;
+    emailDraft.value = '';
+  } catch {
+    feedbackStatus.value = 'Could not copy the details. Check your clipboard permissions and try again.';
+  }
+}
+
 const FEEDBACK_LABELS: Record<string, string> = {
   share: 'Opened the share sheet.',
-  email: 'Opened your email app.',
+  email: 'If your email app didn’t open, copy the details below and email hello@breathinflow.app.',
   clipboard: 'Copied the details to your clipboard. Paste them into a message.',
 };
 
 async function handleFeedback() {
   sendingFeedback.value = true;
   feedbackStatus.value = null;
+  emailDraft.value = '';
   try {
-    const { method } = await sendSupportMessage();
-    // The user dismissing the share sheet is a quiet no-op — no status to show.
+    const { method, message } = await sendSupportMessage();
+    if (method === 'email') emailDraft.value = message;
     if (method === 'cancel') return;
     feedbackStatus.value = FEEDBACK_LABELS[method] ?? 'Feedback ready to send.';
   } catch {

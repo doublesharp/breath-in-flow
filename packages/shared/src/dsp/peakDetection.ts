@@ -1,14 +1,11 @@
-/**
- * Peak detection algorithms for physiological signals.
- * Supports both batch and streaming (real-time) modes.
- */
+import { median } from './statistics.js';
 
 export interface PeakDetectionOptions {
   minPeakDistance: number; // Minimum samples between peaks (refractory period)
-  thresholdFactor?: number; // Threshold as fraction of signal range (default 0.5)
-  adaptiveWindow?: number; // Window size for adaptive threshold (default 10)
+  thresholdFactor?: number; // Standard deviations above the mean (default 0.5)
+  adaptiveWindow?: number; // Positive integer count of samples for adaptive threshold (default 10)
   minProminence?: number; // Fraction of batch range or streaming adaptive-window range (default 0)
-  adaptiveRefractory?: boolean; // Adapt refractory period based on recent IBIs (default false)
+  adaptiveRefractory?: boolean; // Streaming only, adapt to recent IBIs (default false)
 }
 
 export interface DetectedPeak {
@@ -17,36 +14,40 @@ export interface DetectedPeak {
   timestamp?: number;
 }
 
-/**
- * Compute adaptive threshold (mean + thresholdFactor * std dev) over signal[start..endInclusive]
- * without allocating intermediate slice or squared-difference arrays.
- */
+function windowSize(adaptiveWindow = 10): number {
+  if (!Number.isSafeInteger(adaptiveWindow) || adaptiveWindow < 1) {
+    throw new RangeError('Adaptive window must be a positive integer');
+  }
+  return adaptiveWindow;
+}
+
+// Both modes use the samples up to and including the candidate. In a ring
+// buffer, logical indices are relative to the oldest sample.
 function windowThreshold(
-  signal: number[],
+  signal: ArrayLike<number>,
   start: number,
   endInclusive: number,
-  thresholdFactor: number
+  thresholdFactor: number,
+  head = 0
 ): number {
   const count = endInclusive - start + 1;
   let sum = 0;
   for (let i = start; i <= endInclusive; i++) {
-    sum += signal[i];
+    const slot = head + i;
+    sum += signal[slot >= signal.length ? slot - signal.length : slot];
   }
   const avg = sum / count;
 
   let sqDiffSum = 0;
   for (let i = start; i <= endInclusive; i++) {
-    const diff = signal[i] - avg;
+    const slot = head + i;
+    const diff = signal[slot >= signal.length ? slot - signal.length : slot] - avg;
     sqDiffSum += diff * diff;
   }
   return avg + thresholdFactor * Math.sqrt(sqDiffSum / count);
 }
 
-/**
- * Compute the running range (max - min) of an array.
- */
 function signalRange(signal: number[]): number {
-  if (signal.length === 0) return 0;
   let min = signal[0];
   let max = signal[0];
   for (let i = 1; i < signal.length; i++) {
@@ -54,17 +55,6 @@ function signalRange(signal: number[]): number {
     if (signal[i] > max) max = signal[i];
   }
   return max - min;
-}
-
-/**
- * Find the minimum value in signal[start..end] (inclusive).
- */
-function minInRange(signal: number[], start: number, end: number): number {
-  let minVal = signal[start];
-  for (let i = start + 1; i <= end; i++) {
-    if (signal[i] < minVal) minVal = signal[i];
-  }
-  return minVal;
 }
 
 /**
@@ -99,19 +89,17 @@ function prominenceMinima(signal: number[], direction: 1 | -1): number[] {
 export function detectPeaks(signal: number[], options: PeakDetectionOptions): DetectedPeak[] {
   const { minPeakDistance } = options;
   const thresholdFactor = options.thresholdFactor ?? 0.5;
-  const adaptiveWindow = options.adaptiveWindow ?? 10;
+  const adaptiveWindow = windowSize(options.adaptiveWindow);
   const minProminenceFraction = options.minProminence ?? 0;
 
-  if (signal.length < 3) return [];
+  if (signal.length < 3 || Number.isNaN(minProminenceFraction)) return [];
 
   const candidatePeaks: DetectedPeak[] = [];
 
   for (let i = 1; i < signal.length - 1; i++) {
     const val = signal[i];
-    // Local maximum
     if (val > signal[i - 1] && val > signal[i + 1]) {
-      // Above adaptive threshold
-      const windowStart = Math.max(0, Math.min(i, i - adaptiveWindow + 1));
+      const windowStart = Math.max(0, i - adaptiveWindow + 1);
       if (val > windowThreshold(signal, windowStart, i, thresholdFactor)) {
         candidatePeaks.push({ index: i, amplitude: val });
       }
@@ -130,34 +118,16 @@ export function detectPeaks(signal: number[], options: PeakDetectionOptions): De
   for (const peak of candidatePeaks) {
     const peakIdx = peak.index;
     if (peakIdx - lastPeakIndex < minPeakDistance) continue;
-    if (minProminenceFraction <= 0) {
-      peaks.push(peak);
-      lastPeakIndex = peakIdx;
-      continue;
+    if (minProminenceFraction > 0) {
+      const referenceValley = Math.max(leftMinima[peakIdx], rightMinima[peakIdx]);
+      if (!(peak.amplitude - referenceValley >= minProminenceAbs)) continue;
     }
-
-    // Prominence = peak height minus the higher of the two surrounding valleys
-    const referenceValley = Math.max(leftMinima[peakIdx], rightMinima[peakIdx]);
-    const prominence = peak.amplitude - referenceValley;
-
-    if (prominence >= minProminenceAbs) {
-      peaks.push(peak);
-      // Only accepted peaks start the refractory period.
-      lastPeakIndex = peakIdx;
-    }
+    // Only accepted peaks start the refractory period.
+    peaks.push(peak);
+    lastPeakIndex = peakIdx;
   }
 
   return peaks;
-}
-
-/**
- * Compute the median of an array (returns 0 for empty arrays).
- */
-function median(arr: number[]): number {
-  if (arr.length === 0) return 0;
-  const sorted = [...arr].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
 }
 
 /**
@@ -166,19 +136,19 @@ function median(arr: number[]): number {
  * one of them adds about 24 ms of false variation to RMSSD.
  */
 function crestTime(
-  values: number[],
-  times: (number | undefined)[],
-  index: number
+  prevValue: number,
+  sampleValue: number,
+  nextValue: number,
+  before: number | undefined,
+  sample: number | undefined,
+  after: number | undefined
 ): number | undefined {
-  const before = times[index - 1];
-  const sample = times[index];
-  const after = times[index + 1];
   if (before === undefined || sample === undefined || after === undefined) return sample;
   if (!(before < sample && sample < after)) return sample;
 
   // The slope is `rise` halfway before the sample and `-fall` halfway after it.
-  const rise = (values[index] - values[index - 1]) / (sample - before);
-  const fall = (values[index] - values[index + 1]) / (after - sample);
+  const rise = (sampleValue - prevValue) / (sample - before);
+  const fall = (sampleValue - nextValue) / (after - sample);
   if (!(rise > 0 && fall > 0 && Number.isFinite(rise + fall))) return sample;
   return (before + sample) / 2 + ((after - before) / 2) * (rise / (rise + fall));
 }
@@ -189,12 +159,14 @@ function crestTime(
  */
 export class StreamingPeakDetector {
   private options: Required<PeakDetectionOptions>;
-  private buffer: number[] = [];
-  private timestamps: (number | undefined)[] = [];
+  private readonly capacity: number;
+  private buffer: Float64Array;
+  private timestamps: (number | undefined)[];
+  private head = 0;
+  private count = 0;
   private lastPeakIndex = -Infinity;
   private sampleIndex = 0;
 
-  // For adaptive refractory period
   private recentIntervals: number[] = [];
   private currentRefractoryPeriod: number;
 
@@ -202,83 +174,93 @@ export class StreamingPeakDetector {
     this.options = {
       minPeakDistance: options.minPeakDistance,
       thresholdFactor: options.thresholdFactor ?? 0.5,
-      adaptiveWindow: options.adaptiveWindow ?? 10,
+      adaptiveWindow: windowSize(options.adaptiveWindow),
       minProminence: options.minProminence ?? 0,
       adaptiveRefractory: options.adaptiveRefractory ?? false,
     };
+    this.capacity = Math.max(3, this.options.adaptiveWindow + 1);
+    this.buffer = new Float64Array(this.capacity);
+    this.timestamps = new Array<number | undefined>(this.capacity);
     this.currentRefractoryPeriod = options.minPeakDistance;
+  }
+
+  private valueAt(logicalIndex: number): number {
+    const slot = this.head + logicalIndex;
+    return this.buffer[slot >= this.capacity ? slot - this.capacity : slot];
+  }
+
+  private timeAt(logicalIndex: number): number | undefined {
+    const slot = this.head + logicalIndex;
+    return this.timestamps[slot >= this.capacity ? slot - this.capacity : slot];
   }
 
   /**
    * Add a new sample. Returns a DetectedPeak if the previous sample is identified as a peak.
    */
   addSample(value: number, timestamp?: number): DetectedPeak | null {
-    this.buffer.push(value);
-    this.timestamps.push(timestamp);
     const currentIndex = this.sampleIndex++;
-    // Keep the candidate's adaptive window and its confirming next sample.
-    // Trim before any early return so flat/noisy streams also stay bounded.
-    const retainedLength = Math.max(3, this.options.adaptiveWindow + 1);
-    if (this.buffer.length > retainedLength) {
-      this.buffer.shift();
-      this.timestamps.shift();
-    }
-
-    // Need at least 3 samples: prev-prev, prev, current to determine if prev was a peak
-    if (this.buffer.length < 3) {
+    if (!Number.isFinite(value) || (timestamp !== undefined && !Number.isFinite(timestamp))) {
+      // A missing sample breaks the signal, but still occupies its global index.
+      this.clearWindow();
       return null;
     }
+    // Keep the candidate's adaptive window and its confirming next sample.
+    // Overwrite oldest slot in-place so flat/noisy streams stay O(1) and bounded.
+    if (this.count < this.capacity) {
+      this.buffer[this.count] = value;
+      this.timestamps[this.count] = timestamp;
+      this.count++;
+    } else {
+      this.buffer[this.head] = value;
+      this.timestamps[this.head] = timestamp;
+      this.head++;
+      if (this.head === this.capacity) this.head = 0;
+    }
+    if (this.count < 3) return null;
 
-    // The candidate is the second-to-last sample (one before the current)
-    const candidateBufferIdx = this.buffer.length - 2;
-    const candidateValue = this.buffer[candidateBufferIdx];
-    const prevValue = this.buffer[candidateBufferIdx - 1];
-    const nextValue = this.buffer[candidateBufferIdx + 1]; // = current value
+    const candidateBufferIdx = this.count - 2;
+    const candidateValue = this.valueAt(candidateBufferIdx);
+    const prevValue = this.valueAt(candidateBufferIdx - 1);
+    const nextValue = value;
 
-    // Local maximum check
     if (candidateValue <= prevValue || candidateValue <= nextValue) {
       return null;
     }
 
-    // The global sample index for the candidate
     const candidateGlobalIndex = currentIndex - 1;
 
-    // Determine effective refractory period
-    const effectiveRefractory = this.options.adaptiveRefractory
-      ? this.currentRefractoryPeriod
-      : this.options.minPeakDistance;
+    if (candidateGlobalIndex - this.lastPeakIndex < this.currentRefractoryPeriod) return null;
 
-    // Refractory period check before O(window) threshold computation
-    if (candidateGlobalIndex - this.lastPeakIndex < effectiveRefractory) {
-      return null;
-    }
-
-    // Compute adaptive threshold from the window ending at the candidate
-    const windowSize = this.options.adaptiveWindow;
-    const windowStart = Math.max(
-      0,
-      Math.min(candidateBufferIdx, candidateBufferIdx - windowSize + 1)
-    );
+    // The confirming sample must not contribute to the candidate's threshold.
+    const windowStart = Math.max(0, candidateBufferIdx - this.options.adaptiveWindow + 1);
     const threshold = windowThreshold(
       this.buffer,
       windowStart,
       candidateBufferIdx,
-      this.options.thresholdFactor
+      this.options.thresholdFactor,
+      this.head
     );
 
-    if (candidateValue <= threshold) {
-      return null;
-    }
+    if (!(candidateValue > threshold)) return null;
 
-    // Prominence check
     if (this.options.minProminence > 0) {
       // Old amplitude excursions must age out of the prominence reference.
-      const range = signalRange(this.buffer);
-      const minProminenceAbs = this.options.minProminence * range;
+      let minVal = this.valueAt(0);
+      let maxVal = minVal;
+      for (let i = 1; i < this.count; i++) {
+        const v = this.valueAt(i);
+        if (v < minVal) minVal = v;
+        if (v > maxVal) maxVal = v;
+      }
+      const minProminenceAbs = this.options.minProminence * (maxVal - minVal);
 
-      const bufferStartIndex = currentIndex - this.buffer.length + 1;
+      const bufferStartIndex = currentIndex - this.count + 1;
       const valleyStart = Math.max(0, this.lastPeakIndex - bufferStartIndex + 1);
-      const nearestValley = minInRange(this.buffer, valleyStart, this.buffer.length - 1);
+      let nearestValley = this.valueAt(valleyStart);
+      for (let i = valleyStart + 1; i < this.count; i++) {
+        const v = this.valueAt(i);
+        if (v < nearestValley) nearestValley = v;
+      }
       const prominence = candidateValue - nearestValley;
 
       if (prominence < minProminenceAbs) {
@@ -286,7 +268,6 @@ export class StreamingPeakDetector {
       }
     }
 
-    // Update adaptive refractory period based on last 5 intervals
     if (this.options.adaptiveRefractory && this.lastPeakIndex !== -Infinity) {
       const interval = candidateGlobalIndex - this.lastPeakIndex;
       this.recentIntervals.push(interval);
@@ -308,16 +289,27 @@ export class StreamingPeakDetector {
     return {
       index: candidateGlobalIndex,
       amplitude: candidateValue,
-      timestamp: crestTime(this.buffer, this.timestamps, candidateBufferIdx),
+      timestamp: crestTime(
+        prevValue,
+        candidateValue,
+        nextValue,
+        this.timeAt(candidateBufferIdx - 1),
+        this.timeAt(candidateBufferIdx),
+        this.timeAt(candidateBufferIdx + 1)
+      ),
     };
   }
 
   reset(): void {
-    this.buffer = [];
-    this.timestamps = [];
-    this.lastPeakIndex = -Infinity;
     this.sampleIndex = 0;
-    this.recentIntervals = [];
+    this.clearWindow();
+  }
+
+  private clearWindow(): void {
+    this.head = 0;
+    this.count = 0;
+    this.lastPeakIndex = -Infinity;
+    this.recentIntervals.length = 0;
     this.currentRefractoryPeriod = this.options.minPeakDistance;
   }
 }

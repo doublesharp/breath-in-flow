@@ -1,6 +1,8 @@
-import { mount } from '@vue/test-utils';
-import { describe, it, expect } from 'vitest';
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+import { afterEach, describe, it, expect } from 'vitest';
 import GoalOnboarding from '@/components/GoalOnboarding.vue';
+
+enableAutoUnmount(afterEach);
 
 describe('GoalOnboarding', () => {
   it('renders a labelled dialog with exactly four named goal choices when open', () => {
@@ -29,34 +31,54 @@ describe('GoalOnboarding', () => {
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
   });
 
-  it('emits the chosen goal only after a selection is made', async () => {
+  it('discards a dismissed selection and restores the initial hint when reopened', async () => {
     const wrapper = mount(GoalOnboarding, { props: { open: true } });
-
-    // No selection yet: saving must not emit a goal.
-    await wrapper.get('[data-testid="save-goal"]').trigger('click');
-    expect(wrapper.emitted('select')).toBeUndefined();
-
+    const save = () => wrapper.get('[data-testid="save-goal"]');
+    expect(save().attributes('aria-describedby')).toBe('goal-selection-hint');
     await wrapper.get('[data-testid="goal-relax"]').setValue();
     expect(wrapper.find('#goal-selection-hint').exists()).toBe(false);
-    await wrapper.get('[data-testid="save-goal"]').trigger('click');
-
-    expect(wrapper.emitted('select')).toEqual([['RELAX']]);
+    expect(save().attributes('disabled')).toBeUndefined();
+    expect(save().attributes('aria-describedby')).toBeUndefined();
+    expect(wrapper.emitted('select')).toBeUndefined();
+    await wrapper.setProps({ open: false });
+    await wrapper.setProps({ open: true });
+    expect(wrapper.find('input:checked').exists()).toBe(false);
+    expect(save().attributes('disabled')).toBeDefined();
+    expect(wrapper.get('#goal-selection-hint').text()).toBe('Select a goal to continue');
   });
 
-  it('reaches every supported goal through its labelled control', async () => {
-    const cases: Array<[string, string]> = [
-      ['goal-relax', 'RELAX'],
-      ['goal-diaphragm', 'TRAIN_DIAPHRAGM'],
-      ['goal-consistency', 'BUILD_CONSISTENCY'],
-      ['goal-pulse', 'EXPLORE_PULSE_VARIABILITY'],
-    ];
+  it.each([
+    ['Relax and unwind', 'RELAX'],
+    ['Train my diaphragm', 'TRAIN_DIAPHRAGM'],
+    ['Build a consistent habit', 'BUILD_CONSISTENCY'],
+    ['Explore pulse variability', 'EXPLORE_PULSE_VARIABILITY'],
+  ])('selects %s through its label', async (name, goal) => {
+    const wrapper = mount(GoalOnboarding, { attachTo: document.body, props: { open: true } });
+    const label = wrapper.findAll('label').find((item) => item.text().startsWith(name))!;
+    await label.trigger('click');
+    expect(label.get('input[type="radio"]').element).toHaveProperty('checked', true);
+    await wrapper.get('[data-testid="save-goal"]').trigger('click');
+    expect(wrapper.emitted('select')).toEqual([[goal]]);
+  });
 
-    for (const [testId, goal] of cases) {
-      const wrapper = mount(GoalOnboarding, { props: { open: true } });
-      await wrapper.get(`[data-testid="${testId}"]`).setValue();
-      await wrapper.get('[data-testid="save-goal"]').trigger('click');
-      expect(wrapper.emitted('select')).toEqual([[goal]]);
-      wrapper.unmount();
-    }
+  it('wraps from the heading and treats the chosen radio as the single group tab stop', async () => {
+    const wrapper = mount(GoalOnboarding, { attachTo: document.body, props: { open: true } });
+    await flushPromises();
+    const tab = (shiftKey = false) => {
+      const event = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, cancelable: true });
+      document.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    };
+    expect(document.activeElement).toBe(wrapper.get('h2').element);
+    tab(true);
+    expect(document.activeElement).toBe(wrapper.get('input').element);
+    const selected = wrapper.get('[data-testid="goal-consistency"]');
+    await selected.setValue();
+    const save = wrapper.get<HTMLButtonElement>('[data-testid="save-goal"]').element;
+    save.focus();
+    tab();
+    expect(document.activeElement).toBe(selected.element);
+    tab(true);
+    expect(document.activeElement).toBe(save);
   });
 });

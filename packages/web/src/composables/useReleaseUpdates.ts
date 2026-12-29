@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue';
 import { Capacitor } from '@capacitor/core';
 import { AppConfig } from '@breath-in-flow/shared';
+import { assertDataWritable } from '@/services/dataReplacement';
 import { UPDATE_CACHE_KEY, UPDATE_SETTINGS_KEY } from '@/constants/storageKeys';
 
 // App Store and Google Play copies update through their store. Builds made for a
@@ -14,25 +15,27 @@ export const downloadsUrl = selfDistributed
 const releasesApi = 'https://api.github.com/repos/doublesharp/breath-in-flow/releases/latest';
 const day = 86_400_000;
 
-// Consent belongs to this installation. Restoring someone else's backup must
-// never opt this device into network requests.
-function load() {
+function readRecord(key: string): Record<string, unknown> | null {
   try {
-    const data = JSON.parse(localStorage.getItem(UPDATE_SETTINGS_KEY) || 'null');
-    if (data?.enabled === true) {
-      // Older installations kept the last check alongside consent.
-      const cache = JSON.parse(localStorage.getItem(UPDATE_CACHE_KEY) || 'null') ?? data;
-      return {
-        checked: Number.isFinite(cache.checked) ? Number(cache.checked) : 0,
-        attempted: Number.isFinite(cache.attempted) ? Number(cache.attempted) : 0,
-        latest: parseVersion(cache.latest),
-        dismissed: parseVersion(cache.dismissed),
-      };
-    }
+    const value = JSON.parse(localStorage.getItem(key) || 'null');
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
   } catch {
-    // Offline-only is the safe default for corrupt or unavailable storage.
+    return null;
   }
-  return null;
+}
+
+// Consent belongs to this installation. A damaged cache must not change it.
+function load() {
+  const data = readRecord(UPDATE_SETTINGS_KEY);
+  if (data?.enabled !== true) return null;
+  // Older installations kept the last check alongside consent.
+  const cache = readRecord(UPDATE_CACHE_KEY) ?? data;
+  return {
+    checked: Number.isFinite(cache.checked) ? Number(cache.checked) : 0,
+    attempted: Number.isFinite(cache.attempted) ? Number(cache.attempted) : 0,
+    latest: parseVersion(cache.latest),
+    dismissed: parseVersion(cache.dismissed),
+  };
 }
 
 function parseVersion(value: unknown): string {
@@ -99,6 +102,7 @@ function saveCache() {
     return false;
   }
   try {
+    assertDataWritable();
     localStorage.setItem(
       UPDATE_CACHE_KEY,
       JSON.stringify({ checked, attempted, latest: latest.value, dismissed: dismissed.value })
@@ -118,6 +122,7 @@ export function clearUpdateSettings() {
 function setEnabled(value: boolean) {
   error.value = '';
   try {
+    assertDataWritable();
     if (!value) clearUpdateSettings();
     else {
       localStorage.setItem(UPDATE_SETTINGS_KEY, JSON.stringify({ enabled: true }));
@@ -142,10 +147,15 @@ function reserveDailyCheck() {
 async function check(automatic = false) {
   if (!selfDistributed) return;
   if (automatic) {
-    const allowed = navigator.locks
-      ? await navigator.locks.request(UPDATE_CACHE_KEY, reserveDailyCheck)
-      : reserveDailyCheck();
-    if (!allowed || !enabled.value || !load()) return;
+    try {
+      const allowed = navigator.locks
+        ? await navigator.locks.request(UPDATE_CACHE_KEY, reserveDailyCheck)
+        : reserveDailyCheck();
+      if (!allowed || !enabled.value || !load()) return;
+    } catch {
+      // A denied lock skips this automatic check. Manual checks need no reservation.
+      return;
+    }
   }
   if (checking.value) return;
   checking.value = true;

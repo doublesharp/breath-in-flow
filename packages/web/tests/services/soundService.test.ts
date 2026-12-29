@@ -1,25 +1,28 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { soundService } from '../../src/services/soundService';
 
-class FakeOscillator {
-  public frequency = {
-    value: 0,
-    setValueAtTime: vi.fn(),
-    exponentialRampToValueAtTime: vi.fn(),
-    linearRampToValueAtTime: vi.fn(),
-  };
-  public type: string = 'sine';
+let soundService: typeof import('@/services/soundService').soundService;
+
+class FakeNode {
   public connects: unknown[] = [];
-  public started = false;
-  public stopped = false;
-  public stoppedAt: number | undefined;
-  public onended: (() => void) | null = null;
   public disconnect = vi.fn();
   constructor(public ctx: FakeAudioContext) {}
   connect(node: unknown) {
     this.connects.push(node);
     return node;
   }
+}
+
+class FakeOscillator extends FakeNode {
+  public frequency = {
+    value: 0,
+    setValueAtTime: vi.fn(),
+    exponentialRampToValueAtTime: vi.fn(),
+  };
+  public type = 'sine';
+  public started = false;
+  public stopped = false;
+  public stoppedAt: number | undefined;
+  public onended: (() => void) | null = null;
   start(_t?: number) {
     this.started = true;
     this.ctx._started.push(this);
@@ -31,8 +34,7 @@ class FakeOscillator {
   }
 }
 
-class FakeGain {
-  public disconnect = vi.fn();
+class FakeGain extends FakeNode {
   public gain = {
     value: 1,
     cancelScheduledValues: vi.fn(),
@@ -41,50 +43,25 @@ class FakeGain {
     linearRampToValueAtTime: vi.fn(),
     exponentialRampToValueAtTime: vi.fn(),
   };
-  public connects: unknown[] = [];
-  constructor(public ctx: FakeAudioContext) {}
-  connect(node: unknown) {
-    this.connects.push(node);
-    return node;
-  }
 }
 
-class FakeBufferSource {
+class FakeBufferSource extends FakeNode {
   public onended: (() => void) | null = null;
-  public disconnect = vi.fn();
   public buffer: AudioBuffer | null = null;
-  public connects: unknown[] = [];
   public started = false;
   public stopped = false;
-  constructor(public ctx: FakeAudioContext) {}
-  connect(node: unknown) {
-    this.connects.push(node);
-    return node;
-  }
-  start(_t?: number) {
+  start() {
     this.started = true;
   }
-  stop(_t?: number) {
+  stop() {
     this.stopped = true;
   }
 }
 
-class FakeFilter {
-  public disconnect = vi.fn();
-  public type: string = 'lowpass';
-  public frequency = {
-    setValueAtTime: vi.fn(),
-    exponentialRampToValueAtTime: vi.fn(),
-  };
-  public Q = {
-    setValueAtTime: vi.fn(),
-  };
-  public connects: unknown[] = [];
-  constructor(public ctx: FakeAudioContext) {}
-  connect(node: unknown) {
-    this.connects.push(node);
-    return node;
-  }
+class FakeFilter extends FakeNode {
+  public type = 'lowpass';
+  public frequency = { value: 0 };
+  public Q = { value: 0 };
 }
 
 class FakeAudioContext {
@@ -104,7 +81,7 @@ class FakeAudioContext {
   }> = [];
   public _started: FakeOscillator[] = [];
   public _stopped: FakeOscillator[] = [];
-  public resumed = false;
+  public _delays: Array<{ connect: ReturnType<typeof vi.fn>; delayTime: { value: number } }> = [];
 
   constructor() {
     FakeAudioContext.instances.push(this);
@@ -124,13 +101,11 @@ class FakeAudioContext {
 
   createBuffer(channels: number, length: number, sampleRate: number) {
     return {
-      getChannelData: () => new Float32Array(length),
+      getChannelData: (_channel: number) => new Float32Array(length),
       length,
       sampleRate,
       numberOfChannels: channels,
       duration: length / sampleRate,
-      copyFromChannel: vi.fn(),
-      copyToChannel: vi.fn(),
     } as AudioBuffer;
   }
 
@@ -151,60 +126,47 @@ class FakeAudioContext {
       connect: vi.fn(),
       disconnect: vi.fn(),
       curve: null,
-      oversample: 'none',
     };
     this._shapers.push(shaper);
     return shaper as unknown as WaveShaperNode;
   }
 
-  createDelay(time?: number) {
-    return {
-      connect: vi.fn(),
-      delayTime: {
-        setValueAtTime: vi.fn(),
-        exponentialRampToValueAtTime: vi.fn(),
-        linearRampToValueAtTime: vi.fn(),
-        value: time || 0,
-      },
-    } as unknown as DelayNode;
+  createDelay() {
+    const delay = { connect: vi.fn(), delayTime: { value: 0 } };
+    this._delays.push(delay);
+    return delay as unknown as DelayNode;
   }
 
-  createConvolver() {
-    return {
-      connect: vi.fn(),
-      buffer: null,
-    } as unknown as ConvolverNode;
-  }
-
-  createDynamicsCompressor() {
-    return {
-      connect: vi.fn(),
-      threshold: { value: -24 },
-      knee: { value: 30 },
-      ratio: { value: 12 },
-      reduction: { value: 0 },
-      attack: { value: 0.003 },
-      release: { value: 0.25 },
-    } as unknown as DynamicsCompressorNode;
-  }
-
-  resume() {
-    this.resumed = true;
+  resume = vi.fn(async () => {
     this.state = 'running';
-    return Promise.resolve();
-  }
+  });
+}
+
+function deferredResume(context: FakeAudioContext) {
+  let resume!: () => void;
+  context.resume.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        resume = () => {
+          context.state = 'running';
+          resolve();
+        };
+      })
+  );
+  return () => resume();
 }
 
 describe('soundService', () => {
-  beforeEach(() => {
-    // Reset globalThis AudioContext to our fake
-    (globalThis as unknown as Record<string, unknown>).AudioContext = FakeAudioContext;
-    // Clear instances
+  beforeEach(async () => {
+    vi.resetModules();
+    ({ soundService } = await import('@/services/soundService'));
+    vi.stubGlobal('AudioContext', FakeAudioContext);
     FakeAudioContext.instances = [];
-    // Reset singleton internal state
-    (soundService as unknown as { audioContext: null }).audioContext = null;
-    soundService.setEnabled(false);
-    soundService.setTheme('wood');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it.each(['rain', 'ocean', 'tones'] as const)(
@@ -216,6 +178,12 @@ describe('soundService', () => {
       const sources = [...ctx._oscillators, ...ctx._bufferSources];
       expect(sources.length).toBe(kind === 'tones' ? 3 : 2);
       expect(sources.every((source) => source.started && !source.stopped)).toBe(true);
+      const limit = { rain: 0.32, ocean: 0.55, tones: 0.045 }[kind];
+      expect(master.gain.setTargetAtTime).toHaveBeenCalledExactlyOnceWith(
+        0.6 * limit,
+        ctx.currentTime,
+        0.06
+      );
       music.setVolume(0);
       expect(master.gain.setTargetAtTime).toHaveBeenLastCalledWith(
         0,
@@ -226,23 +194,6 @@ describe('soundService', () => {
       expect(sources.every((source) => source.stopped)).toBe(true);
       ctx._oscillators[0].onended?.();
       expect(master.disconnect).toHaveBeenCalledOnce();
-    }
-  );
-
-  it.each(['water', 'wind', 'chimes'] as const)(
-    'routes %s through its soft saturation stage',
-    (theme) => {
-      soundService.setEnabled(true);
-      soundService.setTheme(theme);
-      soundService.playClick();
-      const ctx = FakeAudioContext.instances[0];
-      const shaper = ctx._shapers[0];
-      const envelope = ctx._gains[0];
-      expect(shaper.curve).toBeInstanceOf(Float32Array);
-      expect(envelope.connects).toHaveLength(1);
-      expect(envelope.connects[0]).toBe(shaper);
-      expect(shaper.connect).toHaveBeenCalledOnce();
-      expect(ctx._gains).toContain(shaper.connect.mock.calls[0][0]);
     }
   );
 
@@ -301,46 +252,41 @@ describe('soundService', () => {
     expect(createBuffer).toHaveBeenCalledOnce();
   });
 
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
-  });
+  it.each(['wood', 'water'] as const)(
+    'does not create a context for disabled %s beats',
+    (theme) => {
+      soundService.setTheme(theme);
+      soundService.playClick();
+      expect(FakeAudioContext.instances).toHaveLength(0);
+    }
+  );
 
-  it('does nothing when disabled', async () => {
-    soundService.setEnabled(false);
-    soundService.playClick();
-
-    expect(FakeAudioContext.instances.length).toBe(0);
-  });
-
-  it('creates nodes and starts/stops oscillators for click when enabled', async () => {
+  it('allows practice to continue without audio and retries after a constructor failure', () => {
+    vi.stubGlobal(
+      'AudioContext',
+      class {
+        constructor() {
+          throw new Error('Audio device unavailable');
+        }
+      }
+    );
+    expect(soundService.unlock()).toBeNull();
     soundService.setEnabled(true);
-
     soundService.playClick();
-
-    // One context should be created
-    expect(FakeAudioContext.instances.length).toBeGreaterThanOrEqual(1);
-    const ctx = FakeAudioContext.instances[0];
-
-    // One oscillator created for default theme
-    expect(ctx._oscillators.length).toBeGreaterThanOrEqual(1);
-
-    // Oscillator should have been started and stopped
-    expect(ctx._started.length).toBeGreaterThanOrEqual(1);
-    expect(ctx._stopped.length).toBeGreaterThanOrEqual(1);
-
-    // Gain and filter nodes should have been created for reverb
-    expect(ctx._gains.length).toBeGreaterThanOrEqual(2); // at least 1 for main + reverb nodes
-    expect(ctx._filters.length).toBeGreaterThanOrEqual(1); // for reverb lowpass
+    expect(soundService.startAmbience('rain', 40)).toBeUndefined();
+    soundService.playCompletionChime();
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+    soundService.playClick();
+    expect(FakeAudioContext.instances).toHaveLength(1);
+    expect(FakeAudioContext.instances[0]._started).toHaveLength(1);
   });
 
   it('gives the default beat a rounded onset and a low pure tone', () => {
-    soundService.setTheme('wood');
     soundService.setEnabled(true);
     soundService.playClick();
 
     const ctx = FakeAudioContext.instances[0];
-    const tone = ctx._oscillators[0];
+    const [tone] = ctx._started;
     expect(tone.type).toBe('sine');
     expect(tone.frequency.value).toBe(240);
 
@@ -382,35 +328,73 @@ describe('soundService', () => {
       soundService.playClick();
 
       const ctx = FakeAudioContext.instances[0];
-      const outputs = ctx._gains.filter((node) => node.connects.includes(ctx.destination));
-      expect(outputs).toHaveLength(2);
-      const [direct, reverb] = outputs;
-      expect(direct.gain.value).toBeGreaterThan(reverb.gain.value);
+      const [direct, reverb] = ctx._gains.filter((node) => node.connects.includes(ctx.destination));
+      expect(direct.gain.value).toBe(0.7);
+      expect(reverb.gain.value).toBe(0.35);
+      const [delay] = ctx._delays;
+      expect(direct.connects).toContain(delay);
+      expect(delay.delayTime.value).toBe(0.12);
+      expect(delay.connect).toHaveBeenCalledWith(reverb);
+      const [envelope] = ctx._gains;
+      const source = theme === 'wind' ? ctx._filters[0] : ctx._started[0];
+      expect(source.connects[0]).toBe(envelope);
+      if (theme === 'wood') {
+        expect(envelope.connects[0]).toBe(direct);
+      } else {
+        const [shaper] = ctx._shapers;
+        expect(shaper.curve).toBeInstanceOf(Float32Array);
+        expect(envelope.connects[0]).toBe(shaper);
+        expect(shaper.connect).toHaveBeenCalledExactlyOnceWith(direct);
+      }
     }
   );
 
-  it('cancels a pending click when sound is disabled and re-enabled', async () => {
+  it('switches between distinct clicks without resetting playback', () => {
     soundService.setEnabled(true);
-    const context = FakeAudioContext.instances[0];
-    context.state = 'suspended';
-    let resume!: () => void;
-    vi.spyOn(context, 'resume').mockImplementation(
-      () =>
-        new Promise<void>((resolve) => {
-          resume = resolve;
-        })
+    const [ctx] = FakeAudioContext.instances;
+    for (const theme of ['water', 'wind', 'subtle', 'chimes'] as const) {
+      soundService.setTheme(theme);
+      soundService.playClick();
+    }
+    expect(ctx._started).toHaveLength(4);
+    const [water, wind, subtle, chimes] = ctx._started;
+    expect(water.type).toBe('sine');
+    expect(water.frequency.setValueAtTime).toHaveBeenCalledWith(650, ctx.currentTime);
+    expect(water.frequency.exponentialRampToValueAtTime).toHaveBeenCalledWith(
+      552.5,
+      ctx.currentTime + 0.06
     );
-    soundService.playClick();
-    soundService.setEnabled(false);
-    context.state = 'running';
-    soundService.setEnabled(true);
-    resume();
-    await Promise.resolve();
-    expect(context._started).toHaveLength(0);
+    expect(wind.frequency.value).toBe(500);
+    expect(ctx._bufferSources).toHaveLength(1);
+    expect(ctx._bufferSources[0].started).toBe(true);
+    expect(ctx._bufferSources[0].connects[0]).toMatchObject({
+      type: 'bandpass',
+      frequency: { value: 1400 },
+    });
+    expect(subtle.frequency.value).toBe(660);
+    expect((subtle.connects[0] as FakeGain).connects[0]).toBe(ctx.destination);
+    expect(chimes.type).toBe('triangle');
+    expect(chimes.frequency.value).toBe(1200);
   });
 
+  it.each(['playClick', 'playPhaseCue'] as const)(
+    'cancels a pending %s when sound is disabled and re-enabled',
+    async (play) => {
+      soundService.setEnabled(true);
+      const context = FakeAudioContext.instances[0];
+      context.state = 'suspended';
+      const resume = deferredResume(context);
+      soundService[play]();
+      soundService.setEnabled(false);
+      context.state = 'running';
+      soundService.setEnabled(true);
+      resume();
+      await Promise.resolve();
+      expect(context._started).toHaveLength(0);
+    }
+  );
+
   it('does not create another persistent reverb graph for each beat', () => {
-    soundService.setTheme('wood');
     soundService.setEnabled(true);
     const context = FakeAudioContext.instances[0];
     const createDelay = vi.spyOn(context, 'createDelay');
@@ -424,8 +408,6 @@ describe('soundService', () => {
   });
 
   it('plays the full three-note completion chime even when click sounds are disabled', async () => {
-    soundService.setEnabled(false);
-
     soundService.playCompletionChime();
     await Promise.resolve();
 
@@ -442,52 +424,50 @@ describe('soundService', () => {
   it.each(['suspended', 'interrupted'] as const)(
     'resumes a context that is %s before scheduling the completion chime',
     async (state) => {
-      const context = new FakeAudioContext();
+      soundService.unlock();
+      const [context] = FakeAudioContext.instances;
       context.state = state;
-      (soundService as unknown as { audioContext: FakeAudioContext }).audioContext = context;
 
       soundService.playCompletionChime();
       await Promise.resolve();
 
-      expect(context.resumed).toBe(true);
+      expect(context.resume).toHaveBeenCalledOnce();
       expect(context._started).toHaveLength(3);
     }
   );
 
-  it('brings practice sounds back after a phone call interrupts them', async () => {
+  it.each([
+    ['suspended', 'playClick', 240],
+    ['interrupted', 'playPhaseCue', 880],
+  ] as const)('waits for a %s context before %s', async (state, play, frequency) => {
     soundService.setEnabled(true);
-    const context = FakeAudioContext.instances[0];
-    context.state = 'interrupted';
-    let finishResuming!: () => void;
-    vi.spyOn(context, 'resume').mockReturnValue(
-      new Promise((resolve) => {
-        finishResuming = resolve;
-      })
-    );
-
-    soundService.playPhaseCue();
+    const [context] = FakeAudioContext.instances;
+    context.state = state;
+    const resume = deferredResume(context);
+    soundService[play]();
+    expect(context.resume).toHaveBeenCalledOnce();
     expect(context._started).toHaveLength(0);
-    finishResuming();
+    resume();
     await Promise.resolve();
-    expect(context._started).toHaveLength(1);
+    expect(context._started.map((osc) => osc.frequency.value)).toEqual([frequency]);
   });
 
   it('brings a soundscape back after an interruption while the beat is off', () => {
-    const context = new FakeAudioContext();
+    soundService.unlock();
+    const [context] = FakeAudioContext.instances;
     context.state = 'interrupted';
-    (soundService as unknown as { audioContext: FakeAudioContext }).audioContext = context;
 
     soundService.startAmbience('tones', 35);
 
-    expect(context.resumed).toBe(true);
+    expect(context.resume).toHaveBeenCalledOnce();
     expect(context._started).toHaveLength(3);
   });
 
   it('unlocks audio without turning the beat on or leaking a refused resume', async () => {
-    const context = new FakeAudioContext();
+    soundService.unlock();
+    const [context] = FakeAudioContext.instances;
     context.state = 'suspended';
-    const resume = vi.spyOn(context, 'resume').mockRejectedValue(new Error('No tap yet'));
-    (soundService as unknown as { audioContext: FakeAudioContext }).audioContext = context;
+    const resume = context.resume.mockRejectedValue(new Error('No tap yet'));
 
     soundService.unlock();
     expect(resume).toHaveBeenCalledOnce();
@@ -497,305 +477,40 @@ describe('soundService', () => {
   });
 
   it('handles a rejected completion-chime resume without an unhandled rejection', async () => {
-    const context = new FakeAudioContext();
+    soundService.unlock();
+    const [context] = FakeAudioContext.instances;
     context.state = 'suspended';
-    vi.spyOn(context, 'resume').mockRejectedValue(new Error('Audio is unavailable'));
-    (soundService as unknown as { audioContext: FakeAudioContext }).audioContext = context;
+    context.resume.mockRejectedValue(new Error('Audio is unavailable'));
     soundService.playCompletionChime();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(context._started).toHaveLength(0);
   });
 
-  describe('SoundService Branches - Context & Audio Control', () => {
-    it('resumes audio context when enabled if it was suspended', async () => {
-      // Mock AudioContext
-      const resumeMock = vi.fn().mockResolvedValue(undefined);
-      const mockContext = {
-        state: 'suspended',
-        resume: resumeMock,
-        close: vi.fn(),
-        createGain: () => ({
-          connect: vi.fn(),
-          gain: { value: 0, linearRampToValueAtTime: vi.fn() },
-        }),
-        createOscillator: () => ({
-          connect: vi.fn(),
-          start: vi.fn(),
-          stop: vi.fn(),
-          frequency: { value: 0, exponentialRampToValueAtTime: vi.fn() },
-        }),
-        currentTime: 0,
-      };
-
-      // Inject mock context
-      (soundService as unknown as { audioContext: unknown }).audioContext = mockContext;
-
-      soundService.setEnabled(true);
-
-      expect(resumeMock).toHaveBeenCalled();
-    });
-
-    it('does not play sound if disabled', () => {
-      soundService.setEnabled(true);
-      const context = FakeAudioContext.instances[0];
-      soundService.setEnabled(false);
-      soundService.playClick();
-      expect(context._started).toHaveLength(0);
-    });
-
-    it('handles a browser without Web Audio support', () => {
-      vi.stubGlobal('AudioContext', undefined);
-      vi.stubGlobal('webkitAudioContext', undefined);
-      soundService.setEnabled(true);
-      expect(() => soundService.playClick()).not.toThrow();
-      expect(() => soundService.playCompletionChime()).not.toThrow();
-      expect(FakeAudioContext.instances).toHaveLength(0);
-    });
+  it('resumes a newly created suspended context on enable', () => {
+    vi.stubGlobal(
+      'AudioContext',
+      class extends FakeAudioContext {
+        state = 'suspended' as const;
+      }
+    );
+    soundService.setEnabled(true);
+    expect(FakeAudioContext.instances[0].resume).toHaveBeenCalledOnce();
   });
 
-  describe('SoundService Extra - Advanced Scenarios', () => {
-    const originalAudioContext = (globalThis as unknown as { AudioContext: unknown }).AudioContext;
-
-    afterEach(() => {
-      (globalThis as unknown as { AudioContext: unknown }).AudioContext = originalAudioContext;
-    });
-
-    it('setEnabled resumes suspended AudioContext', () => {
-      const resume = vi.fn(() => {
-        return Promise.resolve();
-      });
-
-      class MockSuspendedAudioContext {
-        state = 'suspended';
-        resume = resume;
-      }
-
-      (globalThis as unknown as Record<string, unknown>).AudioContext = MockSuspendedAudioContext;
-      // Ensure window.AudioContext is also set in the test DOM
-      const globalThisWindow = (globalThis as unknown as Record<string, unknown>).window || {};
-      (globalThisWindow as Record<string, unknown>).AudioContext = MockSuspendedAudioContext;
-      (globalThis as unknown as Record<string, unknown>).window = globalThisWindow;
-
-      // Ensure soundService will create a fresh AudioContext instance
-      (soundService as unknown as { audioContext: null }).audioContext = null;
-      soundService.setEnabled(true);
-      expect(resume).toHaveBeenCalled();
-    });
-
-    it('playClick does nothing when disabled in complex scenario', () => {
-      class MockRunningAudioContext {
-        state = 'running';
-      }
-      (globalThis as unknown as Record<string, unknown>).AudioContext = MockRunningAudioContext;
-      const globalThisWindow = (globalThis as unknown as Record<string, unknown>).window || {};
-      (globalThisWindow as Record<string, unknown>).AudioContext = MockRunningAudioContext;
-      (globalThis as unknown as Record<string, unknown>).window = globalThisWindow;
-
-      // Ensure disabled
-      soundService.setEnabled(false);
-
-      // Should not throw or attempt to access context
-      expect(() => soundService.playClick()).not.toThrow();
-    });
-
-    it('playClick resumes suspended context before playing', () => {
-      const resume = vi.fn(() => Promise.resolve());
-      const start = vi.fn();
-      const stop = vi.fn();
-      const setValueAtTime = vi.fn();
-      const linearRampToValueAtTime = vi.fn();
-      const exponentialRampToValueAtTime = vi.fn();
-
-      const fakeOsc = () => ({
-        start,
-        stop,
-        connect: vi.fn(),
-        frequency: { setValueAtTime, exponentialRampToValueAtTime, linearRampToValueAtTime },
-        type: '',
-      });
-      const fakeGain = () => ({
-        connect: vi.fn(),
-        gain: { setValueAtTime, linearRampToValueAtTime, exponentialRampToValueAtTime },
-      });
-
-      class MockSuspendedCtx {
-        state = 'suspended';
-        currentTime = 0;
-        resume = resume;
-        createOscillator = fakeOsc;
-        createGain = fakeGain;
-        createWaveShaper = () => ({ connect: vi.fn(), curve: null });
-        createDelay = () => ({ connect: vi.fn(), delayTime: { setValueAtTime: vi.fn() } });
-        createBiquadFilter = () => ({
-          connect: vi.fn(),
-          frequency: { setValueAtTime: vi.fn() },
-          Q: { setValueAtTime: vi.fn() },
-        });
-        destination = {};
-      }
-
-      (globalThis as unknown as Record<string, unknown>).AudioContext = MockSuspendedCtx;
-
-      (soundService as unknown as { audioContext: null }).audioContext = null;
-      soundService.setEnabled(true);
-      soundService.playClick();
-
-      expect(resume).toHaveBeenCalled();
-    });
-
-    it('resumes audio context when playing click if context is suspended', async () => {
-      const resume = vi.fn(() => Promise.resolve());
-      const fakeOsc = () => ({
-        connect: vi.fn(),
-        start: vi.fn(),
-        stop: vi.fn(),
-        frequency: {
-          setValueAtTime: vi.fn(),
-          exponentialRampToValueAtTime: vi.fn(),
-          linearRampToValueAtTime: vi.fn(),
-        },
-      });
-      const fakeGain = () => ({
-        connect: vi.fn(),
-        gain: {
-          setValueAtTime: vi.fn(),
-          linearRampToValueAtTime: vi.fn(),
-          exponentialRampToValueAtTime: vi.fn(),
-        },
-      });
-
-      class MockSuspendedCtx2 {
-        state = 'suspended';
-        currentTime = 0;
-        resume = resume;
-        createOscillator = fakeOsc;
-        createGain = fakeGain;
-        createWaveShaper = () => ({ connect: vi.fn(), curve: null });
-        createDelay = () => ({ connect: vi.fn(), delayTime: { setValueAtTime: vi.fn() } });
-        createBiquadFilter = () => ({
-          connect: vi.fn(),
-          frequency: { setValueAtTime: vi.fn() },
-          Q: { setValueAtTime: vi.fn() },
-        });
-        destination = {};
-      }
-
-      (globalThis as unknown as Record<string, unknown>).AudioContext = MockSuspendedCtx2;
-
-      (soundService as unknown as { audioContext: null }).audioContext = null;
-      soundService.setEnabled(true);
-      soundService.playClick();
-
-      expect(resume).toHaveBeenCalled();
-    });
+  it('does not play through an existing context after disabling the beat', () => {
+    soundService.setEnabled(true);
+    const [context] = FakeAudioContext.instances;
+    soundService.setEnabled(false);
+    soundService.playClick();
+    expect(context._started).toHaveLength(0);
   });
 
-  describe('Sound Themes', () => {
-    beforeEach(() => {
-      FakeAudioContext.instances = [];
-      (globalThis as unknown as Record<string, unknown>).AudioContext =
-        FakeAudioContext as unknown as typeof AudioContext;
-      (soundService as unknown as { audioContext: null }).audioContext = null;
-      soundService.setEnabled(true);
-    });
-
-    it('should default to "wood" theme', () => {
-      expect(soundService.getTheme()).toBe('wood');
-    });
-
-    it('should change theme to "water"', () => {
-      soundService.setTheme('water');
-      expect(soundService.getTheme()).toBe('water');
-    });
-
-    it('should change theme to "wind"', () => {
-      soundService.setTheme('wind');
-      expect(soundService.getTheme()).toBe('wind');
-    });
-
-    it('should change theme to "subtle"', () => {
-      soundService.setTheme('subtle');
-      expect(soundService.getTheme()).toBe('subtle');
-    });
-
-    it('should change theme to "chimes"', () => {
-      soundService.setTheme('chimes');
-      expect(soundService.getTheme()).toBe('chimes');
-    });
-
-    it('should play "wood" click sound with wood theme', () => {
-      soundService.setTheme('wood');
-      soundService.playClick();
-
-      const ctx = FakeAudioContext.instances[0];
-      // Wood theme creates 1 oscillator + reverb effects
-      expect(ctx._oscillators.length).toBeGreaterThanOrEqual(1);
-      expect(ctx._started.length).toBeGreaterThanOrEqual(1);
-      expect(ctx._filters.length).toBeGreaterThanOrEqual(1); // reverb lowpass filter
-    });
-
-    it('should play water click sound with water theme', () => {
-      soundService.setTheme('water');
-      soundService.playClick();
-
-      const ctx = FakeAudioContext.instances[0];
-      // Water theme creates 1 oscillator + reverb nodes
-      expect(ctx._oscillators.length).toBeGreaterThanOrEqual(1);
-      expect(ctx._filters.length).toBeGreaterThanOrEqual(1); // for reverb lowpass
-    });
-
-    it('should play wind click sound with wind theme', () => {
-      soundService.setTheme('wind');
-      soundService.playClick();
-
-      const ctx = FakeAudioContext.instances[0];
-      // Wind theme creates 1 noise (bufferSource) + 1 oscillator + filters
-      expect(ctx._bufferSources.length).toBeGreaterThanOrEqual(1);
-      expect(ctx._oscillators.length).toBeGreaterThanOrEqual(1);
-      expect(ctx._filters.length).toBeGreaterThanOrEqual(1);
-    });
-
-    it('should play subtle click sound with subtle theme', () => {
-      soundService.setTheme('subtle');
-      soundService.playClick();
-
-      const ctx = FakeAudioContext.instances[0];
-      expect(ctx._oscillators.length).toBeGreaterThanOrEqual(1);
-      expect(ctx._started.length).toBeGreaterThanOrEqual(1);
-    });
-
-    it('should play chimes click sound with chimes theme', () => {
-      soundService.setTheme('chimes');
-      soundService.playClick();
-
-      const ctx = FakeAudioContext.instances[0];
-      // Chimes theme creates 1 oscillator + reverb nodes
-      expect(ctx._oscillators.length).toBeGreaterThanOrEqual(1);
-      expect(ctx._filters.length).toBeGreaterThanOrEqual(1); // for reverb lowpass
-    });
-
-    it('should not play sounds when disabled regardless of theme', () => {
-      FakeAudioContext.instances = [];
-      (globalThis as unknown as Record<string, unknown>).AudioContext =
-        FakeAudioContext as unknown as typeof AudioContext;
-      (soundService as unknown as { audioContext: null }).audioContext = null;
-
-      soundService.setEnabled(false);
-      soundService.setTheme('water');
-      soundService.playClick();
-
-      expect(FakeAudioContext.instances.length).toBe(0);
-    });
-
-    it('should switch themes without affecting enabled state', () => {
-      soundService.setEnabled(true);
-      soundService.setTheme('water');
-      soundService.setTheme('wind');
-      soundService.setTheme('chimes');
-
-      expect(soundService.getTheme()).toBe('chimes');
-      soundService.playClick();
-      expect(FakeAudioContext.instances.length).toBeGreaterThanOrEqual(1);
-    });
+  it('handles a browser without Web Audio support', () => {
+    vi.stubGlobal('AudioContext', undefined);
+    vi.stubGlobal('webkitAudioContext', undefined);
+    soundService.setEnabled(true);
+    expect(() => soundService.playClick()).not.toThrow();
+    expect(() => soundService.playCompletionChime()).not.toThrow();
+    expect(FakeAudioContext.instances).toHaveLength(0);
   });
 });

@@ -21,38 +21,27 @@ export function computeTimeDomainMetrics(
     };
   }
 
-  // meanRR
   const meanRR = mean(rrIntervals);
-
-  // sdnn: standard deviation of all NN intervals
   const sdnn = standardDeviation(rrIntervals);
-
-  // Successive differences
-  const successiveDiffs: number[] = [];
+  let minRR = rrIntervals[0];
+  let maxRR = rrIntervals[0];
+  let pairs = 0;
+  let sumSquares = 0;
+  let count50 = 0;
   for (let i = 1; i < rrIntervals.length; i++) {
+    const interval = rrIntervals[i];
+    minRR = Math.min(minRR, interval);
+    maxRR = Math.max(maxRR, interval);
     if (segmentStarts?.has(i)) continue;
-    successiveDiffs.push(rrIntervals[i] - rrIntervals[i - 1]);
+    const diff = interval - rrIntervals[i - 1];
+    pairs++;
+    sumSquares += diff * diff;
+    if (Math.abs(diff) > 50) count50++;
   }
 
-  // rmssd: root mean square of successive differences
-  let rmssd = 0;
-  if (successiveDiffs.length > 0) {
-    const sumSq = successiveDiffs.reduce((acc, d) => acc + d * d, 0);
-    rmssd = Math.sqrt(sumSq / successiveDiffs.length);
-  }
-
-  // pnn50: percentage of successive differences > 50ms
-  let pnn50 = 0;
-  if (successiveDiffs.length > 0) {
-    const count50 = successiveDiffs.filter((d) => Math.abs(d) > 50).length;
-    pnn50 = (count50 / successiveDiffs.length) * 100;
-  }
-
-  // HR calculations
+  const rmssd = pairs ? Math.sqrt(sumSquares / pairs) : 0;
+  const pnn50 = pairs ? (count50 / pairs) * 100 : 0;
   const meanHR = 60000 / meanRR;
-  const minRR = Math.min(...rrIntervals);
-  const maxRR = Math.max(...rrIntervals);
-  // minHR = 60000/maxRR, maxHR = 60000/minRR
   const minHR = 60000 / maxRR;
   const maxHR = 60000 / minRR;
   const hrRange = maxHR - minHR;

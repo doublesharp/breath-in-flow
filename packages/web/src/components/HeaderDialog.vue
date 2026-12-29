@@ -1,4 +1,3 @@
-<!-- A button in the app header, and the dialog it opens. -->
 <template>
   <button type="button" class="header-action" :aria-label="`Open ${id}`" @click="open = true">
     <FlowIcon :name="icon" />
@@ -57,7 +56,6 @@ useModalIsolation(dialogRef, open, {
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  min-width: 44px;
   padding: 4px 12px;
   border-radius: 0.5rem;
   color: var(--text-muted);
@@ -85,7 +83,6 @@ useModalIsolation(dialogRef, open, {
   flex-direction: column;
   min-height: 0;
 }
-/* The part of the content that scrolls. */
 .dialog-scroll {
   min-height: 0;
   overflow-y: auto;

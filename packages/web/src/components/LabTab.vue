@@ -34,7 +34,7 @@
       >
         <p class="text-sm text-primary" :class="{ 'pr-8': showRecoveryActions }">{{ permissionError }}</p>
         <div v-if="showRecoveryActions" class="mt-3 flex flex-wrap gap-2">
-          <button class="btn-primary" @click="retryMeasurement">Try again</button>
+          <button class="btn-primary" @click="showPrepScreen(selectedProtocol)">Try again</button>
           <button v-if="pulseSensors.length > 1" class="btn-secondary" @click="chooseAnotherSensor">
             Change sensor
           </button>
@@ -55,7 +55,7 @@
         >
           <FlowIcon :name="protocol.icon" />
           <span>
-            <b>{{ protocol.name }}</b>
+            <b>{{ measurementTypeNames[protocol.id] }}</b>
             <span :data-testid="`protocol-description-${protocol.id}`">{{ protocol.description }}</span>
           </span>
           <span class="tabular-nums">{{ protocol.duration / 60 }} min</span>
@@ -90,7 +90,7 @@
             <header class="text-center">
               <FlowIcon :name="prepProtocol?.icon ?? 'infinity'" class="mx-auto mb-3 size-9 text-sage" />
               <h2 id="pulse-prep-dialog-title" class="flow-heading">
-                {{ prepProtocol?.name || 'Freeform' }}
+                {{ measurementTypeNames[prepProtocol?.id ?? 'freeform'] }}
               </h2>
               <p class="mt-1 text-secondary">{{ prepProtocol?.description ?? 'Runs until you stop it' }}</p>
             </header>
@@ -119,6 +119,10 @@
               </p>
             </div>
 
+            <p v-else class="text-sm text-muted">
+              Record at least one minute of usable beats. The timer leaves out the first five and last three seconds.
+            </p>
+
             <div class="rounded-2xl border border-line-subtle bg-surface-inset p-5">
               <h3 class="font-semibold text-primary">For a good reading</h3>
               <ol class="mt-3 list-decimal space-y-2 pl-5 text-secondary marker:text-sage">
@@ -144,6 +148,7 @@
 
             <p
               v-if="permissionError"
+              ref="prepErrorRef"
               class="rounded-xl border border-terracotta/30 bg-terracotta/10 p-3 text-sm text-danger"
               role="alert"
             >
@@ -189,18 +194,19 @@
               <div>
                 <div class="flex min-h-14 items-center justify-between gap-4">
                   <div>
-                    <p class="text-sm text-secondary">{{ selectedProtocol?.name ?? 'Freeform' }}</p>
+                    <p class="text-sm text-secondary">{{ measurementTypeNames[selectedProtocol?.id ?? 'freeform'] }}</p>
                     <p class="text-2xl font-semibold text-primary tabular-nums">
-                      {{ formatTimer(selectedProtocol ? analyzedSeconds : elapsedSeconds) }}
+                      {{ formatTimer(analyzedSeconds) }}
                       <span v-if="selectedProtocol" class="text-base font-normal text-muted"
                         >/ {{ formatTimer(customDuration) }}</span
                       >
+                      <span v-else class="text-base font-normal text-muted">usable · 1 min minimum</span>
                     </p>
                   </div>
                   <SignalQualityIndicator
                     inline
                     :quality="sensorQuality"
-                    :sensor-type="selectedSensor === 'accelerometer' ? 'scg' : 'ppg'"
+                    :sensor-type="effectiveSensor === 'accelerometer' ? 'scg' : 'ppg'"
                   />
                 </div>
                 <div v-if="selectedProtocol" class="mt-3 h-1.5 overflow-hidden rounded-full bg-surface-raised">
@@ -212,10 +218,10 @@
                 </div>
               </div>
 
-              <p v-if="selectedProtocol && !analyzedSeconds && hrDataPoints.length" role="status" class="text-sage">
+              <p v-if="!analyzedSeconds && hrDataPoints.length" role="status" class="text-sage">
                 {{ acquiring ? 'Waiting for a pulse' : 'Letting the signal settle' }}
               </p>
-              <p class="text-secondary">{{ activeSensor.reminder }}</p>
+              <p class="text-secondary">{{ activeMeasureSensor.reminder }}</p>
               <p
                 v-if="measurementNotice"
                 class="rounded-xl border border-clay/25 bg-clay/10 p-3 text-sm text-sand"
@@ -324,8 +330,11 @@
                   class="form-input resize-none"
                   placeholder="Time of day, how you felt, anything that might matter later"
                 />
+                <p v-if="notesConflict" class="mt-2 whitespace-pre-wrap text-sm text-secondary">
+                  Saved notes: {{ notesConflict.notes || 'No notes' }}
+                </p>
                 <button
-                  v-if="openedMeasurement"
+                  v-if="openedMeasurement && notesConflict === undefined"
                   type="button"
                   class="btn-ghost discard-action under-notes"
                   :class="{ invisible: isConfirmingDelete }"
@@ -355,10 +364,28 @@
               </button>
             </template>
             <template v-else-if="openedMeasurement">
-              <button v-if="measurementSaveError" class="btn-secondary" @click="closeResults">
+              <button
+                v-if="measurementSaveError"
+                class="btn-secondary"
+                :disabled="isSavingMeasurement"
+                @click="closeResults"
+              >
                 Close without saving
               </button>
-              <button class="btn-primary" :disabled="isSavingMeasurement" @click="closeOpenedResult">
+              <button
+                v-if="notesConflict"
+                class="btn-primary"
+                :disabled="isSavingMeasurement"
+                @click="replaceConflictingNotes"
+              >
+                Replace saved notes
+              </button>
+              <button
+                v-else-if="notesConflict === undefined"
+                class="btn-primary"
+                :disabled="isSavingMeasurement"
+                @click="closeOpenedResult"
+              >
                 {{ measurementSaveError ? 'Try again' : 'Done' }}
               </button>
             </template>
@@ -374,7 +401,11 @@
     <section class="chart-card" aria-labelledby="breathing-response-title">
       <h3 id="breathing-response-title">Estimated Breathing Response</h3>
       <p class="chart-summary">Five breathing trials to suggest a practice rate. Takes about 25 minutes.</p>
-      <dl v-if="latestAssessment" class="mt-3">
+      <p v-if="assessmentReadFailed" class="text-danger" role="alert">
+        Could not load your practice rate.
+        <button class="btn-secondary" @click="loadLatestAssessment">Retry</button>
+      </p>
+      <dl v-else-if="latestAssessment" class="mt-3">
         <dt class="text-sm text-muted">Your practice rate</dt>
         <dd class="text-2xl font-semibold text-primary">
           {{ latestAssessment.selectedRate }}
@@ -415,8 +446,12 @@
 
     <section class="space-y-4">
       <h2 class="section-title" :class="{ 'sr-only': !measurements.length }">Trends</h2>
-      <LabInsights v-if="measurements.length" :measurements="measurements" />
-      <HrvTrends :measurements="measurements">
+      <p v-if="historyReadFailed" class="text-danger" role="alert">
+        Could not refresh your readings. Some results may be missing.
+        <button class="btn-secondary" @click="loadRecentResults">Retry</button>
+      </p>
+      <LabInsights v-if="measurements.length && !historyReadFailed" :measurements="measurements" />
+      <HrvTrends v-if="!historyReadFailed" :measurements="measurements">
         <template #empty-action>
           <button class="btn-primary mt-4 self-start" @click="showPrepScreen(quickCheckProtocol)">
             Start Quick Check
@@ -464,7 +499,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch, onMounted, onUnmounted } from 'vue';
+import { computed, nextTick, ref, shallowRef, watch, onMounted, onUnmounted } from 'vue';
 import FlowIcon from './FlowIcon.vue';
 import { chartColors } from './charts/chartColors';
 import { drawDot, drawLabel, drawLine, drawWash, prepareCanvas, type Point } from './charts/canvas';
@@ -476,12 +511,11 @@ import SwitchRow from './SwitchRow.vue';
 import ResonanceAssessment from './ResonanceAssessment.vue';
 import HrvTrends from './HrvTrends.vue';
 import LabInsights from './LabInsights.vue';
-import { ppgService, listCameras } from '../services/ppgService';
-import type { PPGCallbacks } from '../services/ppgService';
+import { listCameras } from '../services/ppgService';
 import { setScreenAwake } from '../services/screenWake';
 import { soundService } from '../services/soundService';
-import { scgService } from '../services/scgService';
 import { sensorFusionService } from '../services/sensorFusion';
+import { startPulseSensorCapture } from '../services/pulseSensorCapture';
 import {
   CAPTURE_TRIM,
   CAPTURE_PADDING_SECONDS,
@@ -490,21 +524,26 @@ import {
 } from '../services/measurementSession';
 import { requestSensorPermissions, getPermissionDeniedMessage } from '../services/permissionService';
 import { BreathingConfigSchema, analyzeHRV, finalizeMeasurement } from '@breath-in-flow/shared';
-import { getPulseSensors, isComputer, oneSensorNotice, type PulseSensor } from '../constants/pulseSensors';
+import {
+  getPulseSensors,
+  isComputer,
+  oneSensorNotice,
+  resolveEffectiveSensor,
+  type PulseSensor,
+} from '../constants/pulseSensors';
 import { LAST_CONFIG_STORAGE_KEY } from '../constants/storageKeys';
 import { useStorage } from '../composables/useStorage';
 import { useHrvStorage, type HrvMeasurement } from '../composables/useHrvStorage';
 import { useAppLifecycle } from '../composables/useAppLifecycle';
 import { useModalIsolation } from '../composables/useModalIsolation';
+import { mediumDateFormat } from '../utils/formatting';
 import { measurementTypeNames } from '../utils/measurementTrends';
 import { formatSeconds } from '../utils/practiceSummary';
 import type {
   AssessmentResult,
   BreathingConfig,
   EligibilityWarning,
-  HeartRateEstimate,
   HRVAnalysis,
-  IBISample,
   MeasurementProtocol,
   MeasurementEligibility,
   SampleProvenance,
@@ -512,7 +551,6 @@ import type {
 
 interface Protocol {
   id: 'quick-check' | 'full-analysis' | 'morning-readiness';
-  name: string;
   duration: number;
   description: string;
   icon: string;
@@ -520,7 +558,6 @@ interface Protocol {
 
 const quickCheckProtocol: Protocol = {
   id: 'quick-check',
-  name: 'Quick Check',
   duration: 120,
   description: 'Your pulse and how much it varies',
   icon: 'timer',
@@ -530,14 +567,12 @@ const protocols: Protocol[] = [
   quickCheckProtocol,
   {
     id: 'morning-readiness',
-    name: 'Morning Readiness',
     duration: 180,
     description: 'The same check each morning, to follow your own trend',
     icon: 'sun',
   },
   {
     id: 'full-analysis',
-    name: 'Full Analysis',
     duration: 300,
     description: 'Adds frequency bands and a Poincaré plot',
     icon: 'chart-spline',
@@ -560,11 +595,10 @@ function startAssessment() {
   showAssessment.value = true;
 }
 
-// State
 const isMeasuring = ref(false);
 const showResults = ref(false);
 const showAssessment = ref(false);
-const currentAnalysis = ref<HRVAnalysis | null>(null);
+const currentAnalysis = shallowRef<HRVAnalysis | null>(null);
 const sensorQuality = ref(0);
 const elapsedSeconds = ref(0);
 const analyzedSeconds = ref(0);
@@ -572,10 +606,20 @@ const acquiring = ref(true);
 const onComputer = isComputer();
 const pulseSensors = getPulseSensors();
 const selectedSensor = ref<PulseSensor>('camera');
+const degradedSources = ref<Array<'ppg' | 'scg'>>([]);
+const effectiveSensor = computed<PulseSensor>(() =>
+  resolveEffectiveSensor(selectedSensor.value, degradedSources.value)
+);
 const activeSensor = computed(() => pulseSensors.find((sensor) => sensor.value === selectedSensor.value)!);
+const activeMeasureSensor = computed(
+  () => pulseSensors.find((sensor) => sensor.value === effectiveSensor.value) ?? activeSensor.value
+);
 const selectedProtocol = ref<Protocol | null>(null);
 const showPrep = ref(false);
 const prepDialogRef = ref<HTMLElement | null>(null);
+// Start is fixed below the scroll area. Reveal its error even when the user hasn't scrolled
+// or when an existing error updates in place.
+const prepErrorRef = ref<HTMLElement | null>(null);
 const measurementDialogRef = ref<HTMLElement | null>(null);
 const measurementPhaseHeadingRef = ref<HTMLElement | null>(null);
 const assessmentDialogRef = ref<HTMLElement | null>(null);
@@ -586,24 +630,27 @@ const availableCameras = ref<{ deviceId: string; label: string }[]>([]);
 const selectedCameraId = ref('');
 const useTorch = ref(!onComputer);
 const customDuration = ref(120); // seconds, adjustable in prep screen
-const collectedIBIs = ref<IBISample[]>([]);
 /** The saved result on screen. A new, unsaved result leaves this empty. */
-const openedMeasurement = ref<HrvMeasurement | null>(null);
+const openedMeasurement = shallowRef<HrvMeasurement | null>(null);
 const isConfirmingDelete = ref(false);
 const keepResultRef = ref<HTMLElement | null>(null);
 const resultsHeadingRef = ref<HTMLElement | null>(null);
 const measurementNotes = ref('');
 const measurementSaveError = ref('');
+// Undefined while editing, null if deleted elsewhere, otherwise the version to compare before overwriting.
+const notesConflict = shallowRef<HrvMeasurement | null>();
+const historyReadFailed = ref(false);
+const assessmentReadFailed = ref(false);
 const isSavingMeasurement = ref(false);
-const measurementStartTime = ref<Date>(new Date());
+let measurementStartTime = new Date();
 const measurementEndTime = ref(new Date());
-const currentEligibility = ref<MeasurementEligibility | null>(null);
-const currentSampleProvenance = ref<SampleProvenance[]>([]);
-const currentAcquisitionSources = ref<Array<'ppg' | 'scg'>>([]);
-const measurements = ref<HrvMeasurement[]>([]);
+const currentEligibility = shallowRef<MeasurementEligibility | null>(null);
+let currentSampleProvenance: SampleProvenance[] = [];
+let currentAcquisitionSources: Array<'ppg' | 'scg'> = [];
+const measurements = shallowRef<HrvMeasurement[]>([]);
 const showsAllResults = ref(false);
 const shownMeasurements = computed(() => (showsAllResults.value ? measurements.value : measurements.value.slice(0, 5)));
-const latestAssessment = ref<AssessmentResult | null>(null);
+const latestAssessment = shallowRef<AssessmentResult | null>(null);
 interface HrDataPoint {
   /** Seconds since the capture started. */
   time: number;
@@ -612,7 +659,7 @@ interface HrDataPoint {
   /** False for an estimate made while no beats could be detected. */
   isBeat: boolean;
 }
-const hrDataPoints = ref<HrDataPoint[]>([]);
+const hrDataPoints = shallowRef<HrDataPoint[]>([]);
 // Every sensor stamps its samples on the performance.now() timeline.
 let captureStartedAt = 0;
 // Drawn from an animation loop, so changes don't need to reach the template.
@@ -668,7 +715,7 @@ watch(measurementPhaseKey, () => {
 const signalGuidance = computed(() => {
   if (hrDataPoints.value.length === 0 && sensorQuality.value <= 0) return 'Waiting for a pulse';
   if (sensorQuality.value < 0.35) {
-    return selectedSensor.value === 'accelerometer'
+    return effectiveSensor.value === 'accelerometer'
       ? 'Too much movement. Keep the phone still on your chest.'
       : 'The signal is weak. Reposition your finger over the camera.';
   }
@@ -680,6 +727,7 @@ const RAW_SIGNAL_MS = 7_000;
 const DEBUG_LOG_MAX = 100;
 
 function addDebugLine(msg: string) {
+  if (!debugControlsEnabled) return;
   const now = new Date();
   const ts =
     now.toLocaleTimeString('en-US', { hour12: false }) +
@@ -691,24 +739,22 @@ function addDebugLine(msg: string) {
 
 let measurementSession: MeasurementSession | null = null;
 
-// Sensor management
 async function startSensor(protocol: MeasurementProtocol): Promise<MeasurementStartOutcome> {
-  measurementSession = new MeasurementSession({
+  const session: MeasurementSession = new MeasurementSession({
     protocol,
     onElapsed: (seconds) => {
       elapsedSeconds.value = seconds;
-      if (!measurementSession || !selectedProtocol.value) return;
-      const progress = measurementSession.captureProgress(customDuration.value);
-      analyzedSeconds.value = Math.min(customDuration.value, Math.floor(progress.analyzedSeconds));
-      if (progress.done) stopMeasurement();
+      const progress = session.captureProgress(customDuration.value);
+      const retained = Math.floor(progress.analyzedSeconds);
+      analyzedSeconds.value = selectedProtocol.value ? Math.min(customDuration.value, retained) : retained;
+      if (selectedProtocol.value && progress.done) stopMeasurement();
     },
     onStateChange: (state) => {
       acquiring.value = state === 'acquiring';
       if (state === 'no-data') {
         if (selectedSensor.value === 'dual') sensorFusionService.reset();
         permissionError.value =
-          measurementSession?.getResult().errorMessage ??
-          'No heartbeat was detected. Reposition the sensor and try again.';
+          session.getResult().errorMessage ?? 'No heartbeat was detected. Reposition the sensor and try again.';
         isMeasuring.value = false;
         showRecoveryActions.value = true;
         void setScreenAwake(false);
@@ -716,99 +762,49 @@ async function startSensor(protocol: MeasurementProtocol): Promise<MeasurementSt
     },
   });
 
-  if (selectedSensor.value === 'dual') {
-    sensorFusionService.reset();
-    sensorFusionService.setCallbacks({
-      onFusedIBI: addBeat,
-      onQualityChange: (q: number) => {
-        sensorQuality.value = q;
-      },
-    });
+  if (selectedSensor.value === 'camera') {
+    addDebugLine(`Starting camera PPG (torch=${useTorch.value}, camera=${selectedCameraId.value || 'default'})...`);
+  } else if (selectedSensor.value === 'accelerometer') {
+    addDebugLine('Starting accelerometer SCG...');
+  }
 
-    // Detected beats flow through fusion exactly once. If only one sensor sees
-    // a beat, fusion emits that source after its short match window.
-    const ppgCallbacks = {
-      onIBI: (sample) => {
-        sensorFusionService.addPPGSample(sample);
-      },
-      onHeartRateEstimate: recordHeartRateEstimate,
-      onRawSignal: addRawSignal,
-      onQualityChange: (q: number) => sensorFusionService.setSourceQuality('ppg', q),
-      onError: (error: Error) => {
-        measurementSession?.reportSensorError(error);
-        addDebugLine(`CAMERA ERROR: ${error.message}`);
-      },
-    } satisfies PPGCallbacks;
-    scgService.setCallbacks({
-      onIBI: (sample) => {
-        sensorFusionService.addSCGSample(sample);
-      },
-      onHeartRateEstimate: recordHeartRateEstimate,
-      onQualityChange: (q: number) => sensorFusionService.setSourceQuality('scg', q),
-      onError: (error: Error) => {
-        measurementSession?.reportSensorError(error);
-        addDebugLine(`MOTION ERROR: ${error.message}`);
-      },
-    });
-    return measurementSession.start({
-      ppg: {
-        start: () =>
-          ppgService.start({
-            callbacks: ppgCallbacks,
-            cameraDeviceId: selectedCameraId.value || undefined,
-            torchEnabled: useTorch.value,
-          }),
-        stop: () => ppgService.stop(),
-      },
-      scg: {
-        start: () => scgService.start(),
-        stop: () => scgService.stop(),
-      },
-    });
-  } else {
-    const callbacks = {
-      onIBI: (sample: IBISample) => {
-        addBeat(sample);
+  const isDual = selectedSensor.value === 'dual';
+  measurementSession = session;
+  return startPulseSensorCapture(session, selectedSensor.value, {
+    onBeat: (sample) => {
+      if (measurementSession !== session) return;
+      session.addDetectedSample(sample);
+      addHrDataPoint(sample.timestamp, { hr: 60_000 / sample.interval, quality: sample.quality, isBeat: true });
+      if (debugControlsEnabled && !isDual) {
         addDebugLine(
           `IBI: ${sample.interval.toFixed(0)}ms (${(60000 / sample.interval).toFixed(0)} BPM) q=${sample.quality.toFixed(2)}`
         );
-      },
-      onHeartRateEstimate: recordHeartRateEstimate,
-      onRawSignal: addRawSignal,
-      onQualityChange: (q: number) => {
-        sensorQuality.value = q;
-        addDebugLine(`Quality: ${(q * 100).toFixed(0)}%`);
-      },
-      onError: (err: Error) => {
-        measurementSession?.reportSensorError(err);
-        addDebugLine(`ERROR: ${err.message}`);
-      },
-    };
-
-    if (selectedSensor.value === 'camera') {
-      addDebugLine(`Starting camera PPG (torch=${useTorch.value}, camera=${selectedCameraId.value || 'default'})...`);
-      return measurementSession.start({
-        ppg: {
-          start: () =>
-            ppgService.start({
-              callbacks,
-              cameraDeviceId: selectedCameraId.value || undefined,
-              torchEnabled: useTorch.value,
-            }),
-          stop: () => ppgService.stop(),
-        },
-      });
-    } else {
-      addDebugLine('Starting accelerometer SCG...');
-      scgService.setCallbacks(callbacks);
-      return measurementSession.start({
-        scg: {
-          start: () => scgService.start(),
-          stop: () => scgService.stop(),
-        },
-      });
-    }
-  }
+      }
+    },
+    onHeartRateEstimate: (estimate) => {
+      if (measurementSession !== session) return;
+      session.addHeartRateEstimate(estimate);
+      addHrDataPoint(estimate.timestamp, { hr: estimate.bpm, quality: estimate.quality, isBeat: false });
+    },
+    onRawSignal: (value, timestamp) => {
+      if (measurementSession === session) addRawSignal(value, timestamp);
+    },
+    shouldForwardScgRawInDual: () => degradedSources.value.includes('ppg'),
+    onQualityChange: (q) => {
+      if (measurementSession !== session) return;
+      sensorQuality.value = q;
+      if (debugControlsEnabled && !isDual) addDebugLine(`Quality: ${(q * 100).toFixed(0)}%`);
+    },
+    onError: (error, source) => {
+      session.reportSensorError(error, source);
+      const prefix = source === 'camera' ? 'CAMERA ERROR' : source === 'motion' ? 'MOTION ERROR' : 'ERROR';
+      addDebugLine(`${prefix}: ${error.message}`);
+    },
+    ppgOptions: {
+      cameraDeviceId: selectedCameraId.value || undefined,
+      torchEnabled: useTorch.value,
+    },
+  });
 }
 
 function addHrDataPoint(timestamp: number, point: Omit<HrDataPoint, 'time'>) {
@@ -819,17 +815,9 @@ function addHrDataPoint(timestamp: number, point: Omit<HrDataPoint, 'time'>) {
   // Two sensors report with different delays, so a point can arrive after a later one.
   let index = points.length;
   while (index > 0 && points[index - 1].time > time) index -= 1;
-  points.splice(index, 0, { time, ...point });
-}
-
-function addBeat(sample: IBISample) {
-  measurementSession?.addDetectedSample(sample);
-  addHrDataPoint(sample.timestamp, { hr: 60_000 / sample.interval, quality: sample.quality, isBeat: true });
-}
-
-function recordHeartRateEstimate(estimate: HeartRateEstimate) {
-  measurementSession?.addHeartRateEstimate(estimate);
-  addHrDataPoint(estimate.timestamp, { hr: estimate.bpm, quality: estimate.quality, isBeat: false });
+  const next = points.slice();
+  next.splice(index, 0, { time, ...point });
+  hrDataPoints.value = next;
 }
 
 function addRawSignal(value: number, timestamp: number) {
@@ -837,7 +825,6 @@ function addRawSignal(value: number, timestamp: number) {
   while (rawSignal[0].time < timestamp - RAW_SIGNAL_MS) rawSignal.shift();
 }
 
-// Raw signal canvas
 const rawSignalCanvas = ref<HTMLCanvasElement | null>(null);
 let rawSignalAnimId: number | null = null;
 
@@ -850,25 +837,36 @@ function drawRawSignal() {
     return;
   }
 
-  // A 5-point moving average hides the sensor's own noise.
-  const smoothed = rawSignal.map((_, index) => {
-    const near = rawSignal.slice(Math.max(0, index - 2), index + 3);
-    return near.reduce((sum, sample) => sum + sample.value, 0) / near.length;
-  });
+  // A 5-point moving average hides the sensor's own noise without per-sample slice allocations.
+  const count = rawSignal.length;
+  const smoothed = new Float64Array(count);
+  const sorted = new Float64Array(count);
+  for (let index = 0; index < count; index++) {
+    const start = Math.max(0, index - 2);
+    const end = Math.min(count, index + 3);
+    let sum = 0;
+    for (let j = start; j < end; j++) sum += rawSignal[j].value;
+    const avg = sum / (end - start);
+    smoothed[index] = avg;
+    sorted[index] = avg;
+  }
   // Scaled around the middle half of the values, so one movement can't flatten the pulse.
-  const sorted = [...smoothed].sort((a, b) => a - b);
-  const quantile = (share: number) => sorted[Math.floor(sorted.length * share)];
+  sorted.sort();
+  const quantile = (share: number) => sorted[Math.floor(count * share)];
   const middle = quantile(0.5);
   const reach = 1.5 * (quantile(0.75) - quantile(0.25) || 0.01);
 
   const from = rawSignal[0].time;
-  const to = rawSignal[rawSignal.length - 1].time;
+  const to = rawSignal[count - 1].time;
   const x = (time: number) => ((time - from) / (to - from || 1)) * width;
   const y = (value: number) => {
     const offset = Math.max(-1, Math.min(1, (value - middle) / reach));
     return 20 + (1 - offset) * 0.5 * (height - 28);
   };
-  const points = smoothed.map((value, index): Point => [x(rawSignal[index].time), y(value)]);
+  const points: Point[] = new Array(count);
+  for (let index = 0; index < count; index++) {
+    points[index] = [x(rawSignal[index].time), y(smoothed[index])];
+  }
   drawWash(ctx, points, height);
   drawLine(ctx, points);
 
@@ -881,7 +879,6 @@ function drawRawSignal() {
   }
 }
 
-// Redraw raw signal at ~15fps when measuring
 watch(isMeasuring, (measuring) => {
   if (measuring) {
     let lastDraw = 0;
@@ -903,80 +900,69 @@ watch(isMeasuring, (measuring) => {
   }
 });
 
-// Measurement control
 const permissionError = ref<string | null>(null);
+watch(
+  [permissionError, prepErrorRef],
+  ([message, error]) => {
+    if (message) error?.scrollIntoView?.({ block: 'center' });
+  },
+  { flush: 'post' }
+);
 const measurementNotice = ref<string | null>(null);
-const isStartPending = ref(false);
+const pendingStart = shallowRef<AbortController | null>(null);
+const isStartPending = computed(() => pendingStart.value !== null);
 let appIsActive = true;
-let startGeneration = 0;
-let lifecycleGeneration = 0;
-let pendingStartGeneration: number | null = null;
+let cameraRequest = 0;
 
-async function showPrepScreen(protocol: Protocol | null) {
+async function refreshCameras() {
+  if (!showPrep.value || selectedSensor.value === 'accelerometer') return;
+  const request = ++cameraRequest;
+  const previous = selectedCameraId.value;
+  // Start can be tapped before enumeration settles. Never apply a stale exact constraint.
+  availableCameras.value = [];
+  selectedCameraId.value = '';
+  const cameras = await listCameras();
+  if (request !== cameraRequest || !showPrep.value) return;
+  availableCameras.value = cameras;
+  if (cameras.length > 1 && cameras.some(({ deviceId }) => deviceId === previous)) selectedCameraId.value = previous;
+}
+
+function showPrepScreen(protocol: Protocol | null) {
   prepProtocol.value = protocol;
   customDuration.value = protocol?.duration ?? 120;
-  permissionError.value = null;
-  showRecoveryActions.value = false;
+  dismissRecovery();
   showPrep.value = true;
-
-  // Load available cameras when camera sensor is selected
-  if (selectedSensor.value === 'camera' || selectedSensor.value === 'dual') {
-    availableCameras.value = await listCameras();
-  }
+  void refreshCameras();
 }
 
 async function confirmStart() {
-  if (isStartPending.value) return;
-  const generation = ++startGeneration;
-  const lifecycleAtStart = lifecycleGeneration;
-  pendingStartGeneration = generation;
-  isStartPending.value = true;
-  const protocol = prepProtocol.value;
-
+  if (pendingStart.value || !appIsActive) return;
+  const controller = new AbortController();
+  pendingStart.value = controller;
+  const { signal } = controller;
   try {
     permissionError.value = null;
-    measurementNotice.value = null;
-    addDebugLine(`Requesting permissions for ${selectedSensor.value} mode...`);
-
-    const permissions = await requestSensorPermissions(selectedSensor.value);
-    addDebugLine(`Permissions: camera=${permissions.camera} motion=${permissions.motion}`);
-
-    if (generation !== startGeneration) return;
-    if (lifecycleAtStart !== lifecycleGeneration || !appIsActive) {
-      permissionError.value = MEASUREMENT_INTERRUPTION_MESSAGE;
-      showRecoveryActions.value = false;
-      showPrep.value = true;
+    const permissions = await requestSensorPermissions(selectedSensor.value, signal);
+    if (signal.aborted) return;
+    const problem = getPermissionDeniedMessage(permissions);
+    if (problem) {
+      permissionError.value = problem;
       return;
     }
 
-    const permissionMessage = getPermissionDeniedMessage(permissions);
-    if (permissionMessage) {
-      permissionError.value = permissionMessage;
-      addDebugLine(`Permission denied: ${permissionMessage}`);
-      return;
-    }
-
-    await startCapture(protocol, generation);
-
-    if (generation !== startGeneration) return;
-    if (lifecycleAtStart !== lifecycleGeneration || !appIsActive) {
-      permissionError.value = MEASUREMENT_INTERRUPTION_MESSAGE;
-      showPrep.value = true;
-      prepProtocol.value = protocol;
-      return;
-    }
+    await startCapture(prepProtocol.value, signal);
+    if (signal.aborted) return;
     showPrep.value = false;
     prepProtocol.value = null;
   } finally {
-    if (pendingStartGeneration === generation) {
-      pendingStartGeneration = null;
-      isStartPending.value = false;
-    }
+    // Even a cancelled sensor must release its hardware before a retry.
+    pendingStart.value = null;
   }
 }
 
 function cancelPendingStart() {
-  startGeneration += 1;
+  pendingStart.value?.abort();
+  degradedSources.value = [];
   if (measurementSession) {
     if (selectedSensor.value === 'dual') sensorFusionService.reset();
     measurementSession.interrupt('Measurement start cancelled.');
@@ -986,10 +972,9 @@ function cancelPendingStart() {
   prepProtocol.value = null;
 }
 
-// A null protocol is a freeform capture that runs until it is stopped.
-async function startCapture(protocol: Protocol | null, generation: number) {
+async function startCapture(protocol: Protocol | null, signal: AbortSignal) {
   selectedProtocol.value = protocol;
-  collectedIBIs.value = [];
+  degradedSources.value = [];
   hrDataPoints.value = [];
   rawSignal = [];
   debugLog.value = [];
@@ -1002,100 +987,86 @@ async function startCapture(protocol: Protocol | null, generation: number) {
   measurementSaveError.value = '';
   openedMeasurement.value = null;
   currentEligibility.value = null;
-  currentSampleProvenance.value = [];
-  currentAcquisitionSources.value = [];
+  currentSampleProvenance = [];
+  currentAcquisitionSources = [];
   showRecoveryActions.value = false;
+  measurementNotice.value = null;
 
-  addDebugLine(`Starting ${protocol?.name ?? 'freeform'} with ${selectedSensor.value} sensor`);
+  addDebugLine(`Starting ${measurementTypeNames[protocol?.id ?? 'freeform']} with ${selectedSensor.value} sensor`);
   const outcome = await startSensor((protocol?.id ?? 'freeform') as MeasurementProtocol);
   // Cancelling or leaving the app ends the start on purpose; that is not an error to recover from.
-  if (generation !== startGeneration) return;
+  if (signal.aborted) return;
   if (!outcome.ok) {
     permissionError.value = outcome.message ?? 'Unable to start the selected sensor.';
     showRecoveryActions.value = true;
     return;
   }
   if (outcome.degradedSources?.length) {
+    sensorFusionService.reset();
+    degradedSources.value = [...outcome.degradedSources];
     addDebugLine(`Continuing without ${outcome.degradedSources.join(' and ')}`);
     measurementNotice.value = oneSensorNotice(outcome.degradedSources);
   }
-  measurementStartTime.value = new Date();
+  measurementStartTime = new Date();
   captureStartedAt = performance.now();
   isMeasuring.value = true;
   void setScreenAwake(true);
 }
 
 function stopMeasurement() {
+  if (!isMeasuring.value || !measurementSession) return;
   measurementEndTime.value = new Date();
   void setScreenAwake(false);
+  degradedSources.value = [];
   if (selectedSensor.value === 'dual') sensorFusionService.reset();
-  const capturedSamples = measurementSession?.getResult().samples ?? [];
+  const capturedSamples = measurementSession.getResult().samples;
   const protocol = (selectedProtocol.value?.id as MeasurementProtocol | undefined) ?? 'freeform';
   const finalized = finalizeMeasurement(capturedSamples, protocol, CAPTURE_TRIM);
-  const sessionResult = measurementSession?.stop(finalized.samples);
+  const sessionResult = measurementSession.stop(finalized);
   measurementSession = null;
-  collectedIBIs.value = sessionResult?.samples ?? [];
-  currentEligibility.value = sessionResult?.eligibility ?? null;
-  currentAcquisitionSources.value = sessionResult?.activeSources ?? [];
-  currentSampleProvenance.value =
-    sessionResult?.samples.flatMap((sample) => (sample.provenance ? [sample.provenance] : [])) ?? [];
+  const ibis = sessionResult.samples;
+  currentEligibility.value = sessionResult.eligibility ?? null;
+  currentAcquisitionSources = sessionResult.activeSources;
+  currentSampleProvenance = ibis.flatMap((sample) => (sample.provenance ? [sample.provenance] : []));
   isMeasuring.value = false;
 
-  const ibis = collectedIBIs.value;
   addDebugLine(`Finalized IBIs: ${capturedSamples.length} → ${ibis.length} (removed 5s start, 3s end)`);
 
-  if (sessionResult?.eligibility && !sessionResult.eligibility.eligible) {
-    permissionError.value = measurementEligibilityMessage(sessionResult.eligibility.reasons);
+  if (!sessionResult.eligibility?.eligible) {
+    permissionError.value = measurementEligibilityMessage(sessionResult.eligibility?.reasons ?? []);
     showRecoveryActions.value = true;
-    addDebugLine(`Measurement unavailable: ${sessionResult.eligibility.reasons.join(', ')}`);
-  } else if (ibis.length >= 10) {
-    currentAnalysis.value = analyzeHRV({
-      samples: ibis,
-      analyzedDurationSeconds: finalized.analyzedDurationSeconds,
-      eligibility: sessionResult?.eligibility ?? finalized.eligibility,
-    });
-    showResults.value = true;
-    soundService.playCompletionChime();
-  } else {
-    addDebugLine(`Not enough IBIs after trimming: ${ibis.length} (need >= 10)`);
-    permissionError.value =
-      'There were not enough clean pulse beats for a reliable result. Reposition the sensor and try again.';
-    showRecoveryActions.value = true;
+    return;
   }
+  currentAnalysis.value = analyzeHRV(finalized);
+  showResults.value = true;
+  soundService.playCompletionChime();
 }
 
 const MEASUREMENT_INTERRUPTION_MESSAGE =
   'Measurement interrupted when the app became inactive. Reposition the sensor and restart.';
 
-function interruptMeasurement() {
+function interruptMeasurement(keepPrep = false) {
   const sessionState = measurementSession?.getResult().state;
   const hasActiveSession = sessionState === 'starting' || sessionState === 'acquiring' || sessionState === 'measuring';
   if (!hasActiveSession && !isMeasuring.value) return;
 
   void setScreenAwake(false);
+  degradedSources.value = [];
   if (selectedSensor.value === 'dual') sensorFusionService.reset();
   measurementSession?.interrupt(MEASUREMENT_INTERRUPTION_MESSAGE);
   measurementSession = null;
   isMeasuring.value = false;
   showResults.value = false;
   currentAnalysis.value = null;
-  collectedIBIs.value = [];
   currentEligibility.value = null;
-  currentSampleProvenance.value = [];
-  currentAcquisitionSources.value = [];
+  currentSampleProvenance = [];
+  currentAcquisitionSources = [];
   hrDataPoints.value = [];
   rawSignal = [];
   sensorQuality.value = 0;
   measurementNotice.value = null;
   permissionError.value = MEASUREMENT_INTERRUPTION_MESSAGE;
-  showRecoveryActions.value = true;
-}
-
-async function retryMeasurement() {
-  const protocol = selectedProtocol.value;
-  permissionError.value = null;
-  showRecoveryActions.value = false;
-  await showPrepScreen(protocol);
+  showRecoveryActions.value = !keepPrep;
 }
 
 function chooseAnotherSensor() {
@@ -1111,16 +1082,14 @@ function dismissRecovery() {
 
 function measurementEligibilityMessage(reasons: string[]): string {
   if (reasons.includes('duration-too-short')) {
-    return 'This recording was too short for the selected protocol. Try again and complete the full timer.';
+    return selectedProtocol.value
+      ? 'This recording was too short for the selected protocol. Try again and complete the full timer.'
+      : 'This recording was too short. Try again and wait for at least 1:00 of usable beats before stopping.';
   }
   if (reasons.includes('low-signal-quality') || reasons.includes('too-many-artifacts')) {
     return 'Signal quality was too low for a reliable result. Reposition the sensor, stay still, and try again.';
   }
-  if (
-    reasons.includes('insufficient-coverage') ||
-    reasons.includes('sample-gap-too-long') ||
-    reasons.includes('sensor-error')
-  ) {
+  if (reasons.includes('insufficient-coverage') || reasons.includes('sample-gap-too-long')) {
     return 'The sensor stream was interrupted or incomplete. Keep the app open, reposition the sensor, and try again.';
   }
   return 'There were not enough clean detected beats for a reliable result. Reposition the sensor and try again.';
@@ -1184,22 +1153,23 @@ async function saveResults() {
   const measurement: HrvMeasurement = {
     id: crypto.randomUUID(),
     type: selectedProtocol.value?.id ?? 'freeform',
-    startedAt: measurementStartTime.value,
+    startedAt: measurementStartTime,
     completedAt: measurementEndTime.value,
     durationSeconds: currentEligibility.value?.observedDurationSeconds ?? elapsedSeconds.value,
     sensorMode: selectedSensor.value,
-    acquisitionSources: currentAcquisitionSources.value.length > 0 ? [...currentAcquisitionSources.value] : undefined,
+    acquisitionSources: currentAcquisitionSources.length > 0 ? [...currentAcquisitionSources] : undefined,
     analysis: currentAnalysis.value,
     algorithmVersion: 4,
     eligibility: currentEligibility.value ?? undefined,
     sampleProvenance: {
-      sources: [...new Set(currentSampleProvenance.value.map((item) => item.source))],
-      detectionMethods: [...new Set(currentSampleProvenance.value.map((item) => item.method))],
+      sources: [...new Set(currentSampleProvenance.map((item) => item.source))],
+      detectionMethods: [...new Set(currentSampleProvenance.map((item) => item.method))],
     },
     notes: measurementNotes.value || undefined,
   };
   const problem = 'Your measurement could not be saved. Please try again.';
   if (!(await store(() => hrvStorage.saveMeasurement(measurement), problem))) return;
+  measurements.value = [measurement, ...measurements.value];
   closeResults();
   await loadRecentResults();
 }
@@ -1207,6 +1177,7 @@ async function saveResults() {
 async function closeResults() {
   measurementSaveError.value = '';
   isConfirmingDelete.value = false;
+  notesConflict.value = undefined;
   openedMeasurement.value = null;
   showResults.value = false;
   currentAnalysis.value = null;
@@ -1224,28 +1195,39 @@ function openResult(measurement: HrvMeasurement) {
   showResults.value = true;
 }
 
+function replaceReading(id: string, replacement: HrvMeasurement | null) {
+  const next = measurements.value.slice();
+  const index = next.findIndex((item) => item.id === id);
+  if (index === -1) return;
+  next.splice(index, 1, ...(replacement ? [replacement] : []));
+  measurements.value = next;
+}
+
+function replaceConflictingNotes() {
+  if (!notesConflict.value || isSavingMeasurement.value) return;
+  openedMeasurement.value = notesConflict.value;
+  notesConflict.value = undefined;
+  void closeOpenedResult();
+}
+
 async function closeOpenedResult() {
   const measurement = openedMeasurement.value;
-  if (!measurement || isSavingMeasurement.value) return;
+  if (!measurement || isSavingMeasurement.value || notesConflict.value !== undefined) return;
   const notes = measurementNotes.value || undefined;
-  if (notes !== measurement.notes) {
-    await store(async () => {
-      if (!(await hrvStorage.updateMeasurementNotes(measurement, notes))) {
-        const latest = await hrvStorage.getMeasurementById(measurement.id);
-        const index = measurements.value.findIndex(({ id }) => id === measurement.id);
-        if (index !== -1) measurements.value.splice(index, 1, ...(latest ? [latest] : []));
-        measurementSaveError.value =
-          'This result was deleted or changed in another window. Copy your notes before you close it.';
-        return;
-      }
-      // Only notes changed. Keep the editor locked through dismissal and skip a full IndexedDB scan.
-      const index = measurements.value.findIndex(({ id }) => id === measurement.id);
-      if (index !== -1) measurements.value[index] = { ...measurement, notes };
+  if (notes === measurement.notes) return closeResults();
+  await store(async () => {
+    if (await hrvStorage.updateMeasurementNotes(measurement, notes)) {
+      replaceReading(measurement.id, { ...measurement, notes });
       await closeResults();
-    }, 'Your notes could not be saved. Free some device storage, then try again.');
-    return;
-  }
-  await closeResults();
+      return;
+    }
+    const latest = await hrvStorage.getMeasurementById(measurement.id);
+    replaceReading(measurement.id, latest);
+    notesConflict.value = latest;
+    measurementSaveError.value = latest
+      ? 'Notes changed in another window. Compare the saved notes with your draft before replacing them.'
+      : 'This result was deleted in another window. Copy your notes before you close it.';
+  }, 'Your notes could not be saved. Free some device storage, then try again.');
 }
 
 /** Back and Escape step out of a saved result. A new one has to be saved or discarded. */
@@ -1272,6 +1254,7 @@ async function deleteOpenedResult() {
   const { id } = openedMeasurement.value;
   const problem = 'This result could not be deleted. Please try again.';
   if (!(await store(() => hrvStorage.deleteMeasurement(id), problem))) return;
+  replaceReading(id, null);
   closeResults();
   await loadRecentResults();
   await nextTick();
@@ -1291,24 +1274,32 @@ function onAssessmentComplete(routine?: BreathingConfig) {
   assessmentNotice.value = `Assessment saved.${routine ? ` “${routine.name}” is ready in Routines.` : ''}`;
 }
 
-// Data loading
+let historyRequest = 0;
+let assessmentRequest = 0;
 async function loadRecentResults() {
+  const request = ++historyRequest;
   try {
-    measurements.value = await hrvStorage.getMeasurements();
+    const readings = await hrvStorage.getMeasurements();
+    if (request !== historyRequest) return;
+    measurements.value = readings;
+    historyReadFailed.value = false;
   } catch {
-    // IndexedDB may not be available in tests
+    if (request === historyRequest) historyReadFailed.value = true;
   }
 }
 
 async function loadLatestAssessment() {
+  const request = ++assessmentRequest;
   try {
-    latestAssessment.value = await hrvStorage.getLatestAssessment();
+    const result = await hrvStorage.getLatestAssessment();
+    if (request !== assessmentRequest) return;
+    latestAssessment.value = result;
+    assessmentReadFailed.value = false;
   } catch {
-    // IndexedDB may not be available in tests
+    if (request === assessmentRequest) assessmentReadFailed.value = true;
   }
 }
 
-// Formatting helpers
 function formatDuration(seconds: number): string {
   const minutes = Math.floor(seconds / 60);
   const remaining = seconds % 60;
@@ -1324,21 +1315,20 @@ function formatTimer(seconds: number): string {
 
 function formatDate(date: Date): string {
   if (!(date instanceof Date) || isNaN(date.getTime())) return '';
-  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  return mediumDateFormat.format(date);
 }
 
-// Lifecycle
 useAppLifecycle({
   onInactive: () => {
     appIsActive = false;
-    lifecycleGeneration += 1;
-    startGeneration += 1;
-    if (pendingStartGeneration !== null) {
+    const wasStartPending = !!pendingStart.value && !pendingStart.value.signal.aborted;
+    if (wasStartPending) {
+      pendingStart.value?.abort();
       permissionError.value = MEASUREMENT_INTERRUPTION_MESSAGE;
       showRecoveryActions.value = false;
       showPrep.value = true;
     }
-    interruptMeasurement();
+    interruptMeasurement(wasStartPending);
   },
   onActive: () => {
     appIsActive = true;
@@ -1346,6 +1336,7 @@ useAppLifecycle({
 });
 
 onMounted(async () => {
+  navigator.mediaDevices?.addEventListener?.('devicechange', refreshCameras);
   await hrvStorage.initialize();
   await Promise.all([loadRecentResults(), loadLatestAssessment()]);
 });
@@ -1353,8 +1344,8 @@ onMounted(async () => {
 onUnmounted(() => {
   if (rawSignalAnimId !== null) cancelAnimationFrame(rawSignalAnimId);
   appIsActive = false;
-  lifecycleGeneration += 1;
-  startGeneration += 1;
+  pendingStart.value?.abort();
+  navigator.mediaDevices?.removeEventListener?.('devicechange', refreshCameras);
   if (measurementSession) {
     if (selectedSensor.value === 'dual') sensorFusionService.reset();
     measurementSession.interrupt('Measurement closed before completion.');

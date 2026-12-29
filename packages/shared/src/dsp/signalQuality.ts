@@ -17,7 +17,6 @@ import { mean, standardDeviation, median } from './statistics.js';
 export function assessSignalQuality(signal: number[], peaks: DetectedPeak[]): number {
   if (peaks.length < 2) return 0;
 
-  // Inter-peak intervals
   const intervals: number[] = [];
   for (let i = 1; i < peaks.length; i++) {
     intervals.push(peaks[i].index - peaks[i - 1].index);
@@ -28,7 +27,6 @@ export function assessSignalQuality(signal: number[], peaks: DetectedPeak[]): nu
   // Coefficient of variation: lower = more regular
   const intervalCV = intervalMean > 0 ? intervalStd / intervalMean : 1;
 
-  // Amplitude consistency
   const amplitudes = peaks.map((p) => p.amplitude);
   const ampMean = mean(amplitudes);
   const ampStd = standardDeviation(amplitudes);
@@ -38,12 +36,10 @@ export function assessSignalQuality(signal: number[], peaks: DetectedPeak[]): nu
   const signalStd = standardDeviation(signal);
   const snrScore = signalStd > 0 ? Math.min(1, ampMean / (2 * signalStd)) : 0;
 
-  // Convert CVs to scores (0 = bad, 1 = perfect)
   // CV of 0 = perfect regularity, CV of 1+ = poor
   const regularityScore = Math.max(0, 1 - intervalCV);
   const consistencyScore = Math.max(0, 1 - ampCV);
 
-  // Weighted combination
   return Math.max(0, Math.min(1, 0.4 * regularityScore + 0.3 * consistencyScore + 0.3 * snrScore));
 }
 
@@ -62,7 +58,6 @@ export function assessIBIQuality(intervals: number[]): number {
     return ibi >= 300 && ibi <= 2000 ? 1 : 0;
   }
 
-  // Check physiological range
   const inRangeCount = intervals.filter((ibi) => ibi >= 300 && ibi <= 2000).length;
   const rangeScore = inRangeCount / intervals.length;
 
@@ -73,7 +68,6 @@ export function assessIBIQuality(intervals: number[]): number {
     const start = Math.max(0, i - 2);
     const end = Math.min(intervals.length, i + 3);
     const window = [...intervals.slice(start, i), ...intervals.slice(i + 1, end)];
-    if (window.length === 0) continue;
     const localMedian = median(window);
     if (localMedian > 0) {
       const relativeChange = Math.abs(intervals[i] - localMedian) / localMedian;

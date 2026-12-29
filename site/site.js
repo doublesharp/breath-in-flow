@@ -125,7 +125,10 @@
       const names = links.map((link) => link.dataset.file.replace('{version}', version));
       const available = new Set(
         assets
-          .filter((asset) => asset.state !== 'open' && asset.size !== 0)
+          .filter(
+            (asset) =>
+              asset?.state === 'uploaded' && Number.isSafeInteger(asset.size) && asset.size > 0
+          )
           .map((asset) => asset.name)
       );
       if (new Set(names).size !== 7 || !names.every((name) => available.has(name))) return;

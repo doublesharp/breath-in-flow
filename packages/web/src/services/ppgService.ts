@@ -11,9 +11,12 @@ import { Capacitor } from '@capacitor/core';
 import { Torch } from '@capawesome/capacitor-torch';
 import { getPermissionDeniedMessage } from './permissionService';
 import {
+  estimateHeartRateByAutocorrelation,
   sensorStartFailure,
+  type SensorCallbacks,
   type SensorStartFailureReason,
   type SensorStartResult,
+  type SensorStatus,
 } from './sensorTypes';
 
 const PPG_DEBUG = import.meta.env.DEV && import.meta.env.VITE_PPG_DEBUG === 'true';
@@ -21,8 +24,16 @@ const DEFAULT_LOW_CUT_HZ = 0.7;
 const DEFAULT_HIGH_CUT_HZ = 3.5;
 const DEFAULT_FILTER_ORDER = 4;
 const ADAPTIVE_FILTER_ORDER = 2;
+const ADAPTIVE_CUTOFF_HYSTERESIS_HZ = 0.35;
 const REACQUISITION_SAMPLES = 10;
-const REACQUISITION_MAX_RANGE = 5;
+const REACQUISITION_MAX_STEP = 5;
+const MAX_BRIGHTNESS_STEP = 15;
+const MIN_BEAT_FRAMES = 12; // 400 ms at 30 Hz
+const MAX_BEAT_FRAMES = 45; // 1500 ms at 30 Hz
+
+function invalidBrightness(value: number): boolean {
+  return !Number.isFinite(value) || value < 1 || value > 254;
+}
 
 function debugLog(message: string, ...args: unknown[]): void {
   if (PPG_DEBUG) {
@@ -36,22 +47,14 @@ function debugWarn(message: string, ...args: unknown[]): void {
   }
 }
 
-export type PPGStatus = 'idle' | 'initializing' | 'capturing' | 'error';
-
-export interface PPGCallbacks {
-  onIBI?: (sample: IBISample) => void;
-  onHeartRateEstimate?: (estimate: HeartRateEstimate) => void;
-  onRawSignal?: (value: number, timestamp: number) => void;
-  onQualityChange?: (quality: number) => void;
-  onError?: (error: Error) => void;
-  onStatusChange?: (status: PPGStatus) => void;
-}
+export type PPGStatus = SensorStatus;
+export type PPGCallbacks = SensorCallbacks;
 
 export interface PPGStartOptions {
   callbacks?: PPGCallbacks;
   /** Use a specific camera by deviceId. If not set, uses the default rear camera. */
   cameraDeviceId?: string;
-  /** Disable the torch/flash. Default: true (torch enabled). */
+  /** Try to enable the torch unless explicitly disabled. */
   torchEnabled?: boolean;
 }
 
@@ -62,10 +65,7 @@ interface CandidateCaptureResources {
   canvas: HTMLCanvasElement | null;
   ctx: CanvasRenderingContext2D | null;
   torchEnabled: boolean;
-  torchIntent: {
-    native: boolean;
-    web: boolean;
-  };
+  nativeTorchRequested: boolean;
   nativeTorchDisableRequested: boolean;
 }
 
@@ -95,10 +95,10 @@ class PPGService {
   private callbacks: PPGCallbacks = {};
   private startGeneration = 0;
   private pendingStartPromise: Promise<SensorStartResult> | null = null;
+  private cancelStart: ((message: string) => void) | null = null;
   private pendingCandidate: CandidateCaptureResources | null = null;
   private nativeTorchDesiredGeneration: number | null = null;
 
-  // Signal processing
   private bandpassFilter: SOSFilter;
   private peakDetector: StreamingPeakDetector;
   private lightBuffer: number[] = [];
@@ -106,7 +106,6 @@ class PPGService {
   private lastPeakTimestamp: number | null = null;
   private signalQuality: number = 0;
 
-  // Rolling normalization buffer (for normalizing filtered signal before peak detection)
   private normBuffer: number[] = [];
   private readonly NORM_WINDOW = 90; // 3 seconds at 30fps
 
@@ -118,13 +117,11 @@ class PPGService {
   private frameCount: number = 0;
   private torchEnabled: boolean = false;
 
-  // Adaptive bandpass state
   private adaptiveFilterFrameCount: number = 0;
   private recentIBIsMs: number[] = []; // Recent IBI values for adaptive filter
   private currentLowCut: number = DEFAULT_LOW_CUT_HZ;
   private currentHighCut: number = DEFAULT_HIGH_CUT_HZ;
 
-  // Configuration
   private readonly SAMPLE_RATE = 30; // fps
   private readonly BUFFER_SIZE = 300; // 10 seconds at 30fps
   private readonly MIN_PEAK_DISTANCE_SAMPLES = 9; // 300ms at 30fps ≈ 200 BPM max
@@ -133,9 +130,6 @@ class PPGService {
   private readonly ADAPTIVE_FILTER_INTERVAL = 300; // frames between adaptive filter updates (~10s)
 
   constructor() {
-    // 4th-order Butterworth bandpass 0.7-3.5 Hz (42-210 BPM)
-    // Higher order = sharper rolloff = better rejection of baseline drift
-    // Narrower band = less noise, more focused on cardiac frequency
     this.bandpassFilter = this.createDefaultBandpassFilter();
     this.peakDetector = new StreamingPeakDetector({
       minPeakDistance: this.MIN_PEAK_DISTANCE_SAMPLES,
@@ -183,14 +177,13 @@ class PPGService {
     const canContinue = () =>
       generation === undefined ||
       (candidate ? this.ownsCandidate(candidate) : this.ownsStart(generation));
-    // Strategy 1: Native Capacitor torch plugin (most reliable on mobile)
     if (Capacitor.isNativePlatform()) {
       try {
         const { available } = await Torch.isAvailable();
         if (!canContinue()) return false;
         if (available) {
           if (candidate) {
-            candidate.torchIntent.native = true;
+            candidate.nativeTorchRequested = true;
             this.nativeTorchDesiredGeneration = candidate.generation;
           }
           await Torch.enable();
@@ -215,7 +208,6 @@ class PPGService {
     }
     if (!canContinue()) return false;
 
-    // Strategy 2: WebView MediaStream torch constraint (Chrome desktop, some Android)
     if (stream) {
       const tracks = stream.getVideoTracks();
       if (tracks.length > 0) {
@@ -223,7 +215,6 @@ class PPGService {
         try {
           const capabilities = track.getCapabilities?.() as Record<string, unknown> | undefined;
           if (capabilities?.torch) {
-            if (candidate) candidate.torchIntent.web = true;
             await track.applyConstraints({
               advanced: [{ torch: true } as MediaTrackConstraintSet],
             });
@@ -238,7 +229,6 @@ class PPGService {
 
         // Blind attempt — some devices support it without reporting in capabilities
         try {
-          if (candidate) candidate.torchIntent.web = true;
           await track.applyConstraints({
             advanced: [{ torch: true } as MediaTrackConstraintSet],
           });
@@ -310,11 +300,20 @@ class PPGService {
     const generation = ++this.startGeneration;
     this.callbacks = requestedCallbacks;
     this.setStatus('initializing');
-    const pending = this.startCapture(generation, options);
-    this.pendingStartPromise = pending;
-    void pending.finally(() => {
-      if (this.pendingStartPromise === pending) this.pendingStartPromise = null;
+    // getUserMedia, playback and torch prompts may never settle. Stop releases
+    // the caller immediately. Generation checks dispose of any late resources.
+    const cancelled = new Promise<SensorStartResult>((resolve) => {
+      this.cancelStart = (message) => resolve(sensorStartFailure('start-failed', message));
     });
+    const pending = Promise.race([this.startCapture(generation, options), cancelled]).finally(
+      () => {
+        if (this.pendingStartPromise === pending) {
+          this.pendingStartPromise = null;
+          this.cancelStart = null;
+        }
+      }
+    );
+    this.pendingStartPromise = pending;
     return pending;
   }
 
@@ -329,10 +328,7 @@ class PPGService {
       canvas: null,
       ctx: null,
       torchEnabled: false,
-      torchIntent: {
-        native: false,
-        web: false,
-      },
+      nativeTorchRequested: false,
       nativeTorchDisableRequested: false,
     };
     const useTorch = options.torchEnabled !== false;
@@ -343,7 +339,6 @@ class PPGService {
         throw new Error('Camera not available on this device. Please use a device with a camera.');
       }
 
-      // Build video constraints — use specific camera if provided
       const videoConstraints: MediaTrackConstraints = {
         width: { ideal: 320 },
         height: { ideal: 240 },
@@ -358,11 +353,14 @@ class PPGService {
       candidate.stream = await mediaDevices.getUserMedia({ video: videoConstraints });
       if (!this.ownsStart(generation)) return this.cancelCandidate(candidate);
       this.pendingCandidate = candidate;
-      // Another app can take the camera in split screen. Stopping the track here never fires this.
-      for (const track of candidate.stream.getTracks()) {
+      const tracks = candidate.stream.getVideoTracks();
+      if (!tracks.length || tracks.some((track) => track.readyState === 'ended')) {
+        throw new Error('No live camera track was received.');
+      }
+      for (const track of tracks) {
         track.onended = () => {
-          if (generation !== this.startGeneration || this.status !== 'capturing') return;
-          this.callbacks.onError?.(new Error('The camera stopped. Another app may be using it.'));
+          if (generation !== this.startGeneration) return;
+          this.finishCapture(new Error('The camera stopped. Another app may be using it.'));
         };
       }
 
@@ -382,7 +380,6 @@ class PPGService {
       candidate.video.style.opacity = '0.01';
       document.body.appendChild(candidate.video);
 
-      // Reset processing state
       this.resetSignal();
 
       // Start video playback — must happen before torch and canvas setup
@@ -390,7 +387,7 @@ class PPGService {
       if (!this.ownsCandidate(candidate)) return this.cancelCandidate(candidate);
       debugLog('PPG: Video playing, readyState:', candidate.video.readyState);
 
-      await new Promise<void>((resolve) => {
+      await new Promise<void>((resolve, reject) => {
         let attempts = 0;
         const checkReady = () => {
           attempts++;
@@ -402,9 +399,7 @@ class PPGService {
             );
             resolve();
           } else if (attempts > 150) {
-            // Timeout after ~5 seconds, use defaults
-            debugWarn('PPG: Video dimension timeout, using defaults 320x240');
-            resolve();
+            reject(new Error('The camera did not deliver a frame.'));
           } else {
             requestAnimationFrame(checkReady);
           }
@@ -413,13 +408,15 @@ class PPGService {
       });
       if (!this.ownsCandidate(candidate)) return this.cancelCandidate(candidate);
 
-      const vw = candidate.video.videoWidth || 320;
-      const vh = candidate.video.videoHeight || 240;
+      const vw = candidate.video.videoWidth;
+      const vh = candidate.video.videoHeight;
+      if (!(vw >= 2 && vh >= 2)) throw new Error('Camera frame is too small to sample.');
       debugLog(`PPG: Canvas size ${vw}x${vh}`);
       candidate.canvas = document.createElement('canvas');
       candidate.canvas.width = vw;
       candidate.canvas.height = vh;
       candidate.ctx = candidate.canvas.getContext('2d', { willReadFrequently: true });
+      if (!candidate.ctx) throw new Error('Camera frame processing is unavailable.');
 
       if (useTorch) {
         candidate.torchEnabled = await this.enableTorchFor(candidate.stream, generation, candidate);
@@ -429,6 +426,9 @@ class PPGService {
       }
 
       if (!this.ownsCandidate(candidate)) return this.cancelCandidate(candidate);
+      if (tracks.some((track) => track.readyState === 'ended')) {
+        throw new Error('The camera stopped during startup.');
+      }
       this.pendingCandidate = null;
       this.stream = candidate.stream;
       this.video = candidate.video;
@@ -519,12 +519,19 @@ class PPGService {
     return sensorStartFailure('start-failed', 'Camera startup was cancelled.');
   }
 
+  private releaseStream(stream: MediaStream): void {
+    for (const track of stream.getTracks()) {
+      track.onended = null;
+      track.stop();
+    }
+  }
+
   private disposeCandidate(candidate: CandidateCaptureResources): void {
     if (this.pendingCandidate === candidate) this.pendingCandidate = null;
 
     const stream = candidate.stream;
     candidate.stream = null;
-    stream?.getTracks().forEach((track) => track.stop());
+    if (stream) this.releaseStream(stream);
 
     const video = candidate.video;
     candidate.video = null;
@@ -537,7 +544,7 @@ class PPGService {
     candidate.ctx = null;
 
     if (
-      candidate.torchIntent.native &&
+      candidate.nativeTorchRequested &&
       !candidate.nativeTorchDisableRequested &&
       Capacitor.isNativePlatform()
     ) {
@@ -547,7 +554,6 @@ class PPGService {
       }
       void this.disableNativeTorchForGeneration(candidate.generation);
     }
-    candidate.torchEnabled = false;
   }
 
   private scheduleNextFrame(generation = this.startGeneration): void {
@@ -564,43 +570,39 @@ class PPGService {
   }
 
   private lastRawValue: number = -1;
-  private reacquisitionValues: number[] = [];
+  private reacquiring: { previous: number; count: number } | null = null;
+  private unchangedFrames = 0;
   private signalInterrupted = false;
 
   // Exposed for testing purposes
   public processSignalSample(value: number, timestamp: number): IBISample | null {
-    // Skip samples where the signal is clearly invalid (camera blocked or saturated)
-    if (value < 1 || value > 254) {
-      this.reacquisitionValues = [];
+    if (invalidBrightness(value)) {
+      this.reacquiring = null;
       return this.rejectSignalSample(timestamp);
     }
 
-    // Rate-of-change filter: reject sudden jumps from finger movement.
-    // A real heartbeat causes ~2-5 units change per frame at 30fps.
-    // Finger shifts cause 20+ unit jumps. Skip the sample and hold the
-    // last good value to avoid injecting a massive transient into the filter.
-    if (this.lastRawValue > 0) {
-      const delta = Math.abs(value - this.lastRawValue);
-      if (delta > 15) {
-        // Reacquire a shifted baseline only after a short, stable run. Comparing
-        // only against the old baseline would reject every new frame forever.
-        const min = Math.min(value, ...this.reacquisitionValues);
-        const max = Math.max(value, ...this.reacquisitionValues);
-        if (max - min > REACQUISITION_MAX_RANGE) this.reacquisitionValues = [];
-        this.reacquisitionValues.push(value);
-        if (this.reacquisitionValues.length < REACQUISITION_SAMPLES) {
-          return this.rejectSignalSample(timestamp);
-        }
-      }
+    // A new light level can still contain a pulse. Bound the change between
+    // consecutive frames instead of requiring the whole waveform to fit a narrow band.
+    if (this.lastRawValue > 0 && Math.abs(value - this.lastRawValue) > MAX_BRIGHTNESS_STEP) {
+      const prior = this.reacquiring;
+      const count =
+        prior && Math.abs(value - prior.previous) <= REACQUISITION_MAX_STEP ? prior.count + 1 : 1;
+      this.reacquiring = { previous: value, count };
+      if (count < REACQUISITION_SAMPLES) return this.rejectSignalSample(timestamp);
     }
+    this.reacquiring = null;
+
+    // A step rings through the bandpass filter after the camera signal is flat.
+    // Keep quantized troughs between real pulses but reject peaks on a plateau.
+    this.unchangedFrames = value === this.lastRawValue ? this.unchangedFrames + 1 : 0;
+    if (this.unchangedFrames >= MAX_BEAT_FRAMES) return this.rejectSignalSample(timestamp);
+
     // Start a fresh filter at the current light level. From zero, it would see a step far
     // larger than the pulse and miss the next few seconds of beats.
     if (this.signalInterrupted || this.lastRawValue < 0) this.bandpassFilter.settleAt(value);
-    this.reacquisitionValues = [];
     this.signalInterrupted = false;
     this.lastRawValue = value;
 
-    // Pass through bandpass filter
     const filtered = this.bandpassFilter.filter(value);
 
     // Keep the input as well, so a new filter can warm up on the same samples.
@@ -637,19 +639,17 @@ class PPGService {
       normalized = std > 1e-8 ? (filtered - mean) / std : 0;
     }
 
-    // Debug logging every 60 frames (~2 seconds)
     if (this.frameCount % 60 === 0 && this.frameCount > 0) {
       debugLog(
         `PPG signal: raw=${value.toFixed(1)} filtered=${filtered.toFixed(4)} normalized=${normalized.toFixed(3)} bufLen=${this.rawBuffer.length}`
       );
     }
 
-    // Feed the normalized signal to the streaming peak detector
     const peak = this.peakDetector.addSample(normalized, timestamp);
 
     let ibiSample: IBISample | null = null;
 
-    if (peak !== null) {
+    if (peak !== null && this.unchangedFrames < MIN_BEAT_FRAMES) {
       const peakTimestamp = peak.timestamp ?? timestamp;
 
       if (this.lastPeakTimestamp !== null) {
@@ -659,6 +659,9 @@ class PPGService {
         // the origin to it would shorten every subsequent interval.
         if (interval < 400) return null;
         if (interval <= 1500) {
+          if (this.signalQuality === 0 && this.rawBuffer.length >= this.QUALITY_CHECK_INTERVAL) {
+            this.updateSignalQuality();
+          }
           ibiSample = {
             timestamp: peakTimestamp,
             interval,
@@ -667,7 +670,6 @@ class PPGService {
           };
           this.callbacks.onIBI?.(ibiSample);
 
-          // Track recent IBIs for adaptive bandpass filter
           this.recentIBIsMs.push(interval);
           if (this.recentIBIsMs.length > 10) {
             this.recentIBIsMs.shift();
@@ -682,6 +684,12 @@ class PPGService {
   }
 
   private rejectSignalSample(timestamp: number): null {
+    this.interruptSignal();
+    this.callbacks.onRawSignal?.(0, timestamp);
+    return null;
+  }
+
+  private interruptSignal(): void {
     if (!this.signalInterrupted) {
       this.signalInterrupted = true;
       this.lastPeakTimestamp = null;
@@ -696,8 +704,6 @@ class PPGService {
         this.callbacks.onQualityChange?.(0);
       }
     }
-    this.callbacks.onRawSignal?.(0, timestamp);
-    return null;
   }
 
   /**
@@ -711,64 +717,28 @@ class PPGService {
     // Need at least 5 seconds of data (150 samples at 30fps)
     if (this.rawBuffer.length < 150) return null;
 
-    const data = this.rawBuffer.slice(-150); // last 5 seconds
-    const N = data.length;
+    const result = estimateHeartRateByAutocorrelation(this.rawBuffer.slice(-150), {
+      sampleRateHz: this.SAMPLE_RATE,
+      minBpm: 40,
+      maxBpm: 180,
+      minCorrelation: 0.3,
+    });
 
-    // Compute mean
-    let mean = 0;
-    for (let i = 0; i < N; i++) mean += data[i];
-    mean /= N;
-
-    // Subtract mean
-    const centered = data.map((v) => v - mean);
-
-    // Compute autocorrelation for lags corresponding to 40-180 BPM
-    // 40 BPM = 1.5s = 45 samples at 30fps
-    // 180 BPM = 0.33s = 10 samples at 30fps
-    const minLag = Math.round((this.SAMPLE_RATE * 60) / 180); // ~10
-    const maxLag = Math.round((this.SAMPLE_RATE * 60) / 40); // ~45
-
-    let bestLag = 0;
-    let bestCorr = -Infinity;
-
-    for (let lag = minLag; lag <= maxLag && lag < N; lag++) {
-      let corr = 0;
-      let norm1 = 0;
-      let norm2 = 0;
-      const len = N - lag;
-      for (let i = 0; i < len; i++) {
-        corr += centered[i] * centered[i + lag];
-        norm1 += centered[i] * centered[i];
-        norm2 += centered[i + lag] * centered[i + lag];
-      }
-      const denom = Math.sqrt(norm1 * norm2);
-      const ncc = denom > 0 ? corr / denom : 0;
-
-      if (ncc > bestCorr) {
-        bestCorr = ncc;
-        bestLag = lag;
-      }
-    }
-
-    // Only accept if autocorrelation is strong enough (> 0.3)
-    if (bestCorr < 0.3 || bestLag === 0) {
+    if (!result) {
       if (this.frameCount % 150 === 0) {
-        debugLog(`PPG autocorr: bestCorr=${bestCorr.toFixed(3)} bestLag=${bestLag} — too weak`);
+        debugLog('PPG autocorr: correlation too weak');
       }
       return null;
     }
 
-    const intervalMs = (bestLag / this.SAMPLE_RATE) * 1000;
-    const hr = 60000 / intervalMs;
-
     debugLog(
-      `PPG autocorr: HR=${hr.toFixed(1)} BPM (lag=${bestLag}, corr=${bestCorr.toFixed(3)}, interval=${intervalMs.toFixed(0)}ms)`
+      `PPG autocorr: HR=${result.bpm.toFixed(1)} BPM (lag=${result.lag}, corr=${result.correlation.toFixed(3)}, interval=${result.intervalMs.toFixed(0)}ms)`
     );
 
     const estimate: HeartRateEstimate = {
       timestamp: performance.now(),
-      bpm: hr,
-      quality: Math.min(1, bestCorr), // correlation strength as quality
+      bpm: result.bpm,
+      quality: Math.min(1, result.correlation), // correlation strength as quality
       source: 'ppg',
       method: 'autocorrelation-estimate',
     };
@@ -796,18 +766,17 @@ class PPGService {
       return;
     }
 
-    // Estimate HR from mean IBI
     const meanIBI = this.recentIBIsMs.reduce((sum, v) => sum + v, 0) / this.recentIBIsMs.length;
     const hrHz = 1000 / meanIBI; // convert ms to Hz
 
-    // Adjust cutoffs: low = HR * 0.5, high = HR * 2.5, clamped to [0.7, 3.5]
     const newLowCut = Math.max(DEFAULT_LOW_CUT_HZ, hrHz * 0.5);
     const newHighCut = Math.min(DEFAULT_HIGH_CUT_HZ, hrHz * 2.5);
 
-    // Only rebuild if cutoffs changed meaningfully (>0.05 Hz)
+    // Only rebuild on a sustained heart-rate shift; normal RSA and mild drift must
+    // not repeatedly reset the peak timeline and drop coverage below trend thresholds.
     if (
-      Math.abs(newLowCut - this.currentLowCut) > 0.05 ||
-      Math.abs(newHighCut - this.currentHighCut) > 0.05
+      Math.abs(newLowCut - this.currentLowCut) > ADAPTIVE_CUTOFF_HYSTERESIS_HZ ||
+      Math.abs(newHighCut - this.currentHighCut) > ADAPTIVE_CUTOFF_HYSTERESIS_HZ
     ) {
       this.replaceFilter(newLowCut, newHighCut, ADAPTIVE_FILTER_ORDER);
     }
@@ -850,8 +819,12 @@ class PPGService {
     let time: number;
     if (metadata && Number.isFinite(metadata.mediaTime)) {
       const mediaMs = metadata.mediaTime * 1000;
-      this.cameraOriginMs ??= timestamp - mediaMs;
-      time = mediaMs === 0 ? timestamp : this.cameraOriginMs + mediaMs;
+      if (mediaMs > 0) {
+        this.cameraOriginMs ??= timestamp - mediaMs;
+        time = this.cameraOriginMs + mediaMs;
+      } else {
+        time = timestamp;
+      }
     } else {
       time = Math.floor(timestamp / this.FRAME_INTERVAL_MS + 1e-6) * this.FRAME_INTERVAL_MS;
     }
@@ -864,19 +837,19 @@ class PPGService {
     }
     this.lastFrameNumber = frameNumber;
 
-    // Draw current video frame to canvas
-    this.ctx.drawImage(this.video, 0, 0, this.canvas.width, this.canvas.height);
-
-    // Extract pixel data from central ROI (middle 50% of frame)
     const roiX = Math.floor(this.canvas.width * 0.25);
     const roiY = Math.floor(this.canvas.height * 0.25);
     const roiW = Math.floor(this.canvas.width * 0.5);
     const roiH = Math.floor(this.canvas.height * 0.5);
+    let pixels: Uint8ClampedArray;
+    try {
+      this.ctx.drawImage(this.video, 0, 0, this.canvas.width, this.canvas.height);
+      pixels = this.ctx.getImageData(roiX, roiY, roiW, roiH).data;
+    } catch {
+      this.finishCapture(new Error('Cannot read the camera image. Please restart the reading.'));
+      return;
+    }
 
-    const imageData = this.ctx.getImageData(roiX, roiY, roiW, roiH);
-    const pixels = imageData.data;
-
-    // Compute average green and red channel intensities (RGBA layout: R=0, G=1, B=2, A=3)
     let redSum = 0;
     let greenSum = 0;
     const pixelCount = roiW * roiH;
@@ -884,22 +857,18 @@ class PPGService {
       redSum += pixels[i]; // red channel
       greenSum += pixels[i + 1]; // green channel
     }
-    const redAvg = pixelCount > 0 ? redSum / pixelCount : 0;
-    const greenAvg = pixelCount > 0 ? greenSum / pixelCount : 0;
+    const redAvg = redSum / pixelCount;
+    const greenAvg = greenSum / pixelCount;
 
-    // Debug: log pixel values every 2 seconds (60 frames at 30fps)
     if (this.frameCount > 0 && this.frameCount % 60 === 0) {
       debugLog(
         `PPG frame ${this.frameCount}: R=${redAvg.toFixed(1)} G=${greenAvg.toFixed(1)} readyState=${this.video.readyState} torch=${this.torchEnabled}`
       );
     }
 
-    // Use whichever channel has a stronger, non-saturated signal.
-    // With flash on finger: red penetrates tissue best and saturates less.
-    // Green channel can saturate to 0 on some Android cameras when flash is on.
-    // Pick the channel that's not at 0 and not at 255 (saturated).
+    // Prefer red. With a flash over the finger, green can fall to zero.
     const primarySignal =
-      greenAvg < 1 || greenAvg > 254 ? redAvg : redAvg < 1 || redAvg > 254 ? greenAvg : redAvg;
+      invalidBrightness(redAvg) && !invalidBrightness(greenAvg) ? greenAvg : redAvg;
     this.resampleFrame(primarySignal, time);
     this.scheduleNextFrame(generation);
   }
@@ -907,28 +876,34 @@ class PPGService {
   /** The filters, peak distances, and quality windows all operate at 30 Hz. */
   private resampleFrame(value: number, time: number): void {
     const previous = this.previousFrame;
+    // Even a frame between 30 Hz slots can break continuity. Never interpolate
+    // across saturation, a displaced finger or an interruption.
+    if (invalidBrightness(value)) {
+      this.previousFrame = null;
+      this.processFrameSample(value, time);
+      return;
+    }
     this.previousFrame = { time, value };
-    if (!previous || time - previous.time > 3 * this.FRAME_INTERVAL_MS) {
-      if (previous) this.rejectSignalSample(time);
+    if (
+      !previous ||
+      time - previous.time > 3 * this.FRAME_INTERVAL_MS ||
+      Math.abs(value - previous.value) > MAX_BRIGHTNESS_STEP
+    ) {
+      if (previous) {
+        this.reacquiring = null;
+        this.interruptSignal();
+      }
       this.nextSampleTime = time;
     }
 
     while (this.nextSampleTime <= time + 1e-6) {
       const at = this.nextSampleTime;
       this.nextSampleTime += this.FRAME_INTERVAL_MS;
-      // Never interpolate through a saturation or a finger movement.
-      const interpolate =
-        previous &&
-        at < time - 1e-6 &&
-        previous.value >= 1 &&
-        previous.value <= 254 &&
-        value >= 1 &&
-        value <= 254 &&
-        Math.abs(value - previous.value) <= 15;
-      const sample = interpolate
-        ? previous.value +
-          ((value - previous.value) * (at - previous.time)) / (time - previous.time)
-        : value;
+      const sample =
+        previous && at < time - 1e-6
+          ? previous.value +
+            ((value - previous.value) * (at - previous.time)) / (time - previous.time)
+          : value;
       this.processFrameSample(sample, at);
     }
   }
@@ -939,13 +914,11 @@ class PPGService {
     this.frameCount++;
     this.adaptiveFilterFrameCount++;
 
-    // Periodically update adaptive bandpass filter
     if (this.adaptiveFilterFrameCount >= this.ADAPTIVE_FILTER_INTERVAL) {
       this.updateAdaptiveFilter();
       this.adaptiveFilterFrameCount = 0;
     }
 
-    // Periodically assess signal quality
     if (this.frameCount % this.QUALITY_CHECK_INTERVAL === 0 && this.rawBuffer.length >= 30) {
       this.updateSignalQuality();
     }
@@ -976,6 +949,10 @@ class PPGService {
   }
 
   public stop(): void {
+    this.finishCapture();
+  }
+
+  private finishCapture(error?: Error): void {
     if (
       this.status === 'idle' &&
       this.pendingStartPromise === null &&
@@ -984,6 +961,8 @@ class PPGService {
       return;
     }
     this.startGeneration += 1;
+    this.cancelStart?.(error?.message ?? 'Camera startup was cancelled.');
+    this.cancelStart = null;
     this.pendingStartPromise = null;
 
     if (this.pendingCandidate) {
@@ -1001,16 +980,13 @@ class PPGService {
 
     void this.disableTorch();
 
-    // Stop all media tracks (releases camera and torch)
     if (this.stream) {
-      this.stream.getTracks().forEach((track) => track.stop());
+      this.releaseStream(this.stream);
       this.stream = null;
     }
 
-    // Clean up DOM elements
     if (this.video) {
       this.video.srcObject = null;
-      // Remove from DOM (we appended it in start())
       if (this.video.parentNode) {
         this.video.parentNode.removeChild(this.video);
       }
@@ -1020,7 +996,8 @@ class PPGService {
     this.ctx = null;
 
     this.resetSignal();
-    this.setStatus('idle');
+    this.setStatus(error ? 'error' : 'idle');
+    if (error) this.callbacks.onError?.(error);
   }
 
   private resetSignal(): void {
@@ -1028,7 +1005,8 @@ class PPGService {
     this.rawBuffer = [];
     this.normBuffer = [];
     this.lastRawValue = -1;
-    this.reacquisitionValues = [];
+    this.reacquiring = null;
+    this.unchangedFrames = 0;
     this.signalInterrupted = false;
     this.lastPeakTimestamp = null;
     this.frameCount = 0;

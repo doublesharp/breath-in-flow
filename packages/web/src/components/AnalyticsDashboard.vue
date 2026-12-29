@@ -38,8 +38,10 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref } from 'vue';
-import { differenceInCalendarWeeks, startOfWeek, subWeeks } from 'date-fns';
+import { addWeeks, differenceInCalendarWeeks, startOfWeek, subWeeks } from 'date-fns';
 import { useStorage } from '../composables';
+import { useLocalDay } from '../composables/useLocalDay';
+import { MONDAY_WEEK_OPTIONS } from '../utils/formatting';
 import FlowIcon from './FlowIcon.vue';
 import PracticeTotals from './PracticeTotals.vue';
 import HoldTimeChart from './charts/HoldTimeChart.vue';
@@ -47,7 +49,7 @@ import SessionsPerWeekChart from './charts/SessionsPerWeekChart.vue';
 
 const emit = defineEmits<{ practice: [] }>();
 
-// Wearables need a server for sign-in, so a build leaves the code out unless it asks for it.
+// Keep the wearable demo out of builds that don't enable it.
 const WearableInsights =
   import.meta.env.VITE_WEARABLES === 'true' ? defineAsyncComponent(() => import('./WearableInsights.vue')) : null;
 
@@ -57,21 +59,26 @@ const RANGES = [
   { weeks: 12, label: '12 weeks' },
   { weeks: 52, label: '1 year' },
 ];
-const MONDAY = { weekStartsOn: 1 } as const;
 
 const { getAllSessions, stats } = useStorage();
+const localDay = useLocalDay();
 const completedSessions = computed(() => getAllSessions().filter(({ status }) => status === 'COMPLETED'));
 
 // A range is only offered once there is history the shorter ones leave out.
 const ranges = computed(() => {
-  const first = Math.min(...completedSessions.value.map(({ startedAt }) => +new Date(startedAt)));
-  const weeksOfHistory = differenceInCalendarWeeks(new Date(), first, MONDAY) + 1;
+  let first = Infinity;
+  for (const { startedAt } of completedSessions.value) {
+    const time = +new Date(startedAt);
+    if (time < first) first = time;
+  }
+  const weeksOfHistory = differenceInCalendarWeeks(localDay.value, first, MONDAY_WEEK_OPTIONS) + 1;
   return RANGES.filter((_, index) => !index || RANGES[index - 1].weeks < weeksOfHistory);
 });
 const chosenWeeks = ref(8);
 const weeks = computed(() => Math.min(chosenWeeks.value, ranges.value[ranges.value.length - 1].weeks));
 const sessionsInRange = computed(() => {
-  const start = startOfWeek(subWeeks(new Date(), weeks.value - 1), MONDAY);
-  return completedSessions.value.filter(({ startedAt }) => new Date(startedAt) >= start);
+  const end = addWeeks(startOfWeek(localDay.value, MONDAY_WEEK_OPTIONS), 1);
+  const start = subWeeks(end, weeks.value);
+  return completedSessions.value.filter(({ startedAt }) => startedAt >= start && startedAt < end);
 });
 </script>

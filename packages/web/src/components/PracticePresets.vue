@@ -1,6 +1,5 @@
 <template>
-  <div class="preset-library space-y-7">
-    <!-- Delete Confirmation Modal -->
+  <div class="space-y-7">
     <Teleport to="body">
       <div
         v-if="showDeleteConfirmation"
@@ -51,7 +50,7 @@
           <FlowIcon name="x" />
         </button>
       </div>
-      <p data-testid="search-results" role="status" class="text-sm muted-copy whitespace-nowrap">
+      <p data-testid="search-results" role="status" class="text-sm text-muted whitespace-nowrap">
         {{ resultCount }} {{ resultCount === 1 ? 'routine' : 'routines' }}
       </p>
     </div>
@@ -64,14 +63,16 @@
       </div>
       <div v-if="configs.length === 0" class="saved-empty">
         <p>None yet</p>
-        <p class="muted-copy text-sm">Choose New routine to set your own rhythm and keep it here.</p>
+        <p class="text-muted text-sm">Choose New routine to set your own rhythm and keep it here.</p>
       </div>
       <div v-else class="routine-grid">
         <article v-for="config in filteredConfigs" :key="config.id" data-testid="saved-routine" class="routine-card">
           <div class="routine-card-heading">
             <div>
               <h4>{{ config.name }}</h4>
-              <span v-if="config.createdAt" class="text-xs muted-copy">{{ formatDate(config.createdAt) }}</span>
+              <span v-if="config.createdAt" class="text-xs text-muted">{{
+                mediumDateFormat.format(config.createdAt)
+              }}</span>
             </div>
             <RoutinePin v-if="config.id" :id="config.id" :name="config.name" />
           </div>
@@ -87,13 +88,13 @@
             <button
               type="button"
               :aria-label="'Edit ' + config.name"
-              class="btn-secondary min-h-11 min-w-11 !border-muted/65"
+              class="btn-secondary !border-muted/65"
               @click="emit('edit-config', config)"
             >
               Edit
             </button>
             <button
-              @click="deleteConfig(config.id!)"
+              @click="configToDelete = config"
               :aria-label="'Delete ' + config.name"
               class="routine-delete"
               title="Delete routine"
@@ -107,7 +108,7 @@
 
     <div v-if="resultCount === 0 && query" class="search-empty">
       <p class="text-lg">No routines match “{{ search.trim() }}”</p>
-      <p class="muted-copy mt-2">Try a name or a different breathing pattern.</p>
+      <p class="text-muted mt-2">Try a name or a different breathing pattern.</p>
     </div>
 
     <section v-if="presets.length" aria-labelledby="quick-presets-heading">
@@ -128,7 +129,7 @@
               :data-testid="'load-' + preset.id"
               :aria-label="'Use routine ' + preset.config.name"
               class="btn-secondary"
-              @click="loadPreset(preset)"
+              @click="emit('loadConfig', presetConfig(preset))"
             >
               Use routine
             </button>
@@ -169,7 +170,10 @@
               </ol>
             </div>
 
-            <div v-if="preset.guidance.progression" class="grid gap-3 sm:grid-cols-2">
+            <div
+              v-if="preset.guidance.progression"
+              class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3"
+            >
               <div class="rounded-lg bg-surface-inset p-3">
                 <h5 class="font-semibold text-sage">Endurance</h5>
                 <p class="mt-1">{{ preset.guidance.progression.endurance }}</p>
@@ -197,12 +201,14 @@
 import FlowIcon from './FlowIcon.vue';
 import { computed, nextTick, ref } from 'vue';
 import { useModalIsolation } from '../composables/useModalIsolation';
+import { prefersReducedMotion } from '../composables/useReducedMotion';
 import { useStorage } from '../composables';
 import { usePreferences } from '../composables/usePreferences';
+import { mediumDateFormat } from '../utils/formatting';
 import RoutinePin from './RoutinePin.vue';
 import PatternSummary from './PatternSummary.vue';
 import type { BreathingConfig } from '@breath-in-flow/shared';
-import { guidedPresets, presetConfig, type GuidedPreset } from '../data/guidedPresets';
+import { guidedPresets, presetConfig } from '../data/guidedPresets';
 
 const emit = defineEmits<{
   (e: 'loadConfig', config: BreathingConfig): void;
@@ -214,8 +220,8 @@ const storage = useStorage();
 const { pinnedIds, togglePin, saveError } = usePreferences();
 const configs = computed(() => storage.getAllConfigs());
 
-const showDeleteConfirmation = ref(false);
 const configToDelete = ref<BreathingConfig | null>(null);
+const showDeleteConfirmation = computed(() => !!configToDelete.value);
 const deleteError = ref('');
 const deleteDialogRef = ref<HTMLElement | null>(null);
 useModalIsolation(deleteDialogRef, showDeleteConfirmation, { onEscape: cancelDelete });
@@ -238,10 +244,6 @@ function clearSearch() {
 }
 const expandedGuidanceId = ref<string | null>(null);
 
-function loadPreset(preset: GuidedPreset) {
-  emit('loadConfig', presetConfig(preset));
-}
-
 async function toggleGuidance(id: string) {
   const isOpening = expandedGuidanceId.value !== id;
   expandedGuidanceId.value = isOpening ? id : null;
@@ -250,26 +252,8 @@ async function toggleGuidance(id: string) {
   await nextTick();
   document.getElementById(`routine-${id}`)?.scrollIntoView?.({
     block: 'nearest',
-    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    behavior: prefersReducedMotion() ? 'auto' : 'smooth',
   });
-}
-
-function formatDate(date?: Date): string {
-  if (!date) return '';
-  return new Date(date).toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
-
-function deleteConfig(id: string) {
-  const config = storage.getAllConfigs().find((c) => c.id === id);
-  if (config) {
-    deleteError.value = '';
-    configToDelete.value = config;
-    showDeleteConfirmation.value = true;
-  }
 }
 
 function confirmDelete() {
@@ -287,7 +271,7 @@ function confirmDelete() {
 }
 
 function cancelDelete() {
-  showDeleteConfirmation.value = false;
+  deleteError.value = '';
   configToDelete.value = null;
 }
 </script>

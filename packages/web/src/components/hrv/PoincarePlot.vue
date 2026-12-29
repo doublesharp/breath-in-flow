@@ -67,7 +67,7 @@ function draw() {
   }
 }
 
-watch(() => props.points, draw, { deep: true });
+watch(() => props.points, draw);
 onMounted(draw);
 useRedrawOnResize(draw);
 </script>

@@ -2,8 +2,6 @@
 <resources>
     <string name="app_name">Breath in Flow</string>
     <string name="title_activity_main">Breath in Flow</string>
-    <string name="package_name">com.breathinflow.app</string>
-    <string name="custom_url_scheme">com.breathinflow.app</string>
     <string name="practice_three">3 minutes</string>
     <string name="practice_favorite">Pinned routine</string>
 </resources>

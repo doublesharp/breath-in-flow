@@ -1,3 +1,4 @@
+import type { HrvMeasurement } from '@/composables/useHrvStorage';
 import type { HRVAnalysis } from '@breath-in-flow/shared';
 
 export const sampleAnalysis = {
@@ -51,3 +52,72 @@ export const sampleAnalysis = {
     instantaneousHR: [70.6, 69.0, 72.3, 69.8, 68.2, 73.2],
   },
 } satisfies HRVAnalysis;
+
+export function makeMeasurement(
+  overrides: Partial<HrvMeasurement> & { daysAgo?: number; hoursAgo?: number; rmssd?: number } = {}
+): HrvMeasurement {
+  const { daysAgo = 0, hoursAgo = 0, rmssd = 35, ...rest } = overrides;
+  const completedAt = new Date();
+  completedAt.setDate(completedAt.getDate() - daysAgo);
+  completedAt.setHours(completedAt.getHours() - hoursAgo);
+  return {
+    id: `m-${Math.random().toString(36).slice(2)}`,
+    type: 'quick-check',
+    startedAt: new Date(completedAt.getTime() - 300000),
+    completedAt,
+    durationSeconds: 300,
+    sensorMode: 'none',
+    eligibility: {
+      eligible: true,
+      reasons: [],
+      warnings: [],
+      availableMetrics: ['average-pulse', 'rmssd', 'pnn50', 'sdnn-short-recording'],
+      artifactPercentage: 1,
+      meanQuality: 0.95,
+      detectedBeatCount: 200,
+      observedDurationSeconds: 300,
+    },
+    analysis: {
+      timeDomain: {
+        meanRR: 900,
+        sdnn: 45,
+        rmssd,
+        pnn50: 20,
+        meanHR: 67,
+        minHR: 55,
+        maxHR: 80,
+        hrRange: 25,
+      },
+      frequencyDomain: {
+        available: true,
+        value: {
+          lfPowerNorm: 60,
+          hfPowerNorm: 40,
+          lfHfRatio: 1.5,
+          lfPeak: 0.1,
+          hfPeak: 0.25,
+          spectrum: [],
+        },
+      },
+      poincare: { available: true, value: { points: [] } },
+      resonance: {
+        available: true,
+        value: {
+          peakToTroughAmplitude: 12,
+          waveformSmoothness: 0.8,
+          phaseSynchrony: 0.75,
+          lfPeakCount: 1,
+          lfPeakAmplitude: 60,
+        },
+      },
+      quality: {
+        totalSamples: 200,
+        artifactsDetected: 2,
+        artifactPercentage: 1,
+        meanSignalQuality: 0.95,
+      },
+      raw: { rrIntervals: [], timestamps: [], instantaneousHR: [] },
+    },
+    ...rest,
+  };
+}

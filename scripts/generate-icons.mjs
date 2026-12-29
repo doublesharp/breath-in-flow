@@ -42,9 +42,6 @@ execFileSync('rsvg-convert', ['--version']);
 
 write(join(web, 'assets/icon.svg'), roundedIcon);
 write(join(web, 'public/favicon.svg'), roundedIcon);
-for (const name of ['splash', 'splash-dark']) {
-  write(join(web, `assets/${name}.svg`), svg(backdrop(100, 100) + centeredMark(100, 100, 64), 100));
-}
 
 const social = svg(
   backdrop(1200, 630) +

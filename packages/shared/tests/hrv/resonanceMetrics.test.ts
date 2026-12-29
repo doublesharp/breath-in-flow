@@ -1,3 +1,4 @@
+import { createRng } from '../random.js';
 import { describe, it, expect } from 'vitest';
 import { computeResonanceMetrics } from '../../src/hrv/resonanceMetrics.js';
 import { computeFrequencyDomainMetrics } from '../../src/hrv/frequencyDomain.js';
@@ -5,23 +6,11 @@ import { computeFrequencyDomainMetrics } from '../../src/hrv/frequencyDomain.js'
 const BREATHING_RATE_BPM = 5.5; // resonance frequency
 const BREATHING_FREQ_HZ = BREATHING_RATE_BPM / 60; // ~0.0917 Hz
 
-function createRng(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 0x100000000;
-  };
-}
-
 function availableSpectrum(result: ReturnType<typeof computeFrequencyDomainMetrics>) {
-  expect(result.available).toBe(true);
   if (!result.available) throw new Error(`expected available spectrum, received ${result.reason}`);
   return result.value.spectrum;
 }
 
-/**
- * Generate clean sinusoidal RR data at a specific breathing frequency.
- */
 function generateCleanSinusoidalRR(
   baseRR: number,
   amplitudeMs: number,
@@ -32,7 +21,6 @@ function generateCleanSinusoidalRR(
   const timestamps: number[] = [];
   let t = 0;
 
-  // Keep going until we exceed durationSec
   while (t / 1000 < durationSec) {
     timestamps.push(t);
     const rr = baseRR + amplitudeMs * Math.sin(2 * Math.PI * breathingFreqHz * (t / 1000));
@@ -115,6 +103,14 @@ describe('computeResonanceMetrics', () => {
     });
   });
 
+  it.each([1, 2, 3])('does not count a peak among %i zero-power LF points', (count) => {
+    const result = computeResonanceMetrics([1000, 900], [0, 1000], 6, [
+      ...Array.from({ length: count }, (_, i) => ({ frequency: 0.08 + 0.01 * i, power: 0 })),
+      { frequency: 0.2, power: 100 },
+    ]);
+    expect(result).toMatchObject({ lfPeakCount: 0, lfPeakAmplitude: 0, waveformSmoothness: 0 });
+  });
+
   it('counts peaks in the half-open LF band and excludes its HF boundary', () => {
     const result = computeResonanceMetrics([1000, 900], [0, 1000], 6, [
       { frequency: 0.04, power: 8 },
@@ -160,72 +156,32 @@ describe('computeResonanceMetrics', () => {
     );
   });
 
-  it('returns high waveform smoothness for clean sinusoidal oscillation at breathing freq', () => {
-    const { rrIntervals, timestamps } = generateCleanSinusoidalRR(1000, 80, BREATHING_FREQ_HZ, 120);
-    const freq = computeFrequencyDomainMetrics(rrIntervals, timestamps);
-    const result = computeResonanceMetrics(
-      rrIntervals,
-      timestamps,
-      BREATHING_RATE_BPM,
-      availableSpectrum(freq)
-    );
-
-    expect(result.waveformSmoothness).toBeGreaterThan(0.5);
-  });
-
-  it('returns high phase synchrony for clean sinusoidal data', () => {
-    const { rrIntervals, timestamps } = generateCleanSinusoidalRR(1000, 80, BREATHING_FREQ_HZ, 120);
-    const freq = computeFrequencyDomainMetrics(rrIntervals, timestamps);
-    const result = computeResonanceMetrics(
-      rrIntervals,
-      timestamps,
-      BREATHING_RATE_BPM,
-      availableSpectrum(freq)
-    );
-
-    expect(result.phaseSynchrony).toBeGreaterThan(0.5);
-  });
-
-  it('waveform smoothness is between 0 and 1', () => {
-    const { rrIntervals, timestamps } = generateCleanSinusoidalRR(1000, 50, BREATHING_FREQ_HZ, 60);
-    const freq = computeFrequencyDomainMetrics(rrIntervals, timestamps);
-    const result = computeResonanceMetrics(
-      rrIntervals,
-      timestamps,
-      BREATHING_RATE_BPM,
-      availableSpectrum(freq)
-    );
-
-    expect(result.waveformSmoothness).toBeGreaterThanOrEqual(0);
-    expect(result.waveformSmoothness).toBeLessThanOrEqual(1);
-  });
-
-  it('phase synchrony is between 0 and 1', () => {
-    const { rrIntervals, timestamps } = generateCleanSinusoidalRR(1000, 50, BREATHING_FREQ_HZ, 60);
-    const freq = computeFrequencyDomainMetrics(rrIntervals, timestamps);
-    const result = computeResonanceMetrics(
-      rrIntervals,
-      timestamps,
-      BREATHING_RATE_BPM,
-      availableSpectrum(freq)
-    );
-
-    expect(result.phaseSynchrony).toBeGreaterThanOrEqual(0);
-    expect(result.phaseSynchrony).toBeLessThanOrEqual(1);
-  });
-
-  it('peak-to-trough amplitude is non-negative', () => {
-    const { rrIntervals, timestamps } = generateCleanSinusoidalRR(1000, 50, BREATHING_FREQ_HZ, 60);
-    const freq = computeFrequencyDomainMetrics(rrIntervals, timestamps);
-    const result = computeResonanceMetrics(
-      rrIntervals,
-      timestamps,
-      BREATHING_RATE_BPM,
-      availableSpectrum(freq)
-    );
-
-    expect(result.peakToTroughAmplitude).toBeGreaterThanOrEqual(0);
-  });
+  it.each([
+    [60, 50],
+    [90, 60],
+    [120, 80],
+    [150, 80],
+  ])(
+    'finds a single dominant LF peak and synchronized oscillation over %i seconds',
+    (duration, amplitude) => {
+      const { rrIntervals, timestamps } = generateCleanSinusoidalRR(
+        1000,
+        amplitude,
+        BREATHING_FREQ_HZ,
+        duration
+      );
+      const spectrum = availableSpectrum(computeFrequencyDomainMetrics(rrIntervals, timestamps));
+      const result = computeResonanceMetrics(rrIntervals, timestamps, BREATHING_RATE_BPM, spectrum);
+      expect(result.waveformSmoothness).toBeGreaterThan(0.85);
+      expect(result.waveformSmoothness).toBeLessThanOrEqual(1);
+      expect(result.phaseSynchrony).toBeGreaterThan(0.99);
+      expect(result.phaseSynchrony).toBeLessThanOrEqual(1);
+      expect(result.peakToTroughAmplitude).toBeCloseTo(0.12 * amplitude, 0);
+      expect(result.lfPeakCount).toBe(1);
+      const lf = spectrum.filter((p) => p.frequency >= 0.04 && p.frequency < 0.15);
+      expect(result.lfPeakAmplitude).toBe(Math.max(...lf.map((p) => p.power)));
+    }
+  );
 
   it('keeps peak-to-trough amplitude stable across breathing-phase offsets', () => {
     const cycleMs = 10_000;
@@ -279,49 +235,6 @@ describe('computeResonanceMetrics', () => {
       availableSpectrum(freqNoisy)
     );
 
-    // Clean data should have higher smoothness than this fixed noisy fixture.
     expect(cleanResult.waveformSmoothness).toBeGreaterThan(noisyResult.waveformSmoothness);
-  });
-
-  it('lfPeakCount is non-negative integer', () => {
-    const { rrIntervals, timestamps } = generateCleanSinusoidalRR(1000, 60, BREATHING_FREQ_HZ, 90);
-    const freq = computeFrequencyDomainMetrics(rrIntervals, timestamps);
-    const result = computeResonanceMetrics(
-      rrIntervals,
-      timestamps,
-      BREATHING_RATE_BPM,
-      availableSpectrum(freq)
-    );
-
-    expect(result.lfPeakCount).toBeGreaterThanOrEqual(0);
-    expect(Number.isInteger(result.lfPeakCount)).toBe(true);
-  });
-
-  it('lfPeakAmplitude is non-negative', () => {
-    const { rrIntervals, timestamps } = generateCleanSinusoidalRR(1000, 60, BREATHING_FREQ_HZ, 90);
-    const freq = computeFrequencyDomainMetrics(rrIntervals, timestamps);
-    const result = computeResonanceMetrics(
-      rrIntervals,
-      timestamps,
-      BREATHING_RATE_BPM,
-      availableSpectrum(freq)
-    );
-
-    expect(result.lfPeakAmplitude).toBeGreaterThanOrEqual(0);
-  });
-
-  it('ideal resonance data yields lfPeakCount of 1', () => {
-    const { rrIntervals, timestamps } = generateCleanSinusoidalRR(1000, 80, BREATHING_FREQ_HZ, 150);
-    const freq = computeFrequencyDomainMetrics(rrIntervals, timestamps);
-    const result = computeResonanceMetrics(
-      rrIntervals,
-      timestamps,
-      BREATHING_RATE_BPM,
-      availableSpectrum(freq)
-    );
-
-    // Clean single-frequency oscillation should ideally have a single dominant LF peak
-    expect(result.lfPeakCount).toBeGreaterThanOrEqual(1);
-    expect(result.lfPeakCount).toBeLessThanOrEqual(5); // reasonable upper bound
   });
 });

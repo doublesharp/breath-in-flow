@@ -1,7 +1,7 @@
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
     <div ref="assessmentContentRef" class="flex min-h-0 flex-1 flex-col">
-      <div ref="stepRef" class="task-body">
+      <div ref="stepRef" class="task-body" :class="{ 'paced-body': isPacedPhase }">
         <div class="mx-auto flex min-h-full max-w-xl flex-col gap-6 py-6">
           <!-- ======================== INTRO PHASE ======================== -->
           <template v-if="phase === 'INTRO'">
@@ -92,6 +92,7 @@
 
             <p
               v-if="sensorStatusMessage"
+              ref="startNoticeRef"
               class="rounded-xl border border-clay/25 bg-clay/8 p-3 text-sm text-sand"
               role="status"
             >
@@ -158,7 +159,7 @@
               </p>
 
               <!-- The phone is under a fingertip or on the chest here, so the words are large and the sound leads. -->
-              <div v-else-if="isSensorTrial" class="trial-guide">
+              <div v-else-if="isSensorTrial" class="trial-guide sensor-guide">
                 <div>
                   <p
                     data-testid="sensor-breathing-phase"
@@ -173,10 +174,13 @@
                   </p>
                 </div>
                 <SignalQualityIndicator
+                  class="trial-signal"
                   :quality="sensorQuality"
-                  :sensor-type="selectedSensorMode === 'accelerometer' ? 'scg' : 'ppg'"
+                  :sensor-type="effectiveSensorMode === 'accelerometer' ? 'scg' : 'ppg'"
                 />
-                <p class="max-w-xs text-secondary">Follow the audio breathing cues. {{ activeSensor.reminder }}</p>
+                <p class="max-w-xs text-secondary">
+                  Follow the audio breathing cues. {{ activeMeasureSensor.reminder }}
+                </p>
               </div>
 
               <div v-else data-testid="breathing-visualizer" class="trial-guide">
@@ -216,7 +220,7 @@
             >
               <div class="flex flex-wrap items-baseline justify-between gap-x-4">
                 <h3 :id="`trial-${index}-title`">{{ trial.rate }} breaths/min</h3>
-                <p class="text-sm text-muted">{{ describeRhythm(trial) }}</p>
+                <p class="text-sm text-muted">{{ formatSessionPattern(trial) }}</p>
               </div>
               <p
                 v-if="!trialAnalyses[index] && selectedSensorMode !== 'none'"
@@ -284,13 +288,13 @@
               </button>
               <div v-if="openDetails[index]" :id="`trial-${index}-details`" class="space-y-5">
                 <template v-if="trialAnalyses[index]">
-                  <div v-if="resonanceValueAt(index)">
+                  <div v-if="trialResonanceValues[index]">
                     <HrOscillation
-                      :hr-data="getHrDataForTrial(index)"
+                      :hr-data="trialHrData[index]"
                       :inhale-seconds="trial.inhaleTime"
                       :exhale-seconds="trial.exhaleTime"
                     />
-                    <MetricRows class="mt-3" :rows="responseRows(resonanceValueAt(index)!)" />
+                    <MetricRows class="mt-3" :rows="trialResponseRows[index]" />
                   </div>
                   <p v-else class="rounded-xl bg-clay/8 p-3 text-sm text-sand">
                     Automatic breathing-response metrics were unavailable for this trial.
@@ -365,7 +369,7 @@
                 {{ selectedRate
                 }}<span class="text-xl font-normal tracking-normal text-secondary">&nbsp;breaths/min</span>
               </p>
-              <p class="mt-1 text-secondary">{{ describeRhythm(selectedTrial) }}</p>
+              <p class="mt-1 text-secondary">{{ formatSessionPattern(selectedTrial) }}</p>
             </header>
 
             <div class="chart-card !py-1" role="group" aria-label="Practice rate">
@@ -490,7 +494,7 @@ export function buildAssessmentTrials(
 
 <script setup lang="ts">
 import FlowIcon from './FlowIcon.vue';
-import { ref, reactive, computed, nextTick, onMounted, onUnmounted, watch } from 'vue';
+import { ref, reactive, shallowRef, computed, nextTick, onMounted, onUnmounted, watch } from 'vue';
 import BreathingVisualizer from './BreathingVisualizer.vue';
 import HrOscillation from './hrv/HrOscillation.vue';
 import MetricRows from './hrv/MetricRows.vue';
@@ -513,17 +517,19 @@ import {
   type AssessmentSymptom,
   type HrAmplitude,
   type WaveformSmoothness,
-  type IBISample,
   type HRVAnalysis,
   type ResonanceMetrics,
-  type HeartRateEstimate,
   type SoundTheme,
 } from '@breath-in-flow/shared';
-import { getPulseSensors, isComputer, oneSensorNotice, type PulseSensor } from '../constants/pulseSensors';
-import { ppgService } from '../services/ppgService';
-import { scgService } from '../services/scgService';
+import {
+  getPulseSensors,
+  isComputer,
+  oneSensorNotice,
+  resolveEffectiveSensor,
+  type PulseSensor,
+} from '../constants/pulseSensors';
 import { sensorFusionService } from '../services/sensorFusion';
-import type { FusedIBISample } from '../services/sensorFusion';
+import { startPulseSensorCapture } from '../services/pulseSensorCapture';
 import {
   CAPTURE_TRIM,
   CAPTURE_PADDING_SECONDS,
@@ -536,10 +542,8 @@ import { setScreenAwake } from '../services/screenWake';
 import { soundService } from '../services/soundService';
 import { ttsService } from '../services/ttsService';
 import { findSuggestedRate } from '../utils/assessmentScoring';
-import { breakBetweenParts, remainingPracticeTime } from '../utils/practiceSummary';
+import { breakBetweenParts, formatSessionPattern, remainingPracticeTime } from '../utils/practiceSummary';
 import { v4 as uuidv4 } from 'uuid';
-
-// ======================== Props & Emits ========================
 
 const props = defineProps<{
   soundEnabled?: boolean;
@@ -554,12 +558,8 @@ const emit = defineEmits<{
   complete: [routine?: BreathingConfig];
 }>();
 
-// ======================== Types ========================
-
 type AssessmentPhase = 'INTRO' | 'WARMUP' | 'TRIAL_BREATHING' | 'TRIAL_REST' | 'SCORING' | 'RESULT';
 type SensorMode = PulseSensor | 'none';
-
-// ======================== Sensor Mode ========================
 
 const selectedSensorMode = ref<SensorMode>(isComputer() ? 'none' : 'camera');
 
@@ -572,9 +572,14 @@ const sensorModes = [
     reminder: '',
   },
 ];
+const degradedSources = ref<Array<'ppg' | 'scg'>>([]);
+const effectiveSensorMode = computed<SensorMode>(() =>
+  resolveEffectiveSensor(selectedSensorMode.value, degradedSources.value)
+);
 const activeSensor = computed(() => sensorModes.find((mode) => mode.value === selectedSensorMode.value)!);
-
-// ======================== Scoring UI Options ========================
+const activeMeasureSensor = computed(
+  () => sensorModes.find((mode) => mode.value === effectiveSensorMode.value) ?? activeSensor.value
+);
 
 const symptomOptions: { value: AssessmentSymptom; label: string }[] = [
   { value: 'airHunger', label: 'Short of breath' },
@@ -595,20 +600,24 @@ const smoothnessOptions: { value: WaveformSmoothness; label: string }[] = [
   { value: 'verySmooth', label: 'Very smooth' },
 ];
 
-// ======================== Assessment State ========================
-
 const phase = ref<AssessmentPhase>('INTRO');
 const currentTrialIndex = ref(0);
 const isPaused = ref(false);
 const showCancelConfirm = ref(false);
 const assessmentContentRef = ref<HTMLElement | null>(null);
 const stepRef = ref<HTMLElement | null>(null);
+const startNoticeRef = ref<HTMLElement | null>(null);
 const phaseHeadingRef = ref<HTMLElement | null>(null);
 const cancelDialogRef = ref<HTMLElement | null>(null);
 const cancelSafeActionRef = ref<HTMLElement | null>(null);
 
 watch(phase, async () => {
   await nextTick();
+  if (phase.value === 'INTRO' && sensorStatusMessage.value && startNoticeRef.value) {
+    phaseHeadingRef.value?.focus({ preventScroll: true });
+    startNoticeRef.value.scrollIntoView?.({ block: 'center' });
+    return;
+  }
   // Every step shares this scroll area. Without this, a step opens as far down as the last one was scrolled.
   if (stepRef.value) stepRef.value.scrollTop = 0;
   phaseHeadingRef.value?.focus();
@@ -622,14 +631,12 @@ useModalIsolation(cancelDialogRef, showCancelConfirm, {
   },
 });
 
-// Warmup config (user-adjustable on INTRO)
 const assessmentConfig = reactive<AssessmentConfig>({
   warmupDurationSeconds: 120,
   warmupRate: 6.0,
   restDurationSeconds: 120,
 });
 
-// Build trials with computed repetitions
 const trials = ref<AssessmentTrial[]>(buildAssessmentTrials(ASSESSMENT_TRIALS));
 
 // Reactive timer config — mutated between phases
@@ -641,25 +648,28 @@ const timerConfig = reactive<BreathingConfig>({
   extendedHoldEnabled: false,
   secondExtendedHoldEnabled: false,
   targetSets: 1,
-  soundEnabled: props.soundEnabled ?? true,
-  soundTheme: props.soundTheme ?? 'wood',
-  ttsEnabled: props.ttsEnabled ?? false,
-  ttsVoice: props.ttsVoice,
+  ...audioPreferences(),
 });
 
+function audioPreferences() {
+  return {
+    soundEnabled: props.soundEnabled ?? true,
+    soundTheme: props.soundTheme ?? 'wood',
+    ttsEnabled: props.ttsEnabled ?? false,
+    ttsVoice: props.ttsVoice,
+  };
+}
+
 function syncAudioPreferences() {
-  timerConfig.soundEnabled = props.soundEnabled ?? true;
-  timerConfig.soundTheme = props.soundTheme ?? 'wood';
-  timerConfig.ttsEnabled = props.ttsEnabled ?? false;
-  timerConfig.ttsVoice = props.ttsVoice;
-  soundService.setEnabled(timerConfig.soundEnabled);
+  Object.assign(timerConfig, audioPreferences());
+  soundService.setEnabled(timerConfig.soundEnabled && !isPaused.value);
   soundService.setTheme(timerConfig.soundTheme);
   ttsService.setEnabled(timerConfig.ttsEnabled);
   ttsService.setVoiceByUri(timerConfig.ttsVoice ?? '');
 }
 
 onMounted(syncAudioPreferences);
-watch(() => [props.soundEnabled, props.soundTheme, props.ttsEnabled, props.ttsVoice], syncAudioPreferences);
+watch(audioPreferences, syncAudioPreferences);
 
 function previewAssessmentAudio() {
   if (timerConfig.ttsEnabled) void ttsService.speak('Full Breath In');
@@ -687,12 +697,16 @@ const timer = useBreathingTimer(timerConfig, {
 const restTimeRemaining = ref(120);
 let restIntervalId: ReturnType<typeof setInterval> | null = null;
 
-// ======================== Sensor / IBI State ========================
-
-const currentTrialIBIs = ref<IBISample[]>([]);
-const trialAnalyses = ref<(HRVAnalysis | null)[]>([null, null, null, null, null]);
+const trialAnalyses = shallowRef<(HRVAnalysis | null)[]>([null, null, null, null, null]);
 const sensorQuality = ref(0);
 const sensorStatusMessage = ref('');
+watch(
+  [sensorStatusMessage, startNoticeRef],
+  ([message, notice]) => {
+    if (message && phase.value === 'INTRO') notice?.scrollIntoView?.({ block: 'center' });
+  },
+  { flush: 'post' }
+);
 const trialSeconds = ref(0);
 const acquiring = ref(true);
 const isFinishingTrialData = computed(
@@ -705,10 +719,7 @@ let sensorTrialCompletionStarted = false;
 // When each trial's first paced breath began, on the clock that times the beats.
 const pacingStartedAt: number[] = [];
 
-// Trials with their pulse response and notes open while scoring
 const openDetails = reactive<boolean[]>([false, false, false, false, false]);
-
-// ======================== Computed ========================
 
 const currentTrial = computed(() => trials.value[currentTrialIndex.value]);
 
@@ -719,10 +730,6 @@ const isSensorTrial = computed(
 );
 
 const finishedTrials = computed(() => currentTrialIndex.value + (phase.value === 'TRIAL_REST' ? 1 : 0));
-
-function describeRhythm({ inhaleTime, exhaleTime }: { inhaleTime: number; exhaleTime: number }): string {
-  return `${inhaleTime}s in · ${exhaleTime}s out`;
-}
 
 const phaseHeaderText = computed(() => {
   if (phase.value === 'WARMUP') return 'Warm-up';
@@ -735,7 +742,7 @@ const phaseDetailText = computed(() => {
     return `Next: trial ${next + 1} of ${trials.value.length}, at ${trials.value[next]?.rate} breaths/min`;
   }
   const rate = phase.value === 'WARMUP' ? assessmentConfig.warmupRate : currentTrial.value.rate;
-  return breakBetweenParts(`${rate} breaths/min · ${describeRhythm(timerConfig)}`);
+  return breakBetweenParts(`${rate} breaths/min · ${formatSessionPattern(timerConfig)}`);
 });
 
 // A trial with a sensor breathes on past its two minutes until it has enough clean beats.
@@ -768,59 +775,53 @@ const trialRatings = computed(() =>
   })
 );
 
-// ======================== HRV Helpers ========================
+const trialResonanceValues = computed<(ResonanceMetrics | null)[]>(() =>
+  trialAnalyses.value.map((analysis) => (analysis?.resonance.available ? analysis.resonance.value : null))
+);
 
-function getHrDataForTrial(index: number) {
-  const analysis = trialAnalyses.value[index];
-  if (!analysis) return [];
-  const { timestamps, instantaneousHR } = analysis.raw;
-  return timestamps.map((timestamp, beat) => ({
-    time: (timestamp - pacingStartedAt[index]) / 1_000,
-    hr: instantaneousHR[beat],
-  }));
-}
+const trialHrData = computed(() =>
+  trialAnalyses.value.map((analysis, index) => {
+    if (!analysis) return [];
+    const { timestamps, instantaneousHR } = analysis.raw;
+    const origin = pacingStartedAt[index];
+    return timestamps.map((timestamp, beat) => ({
+      time: (timestamp - origin) / 1_000,
+      hr: instantaneousHR[beat],
+    }));
+  })
+);
 
-function responseRows(response: ResonanceMetrics) {
-  return [
-    { label: 'Pulse swing', hint: 'Low to high', value: `${response.peakToTroughAmplitude.toFixed(1)} BPM` },
-    { label: 'Smoothness', hint: '0 to 1', value: response.waveformSmoothness.toFixed(2) },
-    {
-      label: 'LF peak share',
-      hint: 'How much of the rhythm sits at one rate',
-      value: `${response.lfPeakAmplitude.toFixed(1)}%`,
-    },
-  ];
-}
-
-function resonanceValueAt(index: number): ResonanceMetrics | null {
-  const resonance = trialAnalyses.value[index]?.resonance;
-  return resonance?.available ? resonance.value : null;
-}
+const trialResponseRows = computed(() =>
+  trialResonanceValues.value.map((response) =>
+    response
+      ? [
+          { label: 'Pulse swing', hint: 'Low to high', value: `${response.peakToTroughAmplitude.toFixed(1)} BPM` },
+          { label: 'Smoothness', hint: '0 to 1', value: response.waveformSmoothness.toFixed(2) },
+          {
+            label: 'LF peak share',
+            hint: 'How much of the rhythm sits at one rate',
+            value: `${response.lfPeakAmplitude.toFixed(1)}%`,
+          },
+        ]
+      : []
+  )
+);
 
 function autoPopulateScoring() {
   for (let i = 0; i < trials.value.length; i++) {
-    const analysis = trialAnalyses.value[i];
-    if (!analysis) continue;
-
-    if (!analysis.resonance.available) continue;
-
+    const response = trialResonanceValues.value[i];
+    if (!response) continue;
     const trial = trials.value[i];
-    const amp = analysis.resonance.value.peakToTroughAmplitude;
-    const smooth = analysis.resonance.value.waveformSmoothness;
-
-    // Map amplitude to category
+    const { peakToTroughAmplitude: amp, waveformSmoothness: smooth } = response;
     if (amp >= 15) trial.hrAmplitude = 'large';
     else if (amp >= 5) trial.hrAmplitude = 'medium';
     else trial.hrAmplitude = 'small';
 
-    // Map smoothness to category
     if (smooth >= 0.7) trial.waveformSmoothness = 'verySmooth';
     else if (smooth >= 0.3) trial.waveformSmoothness = 'somewhatSmooth';
     else trial.waveformSmoothness = 'jagged';
   }
 }
-
-// ======================== Sensor Start/Stop ========================
 
 function continueWithoutSensor(reason: string) {
   sensorIsOff.value = true;
@@ -831,85 +832,34 @@ function continueWithoutSensor(reason: string) {
 async function startSensor(): Promise<MeasurementStartOutcome> {
   if (selectedSensorMode.value === 'none') return { ok: true };
 
-  currentTrialIBIs.value = [];
   sensorQuality.value = 0;
   sensorStatusMessage.value = '';
-  measurementSession = new MeasurementSession({
+  const session: MeasurementSession = new MeasurementSession({
     protocol: 'resonance-trial',
     onElapsed: () => {
-      if (!isSensorTrial.value || !measurementSession) return;
-      const progress = measurementSession.captureProgress(RESONANCE_TRIAL_DURATION_SECONDS);
+      if (!isSensorTrial.value || measurementSession !== session) return;
+      const progress = session.captureProgress(RESONANCE_TRIAL_DURATION_SECONDS);
       trialSeconds.value = progress.analyzedSeconds;
       if (progress.done) completeCurrentTrial();
     },
     onStateChange: (state) => {
-      acquiring.value = state === 'acquiring';
+      acquiring.value = state === 'starting' || state === 'acquiring';
       if (state === 'no-data') {
-        continueWithoutSensor(measurementSession?.getResult().errorMessage ?? 'No heartbeat was detected.');
+        continueWithoutSensor(session.getResult().errorMessage ?? 'No heartbeat was detected.');
         if (selectedSensorMode.value === 'dual') sensorFusionService.reset();
       }
     },
   });
 
-  const onError = (error: Error) => measurementSession?.reportSensorError(error);
-  if (selectedSensorMode.value === 'dual') {
-    sensorFusionService.reset();
-    sensorFusionService.setCallbacks({
-      onFusedIBI: (sample: FusedIBISample) => measurementSession?.addDetectedSample(sample),
-      onQualityChange: (q: number) => {
-        sensorQuality.value = q;
-      },
-    });
-
-    const ppgCallbacks = {
-      onIBI: (sample: IBISample) => sensorFusionService.addPPGSample(sample),
-      onHeartRateEstimate: (estimate: HeartRateEstimate) => measurementSession?.addHeartRateEstimate(estimate),
-      onQualityChange: (q: number) => sensorFusionService.setSourceQuality('ppg', q),
-      onError,
-    };
-    scgService.setCallbacks({
-      onIBI: (sample) => sensorFusionService.addSCGSample(sample),
-      onHeartRateEstimate: (estimate) => measurementSession?.addHeartRateEstimate(estimate),
-      onQualityChange: (q) => sensorFusionService.setSourceQuality('scg', q),
-      onError,
-    });
-    return measurementSession.start({
-      ppg: {
-        start: () => ppgService.start(ppgCallbacks),
-        stop: () => ppgService.stop(),
-      },
-      scg: {
-        start: () => scgService.start(),
-        stop: () => scgService.stop(),
-      },
-    });
-  } else {
-    const callbacks = {
-      onIBI: (sample: IBISample) => measurementSession?.addDetectedSample(sample),
-      onHeartRateEstimate: (estimate: HeartRateEstimate) => measurementSession?.addHeartRateEstimate(estimate),
-      onQualityChange: (q: number) => {
-        sensorQuality.value = q;
-      },
-      onError,
-    };
-
-    if (selectedSensorMode.value === 'camera') {
-      return measurementSession.start({
-        ppg: {
-          start: () => ppgService.start(callbacks),
-          stop: () => ppgService.stop(),
-        },
-      });
-    } else {
-      scgService.setCallbacks(callbacks);
-      return measurementSession.start({
-        scg: {
-          start: () => scgService.start(),
-          stop: () => scgService.stop(),
-        },
-      });
-    }
-  }
+  measurementSession = session;
+  return startPulseSensorCapture(session, selectedSensorMode.value, {
+    onBeat: (sample) => session.addDetectedSample(sample),
+    onHeartRateEstimate: (estimate) => session.addHeartRateEstimate(estimate),
+    onQualityChange: (q) => {
+      if (measurementSession === session) sensorQuality.value = q;
+    },
+    onError: (error, source) => session.reportSensorError(error, source),
+  });
 }
 
 function stopSensorAndAnalyze() {
@@ -917,53 +867,42 @@ function stopSensorAndAnalyze() {
 
   if (selectedSensorMode.value === 'dual') sensorFusionService.reset();
   const finalized = finalizeMeasurement(measurementSession?.getResult().samples ?? [], 'resonance-trial', CAPTURE_TRIM);
-  const sessionResult = measurementSession?.stop(finalized.samples);
+  const sessionResult = measurementSession?.stop(finalized);
   measurementSession = null;
-  currentTrialIBIs.value = sessionResult?.samples ?? [];
 
-  // Analyze collected IBI data
-  if (sessionResult?.eligibility?.eligible && currentTrialIBIs.value.length >= 10) {
+  if (sessionResult?.eligibility?.eligible) {
     const trial = trials.value[currentTrialIndex.value];
-    trialAnalyses.value[currentTrialIndex.value] = analyzeHRV(
-      {
-        samples: currentTrialIBIs.value,
-        analyzedDurationSeconds: finalized.analyzedDurationSeconds,
-        eligibility: sessionResult.eligibility,
-      },
-      trial.rate
-    );
+    const nextAnalyses = trialAnalyses.value.slice();
+    nextAnalyses[currentTrialIndex.value] = analyzeHRV(finalized, trial.rate);
+    trialAnalyses.value = nextAnalyses;
   } else if (sensorIsOff.value || sessionResult?.eligibility?.eligible === false) {
     sensorStatusMessage.value =
       'That trial did not produce enough clean beats to score for you. Check the sensor before the next one, and rate it by how it felt.';
   }
 }
 
-// ======================== Phase Transitions ========================
-
 const ASSESSMENT_INTERRUPTION_MESSAGE =
   'Assessment interrupted when the app became inactive. Return to setup and restart when ready.';
-const isAssessmentStartPending = ref(false);
+const pendingStart = shallowRef<AbortController | null>(null);
+const isAssessmentStartPending = computed(() => pendingStart.value !== null);
 let appIsActive = true;
-let assessmentStartGeneration = 0;
-let assessmentLifecycleGeneration = 0;
-let assessmentUnmounted = false;
+let trialGeneration = 0;
+
+function cancelStart() {
+  pendingStart.value?.abort();
+  pendingStart.value = null;
+}
 
 async function startAssessment() {
-  const generation = ++assessmentStartGeneration;
-  const lifecycleAtStart = assessmentLifecycleGeneration;
-  isAssessmentStartPending.value = true;
-
+  if (pendingStart.value || !appIsActive) return;
+  const controller = new AbortController();
+  pendingStart.value = controller;
   try {
     ttsService.stop();
     sensorStatusMessage.value = '';
     if (selectedSensorMode.value !== 'none') {
-      const permissions = await requestSensorPermissions(selectedSensorMode.value);
-      if (generation !== assessmentStartGeneration) return;
-      if (lifecycleAtStart !== assessmentLifecycleGeneration || !appIsActive) {
-        if (!assessmentUnmounted) sensorStatusMessage.value = ASSESSMENT_INTERRUPTION_MESSAGE;
-        return;
-      }
-
+      const permissions = await requestSensorPermissions(selectedSensorMode.value, controller.signal);
+      if (controller.signal.aborted) return;
       const permissionMessage = getPermissionDeniedMessage(permissions);
       if (permissionMessage) {
         sensorStatusMessage.value = permissionMessage;
@@ -971,13 +910,9 @@ async function startAssessment() {
       }
     }
 
-    if (generation !== assessmentStartGeneration) return;
-    if (lifecycleAtStart !== assessmentLifecycleGeneration || !appIsActive) {
-      if (!assessmentUnmounted) sensorStatusMessage.value = ASSESSMENT_INTERRUPTION_MESSAGE;
-      return;
-    }
-
     void setScreenAwake(true);
+    currentTrialIndex.value = 0;
+    degradedSources.value = [];
     const warmupTrial = ASSESSMENT_TRIALS.find((t) => t.rate === assessmentConfig.warmupRate) ?? ASSESSMENT_TRIALS[1];
     const warmupReps = Math.ceil(
       assessmentConfig.warmupDurationSeconds / (warmupTrial.inhaleTime + warmupTrial.exhaleTime)
@@ -989,7 +924,7 @@ async function startAssessment() {
     phase.value = 'WARMUP';
     timer.start();
   } finally {
-    if (generation === assessmentStartGeneration) isAssessmentStartPending.value = false;
+    if (pendingStart.value === controller) pendingStart.value = null;
   }
 }
 
@@ -1007,6 +942,7 @@ function completeCurrentTrial() {
   sensorTrialCompletionStarted = true;
   timer.stop();
   stopSensorAndAnalyze();
+  degradedSources.value = [];
   trialSeconds.value = 0;
 
   if (currentTrialIndex.value < 4) {
@@ -1023,6 +959,8 @@ async function startTrial(index: number) {
   const trial = trials.value[index];
   sensorTrialCompletionStarted = false;
   trialSeconds.value = 0;
+  acquiring.value = true;
+  degradedSources.value = [];
   sensorIsOff.value = false;
   isPaused.value = false;
   timerConfig.inhaleTime = trial.inhaleTime;
@@ -1033,13 +971,15 @@ async function startTrial(index: number) {
       : Math.ceil(maximumTrialSeconds(RESONANCE_TRIAL_DURATION_SECONDS) / (trial.inhaleTime + trial.exhaleTime));
   phase.value = 'TRIAL_BREATHING';
 
-  // Start sensor for IBI collection
+  const generation = ++trialGeneration;
   const outcome = await startSensor();
-  if (!appIsActive || phase.value !== 'TRIAL_BREATHING') return;
+  if (generation !== trialGeneration || phase.value !== 'TRIAL_BREATHING') return;
 
   if (!outcome.ok) {
     continueWithoutSensor(outcome.message ?? 'The sensor could not start.');
   } else if (outcome.degradedSources?.length) {
+    sensorFusionService.reset();
+    degradedSources.value = [...outcome.degradedSources];
     sensorStatusMessage.value = oneSensorNotice(outcome.degradedSources);
   }
 
@@ -1068,15 +1008,15 @@ function clearRestInterval() {
   }
 }
 
-// ======================== Pause / Cancel ========================
-
 function togglePause() {
   if (isSensorTrial.value) return;
   if (isPaused.value) {
     isPaused.value = false;
+    soundService.setEnabled(timerConfig.soundEnabled);
     if (isBreathingPhase.value) timer.resume();
   } else {
     isPaused.value = true;
+    soundService.setEnabled(false);
     ttsService.stop();
     if (isBreathingPhase.value) timer.pause();
   }
@@ -1086,50 +1026,50 @@ function requestCancel() {
   // Leaving mid-save could still create the preset after the dialog is gone.
   if (isSavingResult.value) return;
   if (phase.value === 'INTRO') {
+    cancelStart();
     emit('cancel');
     return;
   }
-  // Everything here is saved, so nothing is lost by leaving.
-  if (savedResult.value === currentResult()) {
+  // A pending write may replace the very snapshot the person just reverted to.
+  const matchesSaved = savedResult.value === currentResult();
+  if (matchesSaved && !pendingResultSave) {
     emit('complete');
     return;
   }
-  if (phase.value === 'RESULT' && !isResultUnsaved.value) {
+  if (matchesSaved || (phase.value === 'RESULT' && !isResultUnsaved.value)) {
     void saveResult().then((saved) => saved && emit('complete'));
     return;
   }
   showCancelConfirm.value = true;
 }
 
-function confirmCancel() {
+function stopAssessment(reason: string) {
+  trialGeneration++;
+  cancelStart();
   timer.stop();
+  soundService.setEnabled(false);
   ttsService.stop();
   clearRestInterval();
   void setScreenAwake(false);
+  degradedSources.value = [];
   if (selectedSensorMode.value === 'dual') sensorFusionService.reset();
-  measurementSession?.interrupt('Assessment cancelled before completion.');
+  measurementSession?.interrupt(reason);
   measurementSession = null;
   showCancelConfirm.value = false;
+}
+
+function confirmCancel() {
+  stopAssessment('Assessment cancelled before completion.');
   emit('cancel');
 }
 
 function interruptAssessment() {
-  if (phase.value !== 'WARMUP' && phase.value !== 'TRIAL_BREATHING' && phase.value !== 'TRIAL_REST') {
-    return;
-  }
-
-  timer.stop();
-  ttsService.stop();
-  clearRestInterval();
-  void setScreenAwake(false);
-  if (selectedSensorMode.value === 'dual') sensorFusionService.reset();
-  measurementSession?.interrupt(ASSESSMENT_INTERRUPTION_MESSAGE);
-  measurementSession = null;
-  currentTrialIBIs.value = [];
+  if (!isPacedPhase.value) return;
+  stopAssessment(ASSESSMENT_INTERRUPTION_MESSAGE);
+  currentTrialIndex.value = 0;
   trialAnalyses.value = [null, null, null, null, null];
   sensorQuality.value = 0;
   isPaused.value = false;
-  showCancelConfirm.value = false;
   phase.value = 'INTRO';
   sensorStatusMessage.value = ASSESSMENT_INTERRUPTION_MESSAGE;
 }
@@ -1137,20 +1077,17 @@ function interruptAssessment() {
 useAppLifecycle({
   onInactive: () => {
     appIsActive = false;
-    assessmentLifecycleGeneration += 1;
-    assessmentStartGeneration += 1;
-    if (isAssessmentStartPending.value) {
+    if (pendingStart.value) {
+      cancelStart();
       sensorStatusMessage.value = ASSESSMENT_INTERRUPTION_MESSAGE;
     }
-    isAssessmentStartPending.value = false;
     interruptAssessment();
   },
   onActive: () => {
     appIsActive = true;
+    if (phase.value === 'INTRO') syncAudioPreferences();
   },
 });
-
-// ======================== Scoring Helpers ========================
 
 function toggleSymptom(trialIndex: number, symptom: AssessmentSymptom) {
   const trial = trials.value[trialIndex];
@@ -1161,8 +1098,6 @@ function toggleSymptom(trialIndex: number, symptom: AssessmentSymptom) {
     trial.symptoms.push(symptom);
   }
 }
-
-// ======================== Result & Save ========================
 
 const storage = useStorage();
 const hrvStorage = useHrvStorage();
@@ -1178,6 +1113,8 @@ const currentResult = () => JSON.stringify([trials.value, selectedRate.value]);
 // One ID for the whole assessment, so saving it again replaces the earlier copy.
 const assessmentId = uuidv4();
 let assessedAt: Date | undefined;
+let pendingResultSave: Promise<boolean> | null = null;
+let saveEpoch = 0;
 
 function calculateResult() {
   chooseRate(suggestedRate.value);
@@ -1187,6 +1124,7 @@ function calculateResult() {
 }
 
 function chooseRate(rate: number) {
+  saveEpoch += 1;
   selectedRate.value = rate;
   resultSaveError.value = '';
   isResultUnsaved.value = false;
@@ -1207,23 +1145,41 @@ async function saveAssessment(routine?: BreathingConfig) {
 }
 
 async function storeResult(): Promise<boolean> {
-  resultSaveError.value = '';
-  let saved = true;
-  try {
-    if (savedResult.value !== currentResult()) await saveAssessment();
-  } catch {
-    saved = false;
+  while (pendingResultSave) {
+    await pendingResultSave;
+    if (savedResult.value === currentResult() && !isResultUnsaved.value) return true;
   }
-  isResultUnsaved.value = !saved;
-  resultSaveError.value = saved ? '' : 'Your assessment could not be saved. Please try again.';
-  return saved;
+  const epoch = ++saveEpoch;
+  resultSaveError.value = '';
+  const run = (async () => {
+    let saved = true;
+    try {
+      if (savedResult.value !== currentResult()) await saveAssessment();
+    } catch {
+      saved = false;
+    }
+    if (epoch === saveEpoch) {
+      isResultUnsaved.value = !saved;
+      resultSaveError.value = saved ? '' : 'Your assessment could not be saved. Please try again.';
+    }
+    return saved;
+  })();
+  pendingResultSave = run;
+  try {
+    return await run;
+  } finally {
+    if (pendingResultSave === run) pendingResultSave = null;
+  }
 }
 
 async function saveResult(): Promise<boolean> {
+  if (isSavingResult.value) return false;
   isSavingResult.value = true;
-  const saved = await storeResult();
-  isSavingResult.value = false;
-  return saved;
+  try {
+    return await storeResult();
+  } finally {
+    isSavingResult.value = false;
+  }
 }
 
 async function saveAsRoutine() {
@@ -1276,10 +1232,7 @@ function routineSettings(selected: AssessmentTrialTiming) {
     targetSets: 0,
     extendedHoldEnabled: false,
     secondExtendedHoldEnabled: false,
-    soundEnabled: props.soundEnabled ?? true,
-    soundTheme: props.soundTheme ?? 'wood',
-    ttsEnabled: props.ttsEnabled ?? false,
-    ttsVoice: props.ttsVoice,
+    ...audioPreferences(),
   };
 }
 
@@ -1304,20 +1257,9 @@ async function storeRoutine() {
 
 defineExpose({ requestCancel });
 
-// ======================== Cleanup ========================
-
 onUnmounted(() => {
-  assessmentUnmounted = true;
   appIsActive = false;
-  assessmentLifecycleGeneration += 1;
-  assessmentStartGeneration += 1;
-  timer.stop();
-  ttsService.stop();
+  stopAssessment('Assessment closed before completion.');
   ttsService.setEnabled(false);
-  clearRestInterval();
-  void setScreenAwake(false);
-  if (selectedSensorMode.value === 'dual') sensorFusionService.reset();
-  measurementSession?.interrupt('Assessment closed before completion.');
-  measurementSession = null;
 });
 </script>

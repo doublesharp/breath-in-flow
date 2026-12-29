@@ -1,6 +1,6 @@
 import { defineConfig } from 'vitest/config';
 import vue from '@vitejs/plugin-vue';
-import { resolve } from 'path';
+import { resolve } from 'node:path';
 
 // Node's structuredClone returns objects from the host realm. Run IndexedDB
 // and backup round trips in ordinary workers so Date checks stay meaningful.
@@ -41,9 +41,9 @@ export default defineConfig({
   plugins: [vue()],
   resolve: {
     alias: {
-      '@': resolve(__dirname, 'src'),
+      '@': resolve(import.meta.dirname, 'src'),
       // Coverage workspaces run concurrently, so the shared build may still be in progress.
-      '@breath-in-flow/shared': resolve(__dirname, '../shared/src/index.ts'),
+      '@breath-in-flow/shared': resolve(import.meta.dirname, '../shared/src/index.ts'),
     },
   },
   test: {
@@ -65,17 +65,7 @@ export default defineConfig({
       provider: 'v8',
       reporter: ['text', 'json', 'html', 'lcov'],
       include: ['src/**/*.{ts,vue}'],
-      exclude: [
-        'node_modules/',
-        'src/**/*.d.ts',
-        'src/main.ts',
-        'dist/',
-        'dist-electron/',
-        'android/',
-        'ios/',
-        'electron/',
-        'build/',
-      ],
+      exclude: ['src/**/*.d.ts', 'src/main.ts'],
       thresholds: {
         statements: 89,
         lines: 91,

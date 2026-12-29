@@ -1,28 +1,13 @@
-// Wearable integration types
-
-export interface StressDataPoint {
+export interface BiometricPoint {
   timestamp: Date;
-  value: number; // 0-100 scale
+  value: number;
   source: string;
 }
 
-export interface HeartRateDataPoint {
-  timestamp: Date;
-  value: number; // BPM
-  source: string;
-}
-
-export interface HRVDataPoint {
-  timestamp: Date;
-  value: number; // ms (RMSSD)
-  source: string;
-}
-
-export interface SpO2DataPoint {
-  timestamp: Date;
-  value: number; // percentage
-  source: string;
-}
+export type StressDataPoint = BiometricPoint; // 0–100 scale
+export type HeartRateDataPoint = BiometricPoint; // BPM
+export type HRVDataPoint = BiometricPoint; // ms (RMSSD)
+export type SpO2DataPoint = BiometricPoint; // percentage
 
 export interface BiometricData {
   stress: StressDataPoint[];
@@ -53,20 +38,18 @@ export interface WearableService {
   providerId: string;
   providerName: string;
 
-  // Authentication
+  // Real provider sign-in requires server-side OAuth.
   isConnected(): boolean;
   connect(): Promise<boolean>;
   disconnect(): Promise<void>;
   getAuthUrl?(): string;
   handleAuthCallback?(code: string): Promise<boolean>;
 
-  // Data fetching
   getStressData(start: Date, end: Date): Promise<StressDataPoint[]>;
   getHeartRateData(start: Date, end: Date): Promise<HeartRateDataPoint[]>;
   getHRVData(start: Date, end: Date): Promise<HRVDataPoint[]>;
   getSpO2Data?(start: Date, end: Date): Promise<SpO2DataPoint[]>;
 
-  // Session analysis
   getSessionBiometrics(
     sessionStart: Date,
     sessionEnd: Date,

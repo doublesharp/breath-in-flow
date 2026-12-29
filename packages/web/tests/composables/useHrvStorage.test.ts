@@ -1,66 +1,12 @@
 import 'fake-indexeddb/auto';
-import { describe, it, expect, beforeEach, onTestFinished, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { reactive } from 'vue';
-import { useHrvStorage, type HrvMeasurement } from '../../src/composables/useHrvStorage';
 import type { AssessmentResult, MeasurementEligibility } from '@breath-in-flow/shared';
+import { useHrvStorage, type HrvMeasurement } from '@/composables/useHrvStorage';
+import { withDataReplacement } from '@/services/dataReplacement';
+import { deleteHrvDatabase, makeAssessment, makeMeasurement } from '../utils/hrvStorage';
 
-function makeMeasurement(overrides: Partial<HrvMeasurement> = {}): HrvMeasurement {
-  return {
-    id: crypto.randomUUID(),
-    type: 'quick-check',
-    startedAt: new Date(),
-    completedAt: new Date(),
-    durationSeconds: 120,
-    sensorMode: 'camera',
-    analysis: {
-      timeDomain: {
-        meanRR: 800,
-        sdnn: 50,
-        rmssd: 40,
-        pnn50: 20,
-        meanHR: 75,
-        minHR: 65,
-        maxHR: 85,
-        hrRange: 20,
-      },
-      frequencyDomain: {
-        available: true,
-        value: {
-          lfPowerNorm: 60,
-          hfPowerNorm: 40,
-          lfHfRatio: 1.5,
-          lfPeak: 0.1,
-          hfPeak: 0.25,
-          spectrum: [],
-        },
-      },
-      poincare: {
-        available: true,
-        value: { points: [] },
-      },
-      resonance: {
-        available: true,
-        value: {
-          peakToTroughAmplitude: 15,
-          waveformSmoothness: 0.7,
-          phaseSynchrony: 0.8,
-          lfPeakCount: 1,
-          lfPeakAmplitude: 50,
-        },
-      },
-      quality: {
-        totalSamples: 120,
-        artifactsDetected: 2,
-        artifactPercentage: 1.7,
-        meanSignalQuality: 0.85,
-      },
-      raw: { rrIntervals: [], timestamps: [], instantaneousHR: [] },
-    },
-    ...overrides,
-  };
-}
-
-function makePreAvailabilityMeasurement(overrides: Record<string, unknown> = {}) {
+function makePreAvailabilityMeasurement() {
   const current = makeMeasurement();
   return {
     ...current,
@@ -97,31 +43,6 @@ function makePreAvailabilityMeasurement(overrides: Record<string, unknown> = {})
         instantaneousHR: [75, 73.2, 75.9],
       },
     },
-    ...overrides,
-  };
-}
-
-function makeAssessment(overrides: Partial<AssessmentResult> = {}): AssessmentResult {
-  return {
-    id: crypto.randomUUID(),
-    trials: [
-      {
-        rate: 6.0,
-        inhaleTime: 5,
-        exhaleTime: 5,
-        repetitions: 5,
-        comfortRating: 4,
-        symptoms: [],
-      },
-    ],
-    selectedRate: 6.0,
-    completedAt: new Date(),
-    config: {
-      warmupDurationSeconds: 120,
-      warmupRate: 6.0,
-      restDurationSeconds: 120,
-    },
-    ...overrides,
   };
 }
 
@@ -131,37 +52,100 @@ async function putRawRecord(storeName: 'measurements' | 'assessments', value: un
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
-  const tx = db.transaction(storeName, 'readwrite');
-  tx.objectStore(storeName).put(value);
-  await new Promise<void>((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error);
-  });
-  db.close();
+  try {
+    const tx = db.transaction(storeName, 'readwrite');
+    tx.objectStore(storeName).put(value);
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
 }
 
 beforeEach(async () => {
   localStorage.clear();
-  // Delete database between tests for isolation
-  await new Promise<void>((resolve, reject) => {
-    const req = indexedDB.deleteDatabase('breath-in-flow-hrv');
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
-  });
+  await deleteHrvDatabase();
 });
 
 describe('useHrvStorage', () => {
+  it('blocks normal writes during replacement while allowing migration and backup operations', async () => {
+    const hrv = useHrvStorage();
+    const reading = makeMeasurement();
+    const assessment = makeAssessment();
+    await hrv.saveMeasurement(reading);
+    localStorage.setItem('breath-in-flow-assessments', JSON.stringify([assessment]));
+
+    await withDataReplacement(async () => {
+      await expect(hrv.saveMeasurement(makeMeasurement())).rejects.toThrow(/restored or erased/i);
+      await expect(hrv.saveAssessment(makeAssessment())).rejects.toThrow(/restored or erased/i);
+      await expect(hrv.updateMeasurementNotes(reading, 'edit')).rejects.toThrow(
+        /restored or erased/i
+      );
+      await expect(hrv.deleteMeasurement(reading.id)).rejects.toThrow(/restored or erased/i);
+      const snapshot = await hrv.exportHrvState();
+      expect(snapshot).toEqual({ measurements: [reading], assessments: [assessment] });
+      await hrv.clearHrvData();
+      expect(await hrv.exportHrvState()).toEqual({ measurements: [], assessments: [] });
+      await hrv.replaceHrvState(snapshot);
+    });
+
+    await hrv.deleteMeasurement(reading.id);
+    expect(await hrv.exportHrvState()).toEqual({ measurements: [], assessments: [assessment] });
+  });
+
+  it('rejects a by-ID read aborted after a successful request', async () => {
+    const hrv = useHrvStorage();
+    const reading = makeMeasurement();
+    await hrv.saveMeasurement(reading);
+    const realGet = IDBObjectStore.prototype.get;
+    const get = vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementationOnce(function (
+      this: IDBObjectStore,
+      key
+    ) {
+      const request = realGet.call(this, key);
+      request.addEventListener('success', () => this.transaction.abort());
+      return request;
+    });
+    onTestFinished(() => get.mockRestore());
+
+    await expect(hrv.getMeasurementById(reading.id)).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('rejects a snapshot when the transaction aborts after the final cursor read', async () => {
+    const hrv = useHrvStorage();
+    await hrv.saveMeasurement(makeMeasurement());
+    const realOpen = IDBIndex.prototype.openCursor;
+    const open = vi.spyOn(IDBIndex.prototype, 'openCursor').mockImplementationOnce(function (
+      this: IDBIndex,
+      ...args
+    ) {
+      const request = realOpen.apply(this, args);
+      request.addEventListener('success', () => {
+        if (!request.result) this.objectStore.transaction.abort();
+      });
+      return request;
+    });
+    onTestFinished(() => open.mockRestore());
+
+    await expect(hrv.exportHrvState()).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
   describe('saveMeasurement and getMeasurementById round-trip', () => {
-    it('saves and retrieves a measurement by id', async () => {
-      const { saveMeasurement, getMeasurementById } = useHrvStorage();
-      const m = makeMeasurement();
-      await saveMeasurement(m);
-      const result = await getMeasurementById(m.id);
-      expect(result).not.toBeNull();
-      expect(result!.id).toBe(m.id);
-      expect(result!.type).toBe(m.type);
-      expect(result!.durationSeconds).toBe(m.durationSeconds);
+    it('preserves historical non-UUID measurement IDs through save and backup', async () => {
+      const hrv = useHrvStorage();
+      const measurement = makeMeasurement({ id: 'historical-1' });
+      await hrv.saveMeasurement(measurement);
+      expect(await hrv.getMeasurementById(measurement.id)).toEqual(measurement);
+      expect((await hrv.exportHrvState()).measurements).toEqual([measurement]);
+    });
+
+    it.each(['', '  '])('rejects blank measurement IDs (%j) on save and parse', async (id) => {
+      const hrv = useHrvStorage();
+      const invalid = makeMeasurement({ id });
+      await expect(hrv.saveMeasurement(invalid)).rejects.toThrow(/invalid/i);
+      expect(hrv.parseMeasurement(invalid)).toBeNull();
     });
 
     it('returns null for unknown id', async () => {
@@ -228,15 +212,12 @@ describe('useHrvStorage', () => {
 
   describe('getMeasurements', () => {
     it('normalizes the exact pre-availability analysis shape without exposing absolute power', async () => {
-      const { saveMeasurement, deleteMeasurement, getMeasurementById, getMeasurementStats } =
-        useHrvStorage();
-      const legacy = makePreAvailabilityMeasurement({ completedAt: new Date() });
-      const seed = makeMeasurement();
-      await saveMeasurement(seed);
-      await deleteMeasurement(seed.id);
+      const { getMeasurements, getMeasurementById } = useHrvStorage();
+      const legacy = makePreAvailabilityMeasurement();
+      await getMeasurements();
       await putRawRecord('measurements', legacy);
 
-      const result = await getMeasurementById(legacy.id as string);
+      const result = await getMeasurementById(legacy.id);
 
       expect(result).not.toBeNull();
       expect(result?.analysis.frequencyDomain).toEqual({
@@ -273,9 +254,6 @@ describe('useHrvStorage', () => {
           lfPeakAmplitude: 40,
         },
       });
-      await expect(getMeasurementStats(30)).resolves.toEqual(
-        expect.objectContaining({ count: 1, avgLfPowerNorm: 60 })
-      );
     });
 
     it('validates every optional field and bounds warnings while preserving valid siblings', async () => {
@@ -328,16 +306,15 @@ describe('useHrvStorage', () => {
         await putRawRecord('measurements', {
           ...makeMeasurement(),
           ...override,
-          id: crypto.randomUUID(),
           completedAt: new Date(Date.now() + index + 1),
         });
       }
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      onTestFinished(() => warn.mockRestore());
 
       expect((await getMeasurements()).map((measurement) => measurement.id)).toEqual([valid.id]);
       expect(warn).toHaveBeenCalledTimes(4);
       expect(warn.mock.calls.at(-1)?.[0]).toContain('Skipped 10 invalid records');
-      warn.mockRestore();
     });
 
     it('rejects availability reasons outside the current analysis contract', async () => {
@@ -346,9 +323,8 @@ describe('useHrvStorage', () => {
       await saveMeasurement(valid);
       await putRawRecord('measurements', {
         ...makeMeasurement(),
-        id: crypto.randomUUID(),
         analysis: {
-          ...makeMeasurement().analysis,
+          ...valid.analysis,
           frequencyDomain: { available: false, reason: 'fabricated-reason' },
         },
       });
@@ -367,103 +343,29 @@ describe('useHrvStorage', () => {
       await saveMeasurement(newer);
       await saveMeasurement(middle);
 
-      const results = await getMeasurements();
-      expect(results).toHaveLength(3);
-      expect(results[0].id).toBe(newer.id);
-      expect(results[1].id).toBe(middle.id);
-      expect(results[2].id).toBe(older.id);
+      expect(await getMeasurements()).toEqual([newer, middle, older]);
     });
 
-    it('returns all measurements when no query provided', async () => {
+    it('returns the newest valid measurements in descending order up to the limit', async () => {
       const { saveMeasurement, getMeasurements } = useHrvStorage();
-      await saveMeasurement(makeMeasurement());
-      await saveMeasurement(makeMeasurement());
+      const readings = Array.from({ length: 5 }, (_, i) =>
+        makeMeasurement({ completedAt: new Date(i * 1000) })
+      );
+      for (const reading of readings) await saveMeasurement(reading);
+      await putRawRecord('measurements', { id: 'broken', completedAt: new Date(5000) });
 
-      const results = await getMeasurements();
-      expect(results).toHaveLength(2);
-    });
-  });
-
-  describe('getMeasurements with limit', () => {
-    it('limits the number of returned results', async () => {
-      const { saveMeasurement, getMeasurements } = useHrvStorage();
-
-      for (let i = 0; i < 5; i++) {
-        await saveMeasurement(makeMeasurement({ completedAt: new Date(Date.now() + i * 1000) }));
-      }
-
-      const results = await getMeasurements({ limit: 3 });
-      expect(results).toHaveLength(3);
-    });
-  });
-
-  describe('getMeasurements with date range filter', () => {
-    it('filters by after date', async () => {
-      const { saveMeasurement, getMeasurements } = useHrvStorage();
-
-      const old = makeMeasurement({ completedAt: new Date('2025-01-01T00:00:00Z') });
-      const recent = makeMeasurement({ completedAt: new Date('2025-06-01T00:00:00Z') });
-
-      await saveMeasurement(old);
-      await saveMeasurement(recent);
-
-      const cutoff = new Date('2025-03-01T00:00:00Z');
-      const results = await getMeasurements({ after: cutoff });
-      expect(results).toHaveLength(1);
-      expect(results[0].id).toBe(recent.id);
+      expect(await getMeasurements({ limit: 3 })).toEqual([readings[4], readings[3], readings[2]]);
     });
 
-    it('filters by before date', async () => {
-      const { saveMeasurement, getMeasurements } = useHrvStorage();
+    it('skips malformed nested analysis without hiding valid siblings', async () => {
+      const { saveMeasurement, getMeasurements, getMeasurementById } = useHrvStorage();
+      const valid = makeMeasurement();
+      const invalid = { ...makeMeasurement(), analysis: {} };
+      await saveMeasurement(valid);
+      await putRawRecord('measurements', invalid);
 
-      const old = makeMeasurement({ completedAt: new Date('2025-01-01T00:00:00Z') });
-      const recent = makeMeasurement({ completedAt: new Date('2025-06-01T00:00:00Z') });
-
-      await saveMeasurement(old);
-      await saveMeasurement(recent);
-
-      const cutoff = new Date('2025-03-01T00:00:00Z');
-      const results = await getMeasurements({ before: cutoff });
-      expect(results).toHaveLength(1);
-      expect(results[0].id).toBe(old.id);
-    });
-
-    it('filters by after and before date range', async () => {
-      const { saveMeasurement, getMeasurements } = useHrvStorage();
-
-      const jan = makeMeasurement({ completedAt: new Date('2025-01-15T00:00:00Z') });
-      const mar = makeMeasurement({ completedAt: new Date('2025-03-15T00:00:00Z') });
-      const jun = makeMeasurement({ completedAt: new Date('2025-06-15T00:00:00Z') });
-
-      await saveMeasurement(jan);
-      await saveMeasurement(mar);
-      await saveMeasurement(jun);
-
-      const results = await getMeasurements({
-        after: new Date('2025-02-01T00:00:00Z'),
-        before: new Date('2025-05-01T00:00:00Z'),
-      });
-
-      expect(results).toHaveLength(1);
-      expect(results[0].id).toBe(mar.id);
-    });
-  });
-
-  describe('getMeasurements with type filter', () => {
-    it('filters by measurement type', async () => {
-      const { saveMeasurement, getMeasurements } = useHrvStorage();
-
-      const quickCheck = makeMeasurement({ type: 'quick-check' });
-      const fullAnalysis = makeMeasurement({ type: 'full-analysis' });
-      const morning = makeMeasurement({ type: 'morning-readiness' });
-
-      await saveMeasurement(quickCheck);
-      await saveMeasurement(fullAnalysis);
-      await saveMeasurement(morning);
-
-      const results = await getMeasurements({ type: 'quick-check' });
-      expect(results).toHaveLength(1);
-      expect(results[0].id).toBe(quickCheck.id);
+      expect(await getMeasurements()).toEqual([valid]);
+      expect(await getMeasurementById(invalid.id)).toBeNull();
     });
   });
 
@@ -502,156 +404,6 @@ describe('useHrvStorage', () => {
     });
   });
 
-  describe('getLatestMeasurement', () => {
-    it('returns the most recent measurement', async () => {
-      const { saveMeasurement, getLatestMeasurement } = useHrvStorage();
-
-      const old = makeMeasurement({ completedAt: new Date('2025-01-01T00:00:00Z') });
-      const newest = makeMeasurement({ completedAt: new Date('2025-12-31T00:00:00Z') });
-      const mid = makeMeasurement({ completedAt: new Date('2025-06-01T00:00:00Z') });
-
-      await saveMeasurement(old);
-      await saveMeasurement(newest);
-      await saveMeasurement(mid);
-
-      const result = await getLatestMeasurement();
-      expect(result).not.toBeNull();
-      expect(result!.id).toBe(newest.id);
-    });
-
-    it('returns null when database is empty', async () => {
-      const { getLatestMeasurement } = useHrvStorage();
-      const result = await getLatestMeasurement();
-      expect(result).toBeNull();
-    });
-  });
-
-  describe('getMeasurementStats', () => {
-    it('skips malformed nested analysis without hiding valid siblings or crashing stats', async () => {
-      const { saveMeasurement, getMeasurements, getMeasurementStats } = useHrvStorage();
-      const valid = makeMeasurement({ completedAt: new Date() });
-      await saveMeasurement(valid);
-      await putRawRecord('measurements', {
-        ...valid,
-        id: crypto.randomUUID(),
-        completedAt: new Date(Date.now() + 1_000),
-        analysis: {},
-      });
-
-      await expect(getMeasurementStats(30)).resolves.toEqual(expect.objectContaining({ count: 1 }));
-      expect((await getMeasurements()).map((measurement) => measurement.id)).toEqual([valid.id]);
-    });
-
-    it('computes correct averages', async () => {
-      const { saveMeasurement, getMeasurementStats } = useHrvStorage();
-
-      const m1 = makeMeasurement({
-        completedAt: new Date(),
-        analysis: {
-          ...makeMeasurement().analysis,
-          timeDomain: {
-            ...makeMeasurement().analysis.timeDomain,
-            rmssd: 40,
-            sdnn: 50,
-            meanHR: 70,
-          },
-          frequencyDomain: {
-            available: true,
-            value: {
-              lfPowerNorm: 30,
-              hfPowerNorm: 70,
-              lfHfRatio: 0.43,
-              lfPeak: 0.1,
-              hfPeak: 0.25,
-              spectrum: [],
-            },
-          },
-        },
-      });
-      const m2 = makeMeasurement({
-        completedAt: new Date(),
-        analysis: {
-          ...makeMeasurement().analysis,
-          timeDomain: {
-            ...makeMeasurement().analysis.timeDomain,
-            rmssd: 60,
-            sdnn: 70,
-            meanHR: 80,
-          },
-          frequencyDomain: {
-            available: true,
-            value: {
-              lfPowerNorm: 50,
-              hfPowerNorm: 50,
-              lfHfRatio: 1,
-              lfPeak: 0.1,
-              hfPeak: 0.25,
-              spectrum: [],
-            },
-          },
-        },
-      });
-
-      await saveMeasurement(m1);
-      await saveMeasurement(m2);
-
-      const stats = await getMeasurementStats(30);
-      expect(stats.count).toBe(2);
-      expect(stats.avgRmssd).toBe(50); // (40+60)/2
-      expect(stats.avgSdnn).toBe(60); // (50+70)/2
-      expect(stats.avgMeanHR).toBe(75); // (70+80)/2
-      expect(stats.avgLfPowerNorm).toBe(40); // (30+50)/2
-      expect(stats.latestDate).not.toBeNull();
-    });
-
-    it('only includes measurements within the specified days range', async () => {
-      const { saveMeasurement, getMeasurementStats } = useHrvStorage();
-
-      const old = makeMeasurement({ completedAt: new Date('2020-01-01T00:00:00Z') });
-      const recent = makeMeasurement({ completedAt: new Date() });
-
-      await saveMeasurement(old);
-      await saveMeasurement(recent);
-
-      const stats = await getMeasurementStats(30);
-      expect(stats.count).toBe(1);
-    });
-
-    it('does not average unavailable frequency values as real zero measurements', async () => {
-      const { saveMeasurement, getMeasurementStats } = useHrvStorage();
-      const available = makeMeasurement({
-        analysis: {
-          ...makeMeasurement().analysis,
-          frequencyDomain: {
-            available: true,
-            value: {
-              lfPowerNorm: 40,
-              hfPowerNorm: 60,
-              lfHfRatio: 0.67,
-              lfPeak: 0.1,
-              hfPeak: 0.25,
-              spectrum: [],
-            },
-          },
-        },
-      });
-      const unavailable = makeMeasurement({
-        analysis: {
-          ...makeMeasurement().analysis,
-          frequencyDomain: {
-            available: false,
-            reason: 'protocol-not-supported',
-          },
-        },
-      });
-
-      await saveMeasurement(available);
-      await saveMeasurement(unavailable);
-
-      expect((await getMeasurementStats(30)).avgLfPowerNorm).toBe(40);
-    });
-  });
-
   describe('hasAnyMeasurements', () => {
     it('returns false when database is empty', async () => {
       const { hasAnyMeasurements } = useHrvStorage();
@@ -665,15 +417,9 @@ describe('useHrvStorage', () => {
     });
 
     it('does not count a malformed IndexedDB record as a usable measurement', async () => {
-      const { saveMeasurement, deleteMeasurement, hasAnyMeasurements } = useHrvStorage();
-      const seed = makeMeasurement();
-      await saveMeasurement(seed);
-      await deleteMeasurement(seed.id);
-      await putRawRecord('measurements', {
-        ...seed,
-        id: crypto.randomUUID(),
-        analysis: {},
-      });
+      const { getMeasurements, hasAnyMeasurements } = useHrvStorage();
+      await getMeasurements();
+      await putRawRecord('measurements', { ...makeMeasurement(), analysis: {} });
 
       expect(await hasAnyMeasurements()).toBe(false);
     });
@@ -720,10 +466,7 @@ describe('useHrvStorage', () => {
       await saveAssessment(a1);
       await saveAssessment(a2);
 
-      const results = await getAssessments();
-      expect(results).toHaveLength(2);
-      expect(results[0].id).toBe(a2.id); // most recent first
-      expect(results[1].id).toBe(a1.id);
+      expect(await getAssessments()).toEqual([a2, a1]);
     });
 
     it('getLatestAssessment returns the most recent', async () => {
@@ -735,9 +478,7 @@ describe('useHrvStorage', () => {
       await saveAssessment(a1);
       await saveAssessment(a2);
 
-      const result = await getLatestAssessment();
-      expect(result).not.toBeNull();
-      expect(result!.id).toBe(a2.id);
+      expect(await getLatestAssessment()).toEqual(a2);
     });
 
     it('bounds corrupt IndexedDB assessment warnings and summarizes skipped records', async () => {
@@ -751,39 +492,34 @@ describe('useHrvStorage', () => {
         });
       }
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      onTestFinished(() => warn.mockRestore());
 
       expect(await getAssessments()).toEqual([expect.objectContaining({ id: valid.id })]);
       expect(warn).toHaveBeenCalledTimes(4);
       expect(warn.mock.calls.at(-1)?.[0]).toContain('Skipped 5 invalid records');
-      warn.mockRestore();
     });
   });
 
-  describe('migrateFromLocalStorage', () => {
+  describe('migrateLegacyAssessments', () => {
     it('moves assessments from localStorage to IndexedDB and removes the key', async () => {
-      const { migrateFromLocalStorage, getAssessments } = useHrvStorage();
+      const { migrateLegacyAssessments, getAssessments } = useHrvStorage();
 
       const a = makeAssessment();
       localStorage.setItem('breath-in-flow-assessments', JSON.stringify([a]));
 
-      await migrateFromLocalStorage();
+      await migrateLegacyAssessments();
 
       expect(localStorage.getItem('breath-in-flow-assessments')).toBeNull();
 
-      const results = await getAssessments();
-      expect(results).toHaveLength(1);
-      expect(results[0].id).toBe(a.id);
-      expect(results[0].completedAt).toBeInstanceOf(Date);
+      expect(await getAssessments()).toEqual([a]);
     });
 
     it('does nothing when localStorage key is absent', async () => {
-      const { migrateFromLocalStorage, getAssessments } = useHrvStorage();
+      const { migrateLegacyAssessments, getAssessments } = useHrvStorage();
 
-      localStorage.removeItem('breath-in-flow-assessments');
-      await migrateFromLocalStorage(); // should not throw
+      await migrateLegacyAssessments();
 
-      const results = await getAssessments();
-      expect(results).toHaveLength(0);
+      expect(await getAssessments()).toEqual([]);
     });
 
     it('initializes an idempotent authoritative assessment migration without duplicating partial imports', async () => {
@@ -808,20 +544,32 @@ describe('useHrvStorage', () => {
       expect(localStorage.getItem('breath-in-flow-assessments-migration-v1')).toBe('complete');
     });
 
-    it('preserves legacy source and migration marker when the IndexedDB transaction fails', async () => {
-      const { migrateLegacyAssessments } = useHrvStorage();
-      const legacyAssessment = makeAssessment();
-      const legacySource = JSON.stringify([legacyAssessment]);
+    it('rolls back queued migration writes and preserves the legacy source for retry', async () => {
+      const { migrateLegacyAssessments, getAssessments } = useHrvStorage();
+      const first = makeAssessment({ completedAt: new Date(0) });
+      const second = makeAssessment({ completedAt: new Date(1000) });
+      const legacySource = JSON.stringify([first, second]);
       localStorage.setItem('breath-in-flow-assessments', legacySource);
-      const put = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(() => {
-        throw new Error('simulated IndexedDB write failure');
-      });
+      const realPut = IDBObjectStore.prototype.put;
+      const put = vi
+        .spyOn(IDBObjectStore.prototype, 'put')
+        .mockImplementationOnce(realPut)
+        .mockImplementationOnce(() => {
+          throw new Error('simulated IndexedDB write failure');
+        });
+      onTestFinished(() => put.mockRestore());
 
       await migrateLegacyAssessments();
 
+      expect(put).toHaveBeenCalledTimes(2);
+      expect(await getAssessments()).toEqual([]);
       expect(localStorage.getItem('breath-in-flow-assessments')).toBe(legacySource);
       expect(localStorage.getItem('breath-in-flow-assessments-migration-v1')).toBeNull();
-      put.mockRestore();
+
+      await migrateLegacyAssessments();
+      expect(await getAssessments()).toEqual([second, first]);
+      expect(localStorage.getItem('breath-in-flow-assessments')).toBeNull();
+      expect(localStorage.getItem('breath-in-flow-assessments-migration-v1')).toBe('complete');
     });
 
     it('skips corrupt legacy records while migrating valid siblings', async () => {
@@ -840,20 +588,18 @@ describe('useHrvStorage', () => {
     it('bounds warnings while individually skipping scientifically invalid legacy assessments', async () => {
       const { migrateLegacyAssessments, getAssessments } = useHrvStorage();
       const valid = makeAssessment();
-      const invalid = Array.from({ length: 5 }, (_, index) => ({
-        ...makeAssessment(),
-        id: crypto.randomUUID(),
-        selectedRate: 4.5 + index * 0.1,
-      }));
+      const invalid = Array.from({ length: 5 }, (_, index) =>
+        makeAssessment({ selectedRate: 4.5 + index * 0.1 })
+      );
       localStorage.setItem('breath-in-flow-assessments', JSON.stringify([valid, ...invalid]));
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      onTestFinished(() => warn.mockRestore());
 
       await migrateLegacyAssessments();
 
       expect(await getAssessments()).toEqual([expect.objectContaining({ id: valid.id })]);
       expect(warn).toHaveBeenCalledTimes(4);
       expect(warn.mock.calls.at(-1)?.[0]).toContain('Skipped 5 invalid records');
-      warn.mockRestore();
     });
   });
 
@@ -871,17 +617,6 @@ describe('useHrvStorage', () => {
     it('getLatestAssessment returns null', async () => {
       const { getLatestAssessment } = useHrvStorage();
       expect(await getLatestAssessment()).toBeNull();
-    });
-
-    it('getMeasurementStats returns zeroed stats', async () => {
-      const { getMeasurementStats } = useHrvStorage();
-      const stats = await getMeasurementStats();
-      expect(stats.count).toBe(0);
-      expect(stats.avgRmssd).toBe(0);
-      expect(stats.avgSdnn).toBe(0);
-      expect(stats.avgLfPowerNorm).toBe(0);
-      expect(stats.avgMeanHR).toBe(0);
-      expect(stats.latestDate).toBeNull();
     });
   });
 
@@ -994,24 +729,25 @@ describe('useHrvStorage', () => {
       expect(put).toHaveBeenCalledTimes(1);
     });
 
-    it('exportHrvState returns both measurements and assessments via validated readers', async () => {
+    it('exports only valid records from both stores and clears both on replacement', async () => {
       const hrv = useHrvStorage();
-      await hrv.saveMeasurement(makeMeasurement());
-      await hrv.saveAssessment(makeAssessment());
+      const measurement = makeMeasurement();
+      const assessment = makeAssessment();
+      await hrv.saveMeasurement(measurement);
+      await hrv.saveAssessment(assessment);
+      await putRawRecord('measurements', makeMeasurement({ id: ' ' }));
+      const cyclic = makeAssessment({ completedAt: new Date(Date.now() + 1000) });
+      Object.assign(cyclic, { extra: cyclic });
+      await putRawRecord('assessments', cyclic);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      onTestFinished(() => warn.mockRestore());
 
-      const snapshot = await hrv.exportHrvState();
-      expect(snapshot.measurements).toHaveLength(1);
-      expect(snapshot.assessments).toHaveLength(1);
-    });
-
-    it('replaceHrvState atomically clears both stores', async () => {
-      const hrv = useHrvStorage();
-      await hrv.saveMeasurement(makeMeasurement());
-      await hrv.saveAssessment(makeAssessment());
-
-      const snapshot = await hrv.exportHrvState();
-      expect(snapshot.measurements).toHaveLength(1);
-      expect(snapshot.assessments).toHaveLength(1);
+      expect(await hrv.getLatestAssessment()).toEqual(assessment);
+      expect(await hrv.getMeasurementById(' ')).toBeNull();
+      expect(await hrv.exportHrvState()).toEqual({
+        measurements: [measurement],
+        assessments: [assessment],
+      });
 
       await hrv.replaceHrvState({ measurements: [], assessments: [] });
       expect(await hrv.getMeasurements()).toEqual([]);
@@ -1038,12 +774,15 @@ describe('useHrvStorage', () => {
       const original = makeMeasurement();
       await hrv.saveMeasurement(original);
 
+      const transaction = vi.spyOn(IDBDatabase.prototype, 'transaction');
+      onTestFinished(() => transaction.mockRestore());
       const invalid = { ...makeMeasurement(), analysis: {} } as unknown as HrvMeasurement;
       await expect(
         hrv.replaceHrvState({ measurements: [makeMeasurement(), invalid], assessments: [] })
       ).rejects.toThrow();
 
-      expect((await hrv.getMeasurements()).map((m) => m.id)).toEqual([original.id]);
+      expect(transaction).not.toHaveBeenCalled();
+      expect(await hrv.getMeasurements()).toEqual([original]);
     });
 
     it('leaves neither store partially replaced when the transaction aborts', async () => {
@@ -1057,7 +796,7 @@ describe('useHrvStorage', () => {
       // Abort the single transaction while writing the assessments store. If the
       // implementation used two transactions the measurements write would have
       // already committed, so this proves both stores roll back together.
-      const putSpy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+      const put = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
         this: IDBObjectStore,
         value: unknown
       ) {
@@ -1067,22 +806,17 @@ describe('useHrvStorage', () => {
         }
         return realPut.call(this, value);
       });
+      onTestFinished(() => put.mockRestore());
 
-      let aborted = false;
-      try {
-        await hrv.replaceHrvState({
+      await expect(
+        hrv.replaceHrvState({
           measurements: [makeMeasurement()],
           assessments: [makeAssessment()],
-        });
-      } catch {
-        aborted = true;
-      }
+        })
+      ).rejects.toMatchObject({ name: 'AbortError' });
 
-      putSpy.mockRestore();
-
-      expect(aborted).toBe(true);
-      expect((await hrv.getMeasurements()).map((m) => m.id)).toEqual([originalMeasurement.id]);
-      expect((await hrv.getAssessments()).map((a) => a.id)).toEqual([originalAssessment.id]);
+      expect(await hrv.getMeasurements()).toEqual([originalMeasurement]);
+      expect(await hrv.getAssessments()).toEqual([originalAssessment]);
     });
 
     it('exposes validated measurement parsing without exposing raw IndexedDB access', () => {

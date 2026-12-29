@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { shallowMount, type VueWrapper } from '@vue/test-utils';
+import { enableAutoUnmount, shallowMount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Bar, Line } from 'vue-chartjs';
 import type { ExtendedHoldType, Session } from '@breath-in-flow/shared';
@@ -10,19 +10,12 @@ import SessionsPerWeekChart from '@/components/charts/SessionsPerWeekChart.vue';
 import StressChart from '@/components/charts/StressChart.vue';
 import type { StressDataPoint } from '@/services/wearables/types';
 
-// Stub Chart.js used by the chart components to avoid initializing canvases.
-vi.mock('chart.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('chart.js')>();
-  return {
-    ...actual,
-    Chart: class {
-      static register() {}
-      destroy = vi.fn();
-      update() {}
-      constructor() {}
-    },
-  };
-});
+vi.mock('vue-chartjs', () => ({
+  Bar: { name: 'Bar', render: () => null },
+  Line: { name: 'Line', render: () => null },
+}));
+
+enableAutoUnmount(afterEach);
 
 type HoldInput = [duration: number, type?: ExtendedHoldType];
 
@@ -78,6 +71,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe('chart colors', () => {
@@ -94,15 +88,11 @@ describe('chart colors', () => {
     };
     const dark = tokens('style.css', ':root');
     expect(chartColors).toEqual({
-      card: dark['surface-card'],
       inset: dark['surface-inset'],
       primary: dark['text-primary'],
-      secondary: dark['text-secondary'],
       muted: dark['text-muted'],
       sage: dark['accent-sage'],
-      sand: dark['accent-sand'],
       clay: dark['accent-clay'],
-      terracotta: dark['accent-terracotta'],
       lineSubtle: dark['line-subtle'],
       lineStrong: dark['line-strong'],
     });
@@ -111,7 +101,6 @@ describe('chart colors', () => {
     expect(paperChartColors).toMatchObject({
       card: paper['surface-card'],
       primary: tokens('flow.css', ':root').ink,
-      secondary: paper['text-secondary'],
       muted: paper['text-muted'],
       sage: paper['accent-sage'],
       lineSubtle: paper['line-subtle'],
@@ -220,6 +209,9 @@ describe('HoldTimeChart.vue', () => {
     [[10, 20, 30, 40], 'Up 20s'],
     [[10, 11, 12, 28, 29, 30], 'Up 18s'],
     [[90, 10], 'Down 1m 20s'],
+    [[10, 10, 10, 11], 'Up 1s'],
+    [[11, 10, 10, 10], 'Down 1s'],
+    [[10, 11, 12, 80, 5, 28, 29, 30], 'Up 18s'],
   ])('compares the earliest and latest of %j', (durations, expected) => {
     const session = makeSession(
       'holds',
@@ -289,15 +281,20 @@ describe('SessionsPerWeekChart.vue', () => {
     ]);
 
     const { data, options, plugins } = chartProps(wrapper, Bar);
+    expect(wrapper.findComponent(Line).exists()).toBe(false);
     const [bars] = data.datasets;
     expect(bars.data).toEqual([0, 0, 0, 0, 0, 0, 1, 2]);
     expect(new Set(bars.backgroundColor.slice(0, 7))).toEqual(new Set([paperChartColors.quiet]));
     expect(bars.backgroundColor[7]).toBe(paperChartColors.sage);
 
-    for (const maxWidth of [280, 410]) {
+    for (const [maxWidth, expected] of [
+      [170, [0, 7]],
+      [280, [0, 2, 5, 7]],
+      [512, [0, 1, 2, 3, 4, 5, 6, 7]],
+    ] as const) {
       const xScale = { maxWidth, ticks: Array.from({ length: 8 }, (_, value) => ({ value })) };
       options.scales.x.afterBuildTicks(xScale);
-      expect(xScale.ticks.map(({ value }) => value)).toEqual([0, 2, 5, 7]);
+      expect(xScale.ticks.map(({ value }) => value)).toEqual(expected);
     }
     const { title, label } = options.plugins.tooltip.callbacks;
     expect(title([{ parsed: { y: 1 } }])).toBe('1 session');
@@ -328,19 +325,27 @@ describe('SessionsPerWeekChart.vue', () => {
     const { data, options, plugins } = chartProps(wrapper, Bar);
     expect(data.labels).toHaveLength(52);
     expect(options.scales.y.display).toBe(true);
-    expect(drawPlugin(plugins[0], [[]])).toEqual([]);
+    const points = data.labels.map((_: string, x: number) => ({ x, y: 50 }));
+    expect(drawPlugin(plugins[0], [points])).toEqual([]);
   });
 
-  it('keeps still for people who ask for less motion', () => {
-    const motion = () =>
-      chartProps(shallowMount(SessionsPerWeekChart, { props: { sessions } }), Bar).options
-        .animation;
-    expect(motion()).not.toBe(false);
-    const matchMedia = vi
-      .spyOn(window, 'matchMedia')
-      .mockReturnValue({ matches: true } as MediaQueryList);
-    expect(motion()).toBe(false);
-    matchMedia.mockRestore();
+  it('changes motion on mounted charts when the system preference changes', async () => {
+    const query = Object.assign(new EventTarget(), { matches: false });
+    vi.spyOn(window, 'matchMedia').mockReturnValue(query as MediaQueryList);
+    const practice = makeSession('hold', new Date(2026, 5, 20), [[40]]);
+    const weekly = shallowMount(SessionsPerWeekChart, { props: { sessions } });
+    const holds = shallowMount(HoldTimeChart, { props: { sessions: [practice] } });
+    const animations = () =>
+      [chartProps(weekly, Bar), chartProps(holds, Line)].map(({ options }) => options.animation);
+    const enabled = [{ duration: 450 }, { duration: 450 }];
+    expect(animations()).toEqual(enabled);
+    query.dispatchEvent(Object.assign(new Event('change'), { matches: true }));
+    await weekly.setProps({ sessions: [...sessions, practice] });
+    await holds.setProps({ sessions: [...sessions, practice] });
+    expect(animations()).toEqual([false, false]);
+    query.dispatchEvent(Object.assign(new Event('change'), { matches: false }));
+    await weekly.vm.$nextTick();
+    expect(animations()).toEqual(enabled);
   });
 });
 
@@ -361,26 +366,53 @@ describe('StressChart.vue', () => {
         duringData: [makeStressPoint(50, '2026-06-24T08:30:00Z')],
         postData: [
           makeStressPoint(40, '2026-06-24T09:00:00Z'),
-          makeStressPoint(30, '2026-06-24T09:05:00Z'),
+          makeStressPoint(16, '2026-06-24T09:05:00Z'),
         ],
       },
     });
 
     const text = wrapper.text();
-    expect(text).toContain('50.0%');
+    expect(spaced(text)).toContain('↓ 60.0%');
+    const { options } = chartProps(wrapper, Line);
+    expect(options.plugins.tooltip.bodyColor).toBe(options.plugins.tooltip.titleColor);
     expect(text).toContain('Pre-session');
     expect(text).toContain('During session');
     expect(text).toContain('Post-session');
   });
 
-  it('hides legend when requested', () => {
+  it('shows all phases in the legend but plots only phases with data', () => {
     const wrapper = shallowMount(StressChart, {
       props: {
-        showLegend: false,
         duringData: [makeStressPoint(42, '2026-06-24T08:30:00Z')],
       },
     });
+    expect(wrapper.text()).toContain('Pre-session');
+    expect(wrapper.text()).toContain('Post-session');
+    expect(chartProps(wrapper, Line).data.datasets).toMatchObject([
+      { label: 'During session', data: [42] },
+    ]);
+  });
 
-    expect(wrapper.text()).not.toContain('During session');
+  it('omits the reduction badge when pre-session stress averages zero and plots phases sequentially', () => {
+    const wrapper = shallowMount(StressChart, {
+      props: {
+        preData: [makeStressPoint(0, '2026-06-24T08:00:00Z')],
+        duringData: [
+          makeStressPoint(30, '2026-06-24T08:05:00Z'),
+          makeStressPoint(25, '2026-06-24T08:10:00Z'),
+        ],
+        postData: [makeStressPoint(10, '2026-06-24T08:15:00Z')],
+      },
+    });
+
+    expect(wrapper.text()).not.toContain('NaN');
+    expect(wrapper.text()).not.toContain('Infinity');
+    expect(wrapper.text()).not.toContain('%');
+
+    const { data } = chartProps(wrapper, Line);
+    expect(data.labels).toHaveLength(4);
+    expect(data.datasets[0].data).toEqual([0, null, null, null]);
+    expect(data.datasets[1].data).toEqual([null, 30, 25, null]);
+    expect(data.datasets[2].data).toEqual([null, null, null, 10]);
   });
 });

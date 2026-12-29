@@ -72,15 +72,23 @@ function balance(seconds: number) {
   emit('balance', inhale, round(moving.value - inhale));
 }
 
+let grab: { pointerId: number; x: number; inhale: number } | undefined;
+
 function capture(event: PointerEvent) {
-  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  const handle = event.currentTarget as HTMLElement;
+  if (grab && grab.pointerId !== event.pointerId && handle.hasPointerCapture(grab.pointerId)) return;
+  handle.setPointerCapture(event.pointerId);
+  grab = { pointerId: event.pointerId, x: event.clientX, inhale: props.config.inhaleTime };
 }
 
 function drag(event: PointerEvent) {
+  if (!grab || grab.pointerId !== event.pointerId) return;
   if (!(event.currentTarget as HTMLElement).hasPointerCapture(event.pointerId)) return;
   const bounds = plot.value?.getBoundingClientRect();
   if (!bounds?.width) return;
-  const position = (event.clientX - bounds.left) / bounds.width;
-  balance(Math.round(position * period.value * 2) / 2);
+  // Snap the displacement so a fractional starting rhythm survives an off-center grab.
+  const delta = ((event.clientX - grab.x) / bounds.width) * period.value;
+  const inhale = grab.inhale + Math.round(delta * 2) / 2;
+  if (inhale !== props.config.inhaleTime) balance(inhale);
 }
 </script>

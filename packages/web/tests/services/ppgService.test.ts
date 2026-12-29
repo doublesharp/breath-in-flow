@@ -1,19 +1,20 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { waitForUpdate } from '../timing';
 
-// Mock Capacitor and Torch plugin before importing service
 vi.mock('@capacitor/core', () => ({
   Capacitor: { isNativePlatform: () => false, getPlatform: () => 'web' },
 }));
 vi.mock('@capawesome/capacitor-torch', () => ({
   Torch: {
-    isAvailable: vi.fn().mockResolvedValue({ isAvailable: false }),
+    isAvailable: vi.fn().mockResolvedValue({ available: false }),
     enable: vi.fn().mockResolvedValue(undefined),
     disable: vi.fn().mockResolvedValue(undefined),
   },
 }));
 
-import { listCameras, ppgService } from '../../src/services/ppgService';
+import { Torch } from '@capawesome/capacitor-torch';
+import { installCamera, installMediaDevices, mockStream, mockTrack } from './cameraFixture';
+import { listCameras, ppgService as camera } from '../../src/services/ppgService';
 import { MeasurementSession } from '../../src/services/measurementSession';
 import type { PPGStatus } from '../../src/services/ppgService';
 import type { HeartRateEstimate, IBISample } from '@breath-in-flow/shared';
@@ -30,105 +31,16 @@ type TestPPGService = {
   updateAdaptiveFilter: () => void;
 };
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+let ppgService: typeof camera;
 
-/** Build a mock MediaStreamTrack with optional applyConstraints support. */
-function makeMockTrack(opts: { torchSupported?: boolean } = {}): MediaStreamTrack {
-  return {
-    stop: vi.fn(),
-    getCapabilities: vi.fn().mockReturnValue(opts.torchSupported ? { torch: true } : {}),
-    applyConstraints: opts.torchSupported
-      ? vi.fn().mockResolvedValue(undefined)
-      : vi.fn().mockRejectedValue(new Error('torch not supported')),
-    kind: 'video',
-    label: 'mock-camera',
-    enabled: true,
-    muted: false,
-    readyState: 'live',
-    id: 'mock-track-id',
-  } as unknown as MediaStreamTrack;
+function mockGetUserMediaFailure(err: unknown) {
+  installMediaDevices(vi.fn().mockRejectedValue(err));
 }
 
-/** Build a mock MediaStream with a single video track. */
-function makeMockStream(track: MediaStreamTrack = makeMockTrack()): MediaStream {
-  return {
-    getTracks: vi.fn().mockReturnValue([track]),
-    getVideoTracks: vi.fn().mockReturnValue([track]),
-    getAudioTracks: vi.fn().mockReturnValue([]),
-    active: true,
-  } as unknown as MediaStream;
+function createFreshService(): typeof camera {
+  return new (camera.constructor as new () => typeof camera)();
 }
 
-/** Install a getUserMedia mock that resolves with the given stream. */
-function mockGetUserMediaSuccess(stream: MediaStream) {
-  Object.defineProperty(navigator, 'mediaDevices', {
-    configurable: true,
-    value: {
-      getUserMedia: vi.fn().mockResolvedValue(stream),
-    },
-  });
-}
-
-/** Install a getUserMedia mock that rejects with the given error. */
-function mockGetUserMediaFailure(err: Error) {
-  Object.defineProperty(navigator, 'mediaDevices', {
-    configurable: true,
-    value: {
-      getUserMedia: vi.fn().mockRejectedValue(err),
-    },
-  });
-}
-
-/** Reset singleton state between tests. */
-function resetService() {
-  (ppgService as unknown as Record<string, unknown>).status = 'idle';
-  (ppgService as unknown as Record<string, unknown>).stream = null;
-  (ppgService as unknown as Record<string, unknown>).video = null;
-  (ppgService as unknown as Record<string, unknown>).canvas = null;
-  (ppgService as unknown as Record<string, unknown>).ctx = null;
-  (ppgService as unknown as Record<string, unknown>).animFrameId = null;
-  (ppgService as unknown as Record<string, unknown>).callbacks = {};
-  (ppgService as unknown as Record<string, unknown>).startGeneration = 0;
-  (ppgService as unknown as Record<string, unknown>).pendingStartPromise = null;
-  (ppgService as unknown as Record<string, unknown>).pendingCandidate = null;
-  (ppgService as unknown as Record<string, unknown>).nativeTorchDesiredGeneration = null;
-  (ppgService as unknown as Record<string, unknown>).rawBuffer = [];
-  (ppgService as unknown as Record<string, unknown>).normBuffer = [];
-  (ppgService as unknown as Record<string, unknown>).lastRawValue = -1;
-  (ppgService as unknown as Record<string, unknown>).reacquisitionValues = [];
-  (ppgService as unknown as Record<string, unknown>).signalInterrupted = false;
-  (ppgService as unknown as Record<string, unknown>).lastPeakTimestamp = null;
-  (ppgService as unknown as Record<string, unknown>).frameCount = 0;
-  (ppgService as unknown as Record<string, unknown>).previousFrame = null;
-  (ppgService as unknown as Record<string, unknown>).lightBuffer = [];
-  (ppgService as unknown as Record<string, unknown>).cameraOriginMs = null;
-  (ppgService as unknown as Record<string, unknown>).signalQuality = 0;
-  (ppgService as unknown as Record<string, unknown>).adaptiveFilterFrameCount = 0;
-  (ppgService as unknown as Record<string, unknown>).recentIBIsMs = [];
-  (ppgService as unknown as Record<string, unknown>).currentLowCut = 0.7;
-  (ppgService as unknown as Record<string, unknown>).currentHighCut = 3.5;
-  (ppgService as unknown as Record<string, unknown>).torchEnabled = false;
-  // Reset filter and peak detector
-  (ppgService as unknown as Record<string, unknown>).bandpassFilter = (
-    createFreshService() as unknown as Record<string, unknown>
-  ).bandpassFilter;
-  (ppgService as unknown as { peakDetector: { reset: () => void } }).peakDetector.reset();
-}
-
-function createFreshService(): typeof ppgService {
-  return new (ppgService.constructor as new () => typeof ppgService)();
-}
-
-// ---------------------------------------------------------------------------
-// Generate synthetic PPG signal
-// ---------------------------------------------------------------------------
-
-/**
- * Generate a synthetic PPG signal at `heartRateHz` Hz sampled at `sampleRateHz`.
- * Returns { values, timestamps } where timestamps are in milliseconds.
- */
 function generateSyntheticPPG(
   heartRateHz: number,
   durationSeconds: number,
@@ -141,10 +53,7 @@ function generateSyntheticPPG(
 
   for (let i = 0; i < nSamples; i++) {
     const t = i / sampleRateHz;
-    // Simulate PPG: DC offset (simulating green channel ~150) + pulsatile component
-    // Real PPG amplitude ~2-5% of DC level, so ~3-8 units out of 150
     const pulsatile = 15 * Math.sin(2 * Math.PI * heartRateHz * t);
-    // Add some harmonics for realism
     const harmonic = 5 * Math.sin(2 * Math.PI * heartRateHz * 2 * t);
     const value = 180 + pulsatile + harmonic;
     values.push(value);
@@ -168,16 +77,11 @@ function feedBeats(service: typeof ppgService, beats: number[]): IBISample[] {
   return samples;
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 describe('ppgService', () => {
   beforeEach(() => {
-    resetService();
+    ppgService = createFreshService();
     vi.clearAllMocks();
 
-    // Stub requestAnimationFrame / cancelAnimationFrame
     vi.stubGlobal('requestAnimationFrame', vi.fn().mockReturnValue(42));
     vi.stubGlobal('cancelAnimationFrame', vi.fn());
 
@@ -186,13 +90,10 @@ describe('ppgService', () => {
   });
 
   afterEach(() => {
+    ppgService.stop();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
-
-  // -------------------------------------------------------------------------
-  // Status & lifecycle
-  // -------------------------------------------------------------------------
 
   describe('initial state', () => {
     it('starts in idle status', () => {
@@ -204,23 +105,14 @@ describe('ppgService', () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Status transitions: idle → initializing → capturing → idle
-  // -------------------------------------------------------------------------
-
   describe('status transitions', () => {
     it('invalidates a deferred camera start without leaking ownership or replacing callbacks', async () => {
       let resolveStream!: (stream: MediaStream) => void;
-      const track = makeMockTrack({ torchSupported: true });
-      const stream = makeMockStream(track);
-      Object.defineProperty(navigator, 'mediaDevices', {
-        configurable: true,
-        value: {
-          getUserMedia: vi.fn(
-            () => new Promise<MediaStream>((resolve) => (resolveStream = resolve))
-          ),
-        },
-      });
+      const track = mockTrack(true);
+      const stream = mockStream(track);
+      installMediaDevices(
+        vi.fn(() => new Promise<MediaStream>((resolve) => (resolveStream = resolve)))
+      );
       const ownerCallbacks = { onRawSignal: vi.fn() };
       const competingCallbacks = { onRawSignal: vi.fn() };
 
@@ -234,7 +126,7 @@ describe('ppgService', () => {
 
       await expect(pending).resolves.toMatchObject({ ok: false, reason: 'start-failed' });
       expect(track.stop).toHaveBeenCalledOnce();
-      expect(document.body.querySelector('video')).toBeNull();
+      expect(document.body.appendChild).not.toHaveBeenCalled();
       expect(ppgService.getStatus()).toBe('idle');
       expect((ppgService as unknown as { torchEnabled: boolean }).torchEnabled).toBe(false);
       expect((ppgService as unknown as { callbacks: typeof ownerCallbacks }).callbacks).toBe(
@@ -247,27 +139,10 @@ describe('ppgService', () => {
 
     it('releases an acquired candidate immediately while video playback is pending', async () => {
       let resolvePlay!: () => void;
-      const track = makeMockTrack({ torchSupported: false });
-      const stream = makeMockStream(track);
-      mockGetUserMediaSuccess(stream);
-      const removeChild = vi.fn();
-      const play = vi.fn(() => new Promise<void>((resolve) => (resolvePlay = resolve)));
-      const video = {
-        srcObject: null as unknown,
-        playsInline: false,
-        muted: false,
-        readyState: 4,
-        videoWidth: 320,
-        videoHeight: 240,
-        style: {} as CSSStyleDeclaration,
-        setAttribute: vi.fn(),
-        parentNode: { removeChild },
-        play,
-      };
-      vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
-        if (tag === 'video') return video as unknown as HTMLVideoElement;
-        return document.createElement(tag);
-      });
+      const { video, track, removeChild } = installCamera();
+      const play = video.play.mockImplementation(
+        () => new Promise<void>((resolve) => (resolvePlay = resolve))
+      );
       const ownerCallbacks = { onRawSignal: vi.fn() };
 
       const pending = ppgService.start({ callbacks: ownerCallbacks, torchEnabled: false });
@@ -282,28 +157,17 @@ describe('ppgService', () => {
         ownerCallbacks
       );
 
-      resolvePlay();
       await expect(pending).resolves.toMatchObject({ ok: false, reason: 'start-failed' });
+      resolvePlay();
+      await Promise.resolve();
       expect(track.stop).toHaveBeenCalledOnce();
       expect(removeChild).toHaveBeenCalledOnce();
       expect(ppgService.getStatus()).toBe('idle');
     });
 
     it('releases camera tracks immediately when its session interrupts pending playback', async () => {
-      const track = makeMockTrack();
-      mockGetUserMediaSuccess(makeMockStream(track));
-      let resolvePlay!: () => void;
-      const play = vi.fn(() => new Promise<void>((resolve) => (resolvePlay = resolve)));
-      const video = {
-        srcObject: null,
-        style: {},
-        setAttribute: vi.fn(),
-        play,
-      };
-      const createElement = document.createElement.bind(document);
-      vi.spyOn(document, 'createElement').mockImplementation((tag: string) =>
-        tag === 'video' ? (video as unknown as HTMLVideoElement) : createElement(tag)
-      );
+      const { video, track } = installCamera();
+      const play = video.play.mockImplementation(() => new Promise<void>(() => {}));
       const session = new MeasurementSession({ protocol: 'quick-check' });
       const pending = session.start({
         ppg: {
@@ -317,54 +181,19 @@ describe('ppgService', () => {
 
       expect(track.stop).toHaveBeenCalledOnce();
       expect(ppgService.getStatus()).toBe('idle');
-      resolvePlay();
       await expect(pending).resolves.toMatchObject({ ok: false });
       expect(track.stop).toHaveBeenCalledOnce();
     });
 
     it('allows a new callback owner after stopping a hung video startup', async () => {
       let resolveOldPlay!: () => void;
-      const oldTrack = makeMockTrack({ torchSupported: false });
-      const newTrack = makeMockTrack({ torchSupported: false });
-      const getUserMedia = vi
-        .fn()
-        .mockResolvedValueOnce(makeMockStream(oldTrack))
-        .mockResolvedValueOnce(makeMockStream(newTrack));
-      Object.defineProperty(navigator, 'mediaDevices', {
-        configurable: true,
-        value: { getUserMedia },
-      });
-      const oldVideo = {
-        srcObject: null as unknown,
-        playsInline: false,
-        muted: false,
-        readyState: 4,
-        videoWidth: 320,
-        videoHeight: 240,
-        style: {} as CSSStyleDeclaration,
-        setAttribute: vi.fn(),
-        parentNode: { removeChild: vi.fn() },
-        play: vi.fn(() => new Promise<void>((resolve) => (resolveOldPlay = resolve))),
-      };
-      const newVideo = {
-        ...oldVideo,
-        parentNode: { removeChild: vi.fn() },
-        play: vi.fn().mockResolvedValue(undefined),
-      };
-      let videoCount = 0;
-      vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
-        if (tag === 'video') {
-          return (videoCount++ === 0 ? oldVideo : newVideo) as unknown as HTMLVideoElement;
-        }
-        if (tag === 'canvas') {
-          return {
-            width: 320,
-            height: 240,
-            getContext: vi.fn().mockReturnValue({}),
-          } as unknown as HTMLCanvasElement;
-        }
-        return document.createElement(tag);
-      });
+      const {
+        captures: [{ video: oldVideo, track: oldTrack }, { track: newTrack }],
+        getUserMedia,
+      } = installCamera({ count: 2 });
+      oldVideo.play.mockImplementation(
+        () => new Promise<void>((resolve) => (resolveOldPlay = resolve))
+      );
       const oldCallbacks = { onRawSignal: vi.fn() };
       const newCallbacks = { onRawSignal: vi.fn() };
 
@@ -372,12 +201,11 @@ describe('ppgService', () => {
       await waitForUpdate(() => expect(oldVideo.play).toHaveBeenCalledOnce());
       ppgService.stop();
       const retry = ppgService.start({ callbacks: newCallbacks, torchEnabled: false });
-      const retryOwnsANewGeneration = retry !== oldPending;
+      expect(retry).not.toBe(oldPending);
 
       resolveOldPlay();
       const [oldResult, retryResult] = await Promise.all([oldPending, retry]);
 
-      expect(retryOwnsANewGeneration).toBe(true);
       expect(oldResult).toMatchObject({ ok: false, reason: 'start-failed' });
       expect(retryResult).toEqual({ ok: true });
       expect(getUserMedia).toHaveBeenCalledTimes(2);
@@ -391,36 +219,10 @@ describe('ppgService', () => {
 
     it('releases an acquired candidate immediately while web torch activation is pending', async () => {
       let resolveTorch!: () => void;
-      const track = makeMockTrack({ torchSupported: true });
+      const { video, track, removeChild } = installCamera({ torch: true });
       vi.mocked(track.applyConstraints).mockImplementationOnce(
         () => new Promise<void>((resolve) => (resolveTorch = resolve))
       );
-      const stream = makeMockStream(track);
-      mockGetUserMediaSuccess(stream);
-      const removeChild = vi.fn();
-      const video = {
-        srcObject: null as unknown,
-        playsInline: false,
-        muted: false,
-        readyState: 4,
-        videoWidth: 320,
-        videoHeight: 240,
-        style: {} as CSSStyleDeclaration,
-        setAttribute: vi.fn(),
-        parentNode: { removeChild },
-        play: vi.fn().mockResolvedValue(undefined),
-      };
-      vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
-        if (tag === 'video') return video as unknown as HTMLVideoElement;
-        if (tag === 'canvas') {
-          return {
-            width: 320,
-            height: 240,
-            getContext: vi.fn().mockReturnValue({}),
-          } as unknown as HTMLCanvasElement;
-        }
-        return document.createElement(tag);
-      });
       const ownerCallbacks = { onRawSignal: vi.fn() };
 
       const pending = ppgService.start({ callbacks: ownerCallbacks });
@@ -444,125 +246,31 @@ describe('ppgService', () => {
 
     it('transitions idle → initializing → capturing on successful start', async () => {
       const statuses: PPGStatus[] = [];
-      const track = makeMockTrack({ torchSupported: true });
-      const stream = makeMockStream(track);
-      mockGetUserMediaSuccess(stream);
-
-      // Stub video.play so it resolves immediately
-      let playResolve: () => void;
-      void new Promise<void>((res) => {
-        playResolve = res;
-      });
-
-      vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
-        if (tag === 'video') {
-          const video = {
-            srcObject: null as unknown,
-            playsInline: false,
-            muted: false,
-            readyState: 4,
-            videoWidth: 320,
-            videoHeight: 240,
-            style: {} as CSSStyleDeclaration,
-            setAttribute: vi.fn(),
-            parentNode: { removeChild: vi.fn() },
-            play: vi.fn().mockResolvedValue(undefined),
-          };
-          return video as unknown as HTMLVideoElement;
-        }
-        if (tag === 'canvas') {
-          const canvas = {
-            width: 320,
-            height: 240,
-            getContext: vi.fn().mockReturnValue({
-              drawImage: vi.fn(),
-              getImageData: vi.fn().mockReturnValue({ data: new Uint8ClampedArray(4) }),
-            }),
-          };
-          return canvas as unknown as HTMLCanvasElement;
-        }
-        return document.createElement(tag);
-      });
-
-      void playResolve!;
-
+      installCamera({ torch: true });
       ppgService.setCallbacks({ onStatusChange: (s) => statuses.push(s) });
       const result = await ppgService.start();
 
-      expect(statuses).toContain('initializing');
-      expect(statuses).toContain('capturing');
+      expect(statuses).toEqual(['initializing', 'capturing']);
       expect(ppgService.getStatus()).toBe('capturing');
       expect(result).toEqual({ ok: true });
     });
 
     it('transitions capturing → idle on stop', async () => {
       const statuses: PPGStatus[] = [];
-      const track = makeMockTrack({ torchSupported: false });
-      const stream = makeMockStream(track);
-      mockGetUserMediaSuccess(stream);
-
-      vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
-        if (tag === 'video') {
-          return {
-            srcObject: null,
-            playsInline: false,
-            muted: false,
-            readyState: 4,
-            videoWidth: 320,
-            videoHeight: 240,
-            style: {} as CSSStyleDeclaration,
-            setAttribute: vi.fn(),
-            parentNode: { removeChild: vi.fn() },
-            play: vi.fn().mockResolvedValue(undefined),
-          } as unknown as HTMLVideoElement;
-        }
-        if (tag === 'canvas') {
-          return {
-            width: 320,
-            height: 240,
-            getContext: vi.fn().mockReturnValue({
-              drawImage: vi.fn(),
-              getImageData: vi.fn().mockReturnValue({ data: new Uint8ClampedArray(4) }),
-            }),
-          } as unknown as HTMLCanvasElement;
-        }
-        return document.createElement(tag);
-      });
-
+      installCamera();
       ppgService.setCallbacks({ onStatusChange: (s) => statuses.push(s) });
       await ppgService.start();
 
       expect(ppgService.getStatus()).toBe('capturing');
       ppgService.stop();
       expect(ppgService.getStatus()).toBe('idle');
-      expect(statuses).toContain('idle');
+      expect(statuses).toEqual(['initializing', 'capturing', 'idle']);
     });
 
     it('releases camera resources if video playback fails during start', async () => {
       const errors: Error[] = [];
-      const track = makeMockTrack({ torchSupported: false });
-      const stream = makeMockStream(track);
-      mockGetUserMediaSuccess(stream);
-
-      const removeChild = vi.fn();
-      vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
-        if (tag === 'video') {
-          return {
-            srcObject: null,
-            playsInline: false,
-            muted: false,
-            readyState: 0,
-            videoWidth: 0,
-            videoHeight: 0,
-            style: {} as CSSStyleDeclaration,
-            setAttribute: vi.fn(),
-            parentNode: { removeChild },
-            play: vi.fn().mockRejectedValue(new Error('play failed')),
-          } as unknown as HTMLVideoElement;
-        }
-        return document.createElement(tag);
-      });
-
+      const { video, track, removeChild } = installCamera();
+      video.play.mockRejectedValue(new Error('play failed'));
       const result = await ppgService.start({ onError: (e) => errors.push(e) });
 
       expect(ppgService.getStatus()).toBe('error');
@@ -572,39 +280,60 @@ describe('ppgService', () => {
       expect(result).toMatchObject({ ok: false, reason: 'start-failed' });
     });
 
+    it('settles a pending preview as soon as its camera track ends', async () => {
+      const { video, track, removeChild } = installCamera();
+      video.play.mockReturnValue(new Promise<void>(() => {}));
+      const onError = vi.fn();
+      const pending = ppgService.start({ onError });
+      await waitForUpdate(() => expect(video.play).toHaveBeenCalledOnce());
+      track.onended?.(new Event('ended'));
+      await expect(pending).resolves.toMatchObject({ ok: false, reason: 'start-failed' });
+      expect(track.stop).toHaveBeenCalledOnce();
+      expect(removeChild).toHaveBeenCalledOnce();
+      expect(onError).toHaveBeenCalledOnce();
+      expect(ppgService.getStatus()).toBe('error');
+    });
+
+    it.each(['ended track', 'missing context', 'tiny frame'])(
+      'rejects a preview with a %s',
+      async (condition) => {
+        const { video, track, canvas } = installCamera();
+        if (condition === 'ended track') {
+          video.play.mockImplementation(async () => Object.assign(track, { readyState: 'ended' }));
+        } else if (condition === 'missing context') {
+          canvas.getContext.mockReturnValue(null);
+        } else {
+          video.videoWidth = 1;
+        }
+        const onError = vi.fn();
+        await expect(ppgService.start({ onError })).resolves.toMatchObject({ ok: false });
+        expect(onError).toHaveBeenCalledOnce();
+        expect(track.stop).toHaveBeenCalledOnce();
+        expect(requestAnimationFrame).not.toHaveBeenCalled();
+      }
+    );
+
+    it.each(['drawImage', 'getImageData'] as const)(
+      'closes the stream if %s fails',
+      async (operation) => {
+        const { context, track, video } = installCamera();
+        context[operation].mockImplementation(() => {
+          throw new Error('camera unavailable');
+        });
+        const onError = vi.fn();
+        await expect(ppgService.start({ onError })).resolves.toEqual({ ok: true });
+        ppgService['captureFrame'](100);
+        ppgService['captureFrame'](200);
+        expect(onError).toHaveBeenCalledOnce();
+        expect(track.stop).toHaveBeenCalledOnce();
+        expect(video.srcObject).toBeNull();
+        expect(ppgService.getStatus()).toBe('error');
+        expect(requestAnimationFrame).toHaveBeenCalledOnce();
+      }
+    );
+
     it('reports an active capture as busy without re-entering start()', async () => {
-      const track = makeMockTrack();
-      const stream = makeMockStream(track);
-      mockGetUserMediaSuccess(stream);
-
-      vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
-        if (tag === 'video') {
-          return {
-            srcObject: null,
-            playsInline: false,
-            muted: false,
-            readyState: 4,
-            videoWidth: 320,
-            videoHeight: 240,
-            style: {} as CSSStyleDeclaration,
-            setAttribute: vi.fn(),
-            parentNode: { removeChild: vi.fn() },
-            play: vi.fn().mockResolvedValue(undefined),
-          } as unknown as HTMLVideoElement;
-        }
-        if (tag === 'canvas') {
-          return {
-            width: 320,
-            height: 240,
-            getContext: vi.fn().mockReturnValue({
-              drawImage: vi.fn(),
-              getImageData: vi.fn().mockReturnValue({ data: new Uint8ClampedArray(4) }),
-            }),
-          } as unknown as HTMLCanvasElement;
-        }
-        return document.createElement(tag);
-      });
-
+      installCamera();
       await ppgService.start();
       expect(ppgService.getStatus()).toBe('capturing');
 
@@ -645,33 +374,7 @@ describe('ppgService', () => {
     });
 
     it('uses a requested camera and leaves torch disabled', async () => {
-      const track = makeMockTrack({ torchSupported: true });
-      mockGetUserMediaSuccess(makeMockStream(track));
-      vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
-        if (tag === 'video') {
-          return {
-            srcObject: null,
-            playsInline: false,
-            muted: false,
-            readyState: 4,
-            videoWidth: 320,
-            videoHeight: 240,
-            style: {} as CSSStyleDeclaration,
-            setAttribute: vi.fn(),
-            parentNode: { removeChild: vi.fn() },
-            play: vi.fn().mockResolvedValue(undefined),
-          } as unknown as HTMLVideoElement;
-        }
-        if (tag === 'canvas') {
-          return {
-            width: 320,
-            height: 240,
-            getContext: vi.fn().mockReturnValue({ drawImage: vi.fn(), getImageData: vi.fn() }),
-          } as unknown as HTMLCanvasElement;
-        }
-        return document.createElement(tag);
-      });
-
+      const { track } = installCamera({ torch: true });
       await expect(
         ppgService.start({ cameraDeviceId: 'rear-camera', torchEnabled: false })
       ).resolves.toEqual({ ok: true });
@@ -684,18 +387,17 @@ describe('ppgService', () => {
 
     it('stop() from idle is a no-op', () => {
       expect(ppgService.getStatus()).toBe('idle');
-      expect(() => ppgService.stop()).not.toThrow();
+      const onStatusChange = vi.fn();
+      ppgService.setCallbacks({ onStatusChange });
+      ppgService.stop();
+      expect(onStatusChange).not.toHaveBeenCalled();
+      expect(cancelAnimationFrame).not.toHaveBeenCalled();
       expect(ppgService.getStatus()).toBe('idle');
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Error handling
-  // -------------------------------------------------------------------------
-
   describe('error handling', () => {
     it('emits error and sets error status when getUserMedia is not available', async () => {
-      // Remove mediaDevices entirely
       Object.defineProperty(navigator, 'mediaDevices', {
         configurable: true,
         value: undefined,
@@ -764,8 +466,8 @@ describe('ppgService', () => {
     });
 
     it('says so when another app takes the camera, but not after its own stop', async () => {
-      const track = makeMockTrack();
-      mockGetUserMediaSuccess(makeMockStream(track));
+      const track = mockTrack();
+      installMediaDevices(vi.fn().mockResolvedValue(mockStream(track)));
       const create = document.createElement.bind(document);
       vi.spyOn(document, 'createElement').mockImplementation((tag: string) =>
         Object.defineProperties(create(tag), {
@@ -778,11 +480,13 @@ describe('ppgService', () => {
       const errors: string[] = [];
 
       await ppgService.start({ onError: (error) => errors.push(error.message) });
-      track.onended?.(new Event('ended'));
+      const ended = track.onended!.bind(track);
+      ended(new Event('ended'));
       expect(errors).toEqual(['The camera stopped. Another app may be using it.']);
+      expect(track.onended).toBeNull();
 
       ppgService.stop();
-      track.onended?.(new Event('ended'));
+      ended(new Event('ended'));
       expect(errors).toHaveLength(1);
     });
 
@@ -806,10 +510,7 @@ describe('ppgService', () => {
     );
 
     it('normalizes a non-Error camera rejection into a start failure', async () => {
-      Object.defineProperty(navigator, 'mediaDevices', {
-        configurable: true,
-        value: { getUserMedia: vi.fn().mockRejectedValue('camera bridge failed') },
-      });
+      mockGetUserMediaFailure('camera bridge failed');
       const errors: Error[] = [];
 
       const result = await ppgService.start({ onError: (reported) => errors.push(reported) });
@@ -819,12 +520,34 @@ describe('ppgService', () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Signal processing pipeline
-  // -------------------------------------------------------------------------
-
   describe('signal processing pipeline', () => {
-    it('reacquires a stable 150 +/- 2 signal after a 120 baseline without bridging the jump', () => {
+    it('does not turn a brightness step or its ringing into beats', () => {
+      const onIBI = vi.fn();
+      ppgService.setCallbacks({ onIBI });
+      for (let i = 0; i < 420; i++) {
+        ppgService['processFrameSample'](i < 120 ? 120 : 130, (i * 1000) / 30);
+      }
+      expect(onIBI).not.toHaveBeenCalled();
+      expect(ppgService.getSignalQuality()).toBe(0);
+    });
+
+    it('stops reporting beats when a periodic camera signal goes flat', () => {
+      const samples: IBISample[] = [];
+      ppgService.setCallbacks({ onIBI: (sample) => samples.push(sample) });
+      for (let i = 0; i < 600; i++) {
+        const value = i < 240 ? 120 + 8 * Math.sin((2 * Math.PI * i) / 30) : 120;
+        ppgService['processFrameSample'](value, (i * 1000) / 30);
+      }
+      expect(samples.length).toBeGreaterThan(4);
+      expect(samples.at(-1)!.timestamp).toBeLessThan(8400);
+      expect(ppgService.getSignalQuality()).toBe(0);
+      expect(ppgService['lastPeakTimestamp']).toBeNull();
+    });
+
+    it.each([
+      [2, 30],
+      [8, 20],
+    ])('reacquires a shifted pulse of amplitude %i and period %i frames', (amplitude, period) => {
       const service = createFreshService();
       const raw: Array<{ value: number; timestamp: number }> = [];
       const samples: IBISample[] = [];
@@ -836,7 +559,7 @@ describe('ppgService', () => {
       for (let index = 0; index < 720; index++) {
         const baseline = index < 240 ? 120 : 150;
         service.processSignalSample(
-          baseline + 2 * Math.sin((2 * Math.PI * index) / 30),
+          baseline + amplitude * Math.sin((2 * Math.PI * index) / period),
           (index * 1000) / 30
         );
       }
@@ -850,7 +573,7 @@ describe('ppgService', () => {
       const recovered = samples.filter((sample) => sample.timestamp >= 8_000);
       expect(recovered.length).toBeGreaterThan(3);
       expect(recovered.every((sample) => sample.timestamp - sample.interval >= 8_000)).toBe(true);
-      expect(recovered.at(-1)!.interval).toBeCloseTo(1_000);
+      expect(recovered.at(-1)!.interval).toBeCloseTo((period * 1000) / 30);
     });
 
     it.each([0, 255, 180])('does not emit an IBI across a rejected sample of %s', (rejected) => {
@@ -874,6 +597,22 @@ describe('ppgService', () => {
       );
     });
 
+    it.each([0, 255, 180])(
+      'breaks continuity at a rejected %s frame between 30 Hz samples',
+      (bad) => {
+        const samples: IBISample[] = [];
+        ppgService.setCallbacks({ onIBI: (sample) => samples.push(sample) });
+        for (let i = 0; i < 900; i++) {
+          const value = i === 363 ? bad : 120 + 2 * Math.sin((2 * Math.PI * i) / 60);
+          ppgService['resampleFrame'](value, (i * 1000) / 60);
+        }
+        expect(samples.some((sample) => sample.timestamp < 6050)).toBe(true);
+        const after = samples.filter((sample) => sample.timestamp > 6050);
+        expect(after.length).toBeGreaterThan(4);
+        expect(after.every((sample) => sample.timestamp - sample.interval > 6050)).toBe(true);
+      }
+    );
+
     it('keeps rejecting an unstable shifted signal until a stable baseline returns', () => {
       const service = createFreshService();
       const onRawSignal = vi.fn();
@@ -882,11 +621,13 @@ describe('ppgService', () => {
       for (let index = 1; index <= 30; index++) {
         service.processSignalSample(index % 2 ? 150 : 180, (index * 1000) / 30);
       }
+      expect(onRawSignal).toHaveBeenCalledTimes(31);
       expect(onRawSignal.mock.calls.slice(1).every(([value]) => value === 0)).toBe(true);
 
       for (let index = 31; index <= 60; index++) {
         service.processSignalSample(150 + 2 * Math.sin(index), (index * 1000) / 30);
       }
+      expect(onRawSignal).toHaveBeenCalledTimes(61);
       expect(onRawSignal.mock.calls.slice(31).some(([value]) => value !== 0)).toBe(true);
     });
 
@@ -894,29 +635,28 @@ describe('ppgService', () => {
       const rawValues: number[] = [];
       ppgService.setCallbacks({ onRawSignal: (v) => rawValues.push(v) });
 
-      // Feed 10 samples
       for (let i = 0; i < 10; i++) {
         ppgService.processSignalSample(180 + Math.sin(i), i * 33);
       }
 
-      expect(rawValues.length).toBe(10);
+      expect(rawValues).toHaveLength(10);
+      expect(rawValues[0]).toBeCloseTo(0);
+      expect(rawValues[1]).not.toBe(0);
+      expect(Math.max(...rawValues.map(Math.abs))).toBeLessThan(2);
     });
 
     it('detects peaks and emits IBI samples for a 1 Hz (60 BPM) signal', () => {
       const ibiSamples: IBISample[] = [];
       ppgService.setCallbacks({ onIBI: (s) => ibiSamples.push(s) });
 
-      // Generate 10 seconds of 1 Hz synthetic PPG at 30 fps
       const { values, timestamps } = generateSyntheticPPG(1.0, 10, 30, 0);
 
       for (let i = 0; i < values.length; i++) {
         ppgService.processSignalSample(values[i], timestamps[i]);
       }
 
-      // Should have detected ~9 IBIs (10 peaks → 9 intervals) with some tolerance
       expect(ibiSamples.length).toBeGreaterThanOrEqual(4);
 
-      // Each detected interval should be close to 1000ms (±200ms tolerance for filter transient)
       for (const sample of ibiSamples) {
         expect(sample.interval).toBeGreaterThanOrEqual(300);
         expect(sample.interval).toBeLessThanOrEqual(2000);
@@ -925,6 +665,15 @@ describe('ppgService', () => {
           method: 'peak-detected',
         });
       }
+    });
+
+    it('prefers the first strong camera period over its exact double', () => {
+      ppgService['rawBuffer'] = Array.from({ length: 150 }, (_, i) =>
+        Math.sin((2 * Math.PI * i) / 22.5)
+      );
+      const estimate = ppgService['estimateHRFromAutocorrelation']();
+      expect(estimate?.bpm).toBeGreaterThan(78);
+      expect(estimate?.bpm).toBeLessThan(82);
     });
 
     it('reports autocorrelation as a heart-rate estimate without fabricating IBIs', () => {
@@ -957,7 +706,6 @@ describe('ppgService', () => {
       const ibiSamples: IBISample[] = [];
       ppgService.setCallbacks({ onIBI: (s) => ibiSamples.push(s) });
 
-      // Generate 15 seconds of 1 Hz signal to give the filter time to settle
       const { values, timestamps } = generateSyntheticPPG(1.0, 15, 30, 0);
 
       for (let i = 0; i < values.length; i++) {
@@ -968,7 +716,6 @@ describe('ppgService', () => {
       const steadyState = ibiSamples.slice(2);
       expect(steadyState.length).toBeGreaterThanOrEqual(3);
 
-      // Average interval should be close to 1000ms
       const avgInterval = steadyState.reduce((sum, s) => sum + s.interval, 0) / steadyState.length;
       expect(avgInterval).toBeGreaterThan(800);
       expect(avgInterval).toBeLessThan(1200);
@@ -1040,192 +787,55 @@ describe('ppgService', () => {
       }
     });
 
-    it('does not emit IBI when only one peak detected (no previous peak)', () => {
-      const ibiSamples: IBISample[] = [];
-      ppgService.setCallbacks({ onIBI: (s) => ibiSamples.push(s) });
-
-      // Feed a short burst — not enough for a second peak
-      const { values, timestamps } = generateSyntheticPPG(1.0, 0.5, 30, 0);
-
-      for (let i = 0; i < values.length; i++) {
-        ppgService.processSignalSample(values[i], timestamps[i]);
+    it('preserves the beat origin on a secondary crest and bounds intervals inclusively', () => {
+      const beats: IBISample[] = [];
+      ppgService.setCallbacks({ onIBI: (sample) => beats.push(sample) });
+      vi.spyOn(ppgService['peakDetector'], 'addSample').mockImplementation((_value, timestamp) => ({
+        timestamp,
+        amplitude: 1,
+        index: 0,
+      }));
+      for (const time of [0, 399, 400, 1900, 3401, 3801]) {
+        ppgService.processSignalSample(120, time);
       }
-
-      // At most one peak in 0.5s at 1Hz — so no IBI should be emitted
-      expect(ibiSamples.length).toBe(0);
+      expect(beats.map(({ timestamp, interval }) => [timestamp, interval])).toEqual([
+        [400, 400],
+        [1900, 1500],
+        [3801, 400],
+      ]);
     });
 
-    it('filters out physiologically implausible IBI (< 300ms)', () => {
-      const ibiSamples: IBISample[] = [];
-      ppgService.setCallbacks({ onIBI: (s) => ibiSamples.push(s) });
-
-      // Manually inject two peaks very close together (simulate noise spike)
-      // First peak at t=0
-      (ppgService as unknown as { lastPeakTimestamp: number }).lastPeakTimestamp = 0;
-
-      // Feed second "peak" 100ms later by directly calling processSignalSample
-      // with an impulse. Since real peak detection won't easily produce this,
-      // we test the guard by manually setting lastPeakTimestamp and verifying
-      // the IBI guard logic doesn't call onIBI for < 300ms gaps.
-      // This is done indirectly: feed many zero samples, then no 100ms interval
-      // should appear in output from a clean signal.
-      for (let i = 0; i < 50; i++) {
-        ppgService.processSignalSample(0, i * 2); // 2ms intervals — noise
-      }
-
-      // If any IBI was emitted, it must be within physiological range
-      for (const s of ibiSamples) {
-        expect(s.interval).toBeGreaterThanOrEqual(300);
-        expect(s.interval).toBeLessThanOrEqual(2000);
-      }
-    });
-
-    it('rolling buffer is capped at BUFFER_SIZE samples', () => {
-      // Feed more than 300 samples
-      for (let i = 0; i < 400; i++) {
-        ppgService.processSignalSample(180, i * 33);
-      }
-
-      const buffer = (ppgService as unknown as { rawBuffer: number[] }).rawBuffer;
-      expect(buffer.length).toBeLessThanOrEqual(300);
+    it('keeps the latest 300 filtered and raw frames', () => {
+      const filtered: number[] = [];
+      ppgService.setCallbacks({ onRawSignal: (value) => filtered.push(value) });
+      const { values, timestamps } = generateSyntheticPPG(1, 15);
+      values.forEach((value, i) => ppgService.processSignalSample(value, timestamps[i]));
+      expect(ppgService['rawBuffer']).toEqual(filtered.slice(-300));
+      expect(ppgService['lightBuffer']).toEqual(values.slice(-300));
     });
   });
-
-  // -------------------------------------------------------------------------
-  // Quality reporting
-  // -------------------------------------------------------------------------
 
   describe('quality reporting', () => {
-    it('emits quality change via onQualityChange when quality changes', () => {
-      const qualities: number[] = [];
-      ppgService.setCallbacks({ onQualityChange: (q) => qualities.push(q) });
-
-      // Feed 60 samples of 1 Hz signal (≥ 30 samples needed + quality check interval)
-      const { values, timestamps } = generateSyntheticPPG(1.0, 10, 30, 0);
-
-      // Force quality check every frame for testing purposes
-      (ppgService as unknown as { QUALITY_CHECK_INTERVAL: number }).QUALITY_CHECK_INTERVAL = 1;
-
-      for (let i = 0; i < values.length; i++) {
-        ppgService.processSignalSample(values[i], timestamps[i]);
-        // Manually increment frameCount to trigger quality updates
-        (ppgService as unknown as { frameCount: number }).frameCount = i + 1;
-        // Trigger quality update directly after each sample
-        (ppgService as unknown as { updateSignalQuality: () => void }).updateSignalQuality();
-      }
-
-      // At least one quality event should have fired
-      expect(qualities.length).toBeGreaterThan(0);
-      // Quality values should be in [0, 1]
-      for (const q of qualities) {
-        expect(q).toBeGreaterThanOrEqual(0);
-        expect(q).toBeLessThanOrEqual(1);
-      }
-    });
-
-    it('getSignalQuality returns current quality score', () => {
-      // Initially 0
+    it('checks quality every 30 frames without waiting for a streaming peak', () => {
+      const onQualityChange = vi.fn();
+      ppgService.setCallbacks({ onQualityChange });
+      vi.spyOn(ppgService['peakDetector'], 'addSample').mockReturnValue(null);
+      const { values, timestamps } = generateSyntheticPPG(1, 2);
+      for (let i = 0; i < 59; i++) ppgService['processFrameSample'](values[i], timestamps[i]);
+      expect(onQualityChange).not.toHaveBeenCalled();
+      ppgService['processFrameSample'](values[59], timestamps[59]);
+      expect(ppgService.getSignalQuality()).toBeGreaterThan(0);
+      expect(onQualityChange).toHaveBeenLastCalledWith(ppgService.getSignalQuality());
+      ppgService['processFrameSample'](0, 2000);
+      ppgService['processFrameSample'](0, 2033);
+      expect(onQualityChange).toHaveBeenCalledTimes(2);
+      expect(onQualityChange).toHaveBeenLastCalledWith(0);
       expect(ppgService.getSignalQuality()).toBe(0);
-
-      // Feed signal and trigger quality update
-      const { values, timestamps } = generateSyntheticPPG(1.0, 5, 30, 0);
-      for (let i = 0; i < values.length; i++) {
-        ppgService.processSignalSample(values[i], timestamps[i]);
-      }
-      (ppgService as unknown as { updateSignalQuality: () => void }).updateSignalQuality();
-
-      // Quality should now be a number in [0, 1]
-      const q = ppgService.getSignalQuality();
-      expect(q).toBeGreaterThanOrEqual(0);
-      expect(q).toBeLessThanOrEqual(1);
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Cleanup / resource release
-  // -------------------------------------------------------------------------
-
   describe('cleanup', () => {
-    it('stops media tracks on stop()', async () => {
-      const track = makeMockTrack({ torchSupported: false });
-      const stream = makeMockStream(track);
-      mockGetUserMediaSuccess(stream);
-
-      vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
-        if (tag === 'video') {
-          return {
-            srcObject: null,
-            playsInline: false,
-            muted: false,
-            readyState: 4,
-            videoWidth: 320,
-            videoHeight: 240,
-            style: {} as CSSStyleDeclaration,
-            setAttribute: vi.fn(),
-            parentNode: { removeChild: vi.fn() },
-            play: vi.fn().mockResolvedValue(undefined),
-          } as unknown as HTMLVideoElement;
-        }
-        if (tag === 'canvas') {
-          return {
-            width: 320,
-            height: 240,
-            getContext: vi.fn().mockReturnValue({
-              drawImage: vi.fn(),
-              getImageData: vi.fn().mockReturnValue({ data: new Uint8ClampedArray(4) }),
-            }),
-          } as unknown as HTMLCanvasElement;
-        }
-        return document.createElement(tag);
-      });
-
-      await ppgService.start();
-      ppgService.stop();
-
-      expect(track.stop).toHaveBeenCalled();
-    });
-
-    it('cancels animation frame on stop()', async () => {
-      const track = makeMockTrack({ torchSupported: false });
-      const stream = makeMockStream(track);
-      mockGetUserMediaSuccess(stream);
-
-      vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
-        if (tag === 'video') {
-          return {
-            srcObject: null,
-            playsInline: false,
-            muted: false,
-            readyState: 4,
-            videoWidth: 320,
-            videoHeight: 240,
-            style: {} as CSSStyleDeclaration,
-            setAttribute: vi.fn(),
-            parentNode: { removeChild: vi.fn() },
-            play: vi.fn().mockResolvedValue(undefined),
-          } as unknown as HTMLVideoElement;
-        }
-        if (tag === 'canvas') {
-          return {
-            width: 320,
-            height: 240,
-            getContext: vi.fn().mockReturnValue({
-              drawImage: vi.fn(),
-              getImageData: vi.fn().mockReturnValue({ data: new Uint8ClampedArray(4) }),
-            }),
-          } as unknown as HTMLCanvasElement;
-        }
-        return document.createElement(tag);
-      });
-
-      await ppgService.start();
-      ppgService.stop();
-
-      expect(cancelAnimationFrame).toHaveBeenCalled();
-    });
-
     it('clears internal buffers on stop()', async () => {
-      // Pre-fill the buffer with some data
       const { values, timestamps } = generateSyntheticPPG(1.0, 3, 30, 0);
       for (let i = 0; i < values.length; i++) {
         ppgService.processSignalSample(values[i], timestamps[i]);
@@ -1245,86 +855,21 @@ describe('ppgService', () => {
       expect(ppgService.getSignalQuality()).toBe(0);
     });
 
-    it('sets video.srcObject to null on stop()', async () => {
-      const track = makeMockTrack({ torchSupported: false });
-      const stream = makeMockStream(track);
-      mockGetUserMediaSuccess(stream);
-
-      const mockVideo = {
-        srcObject: null as unknown,
-        playsInline: false,
-        muted: false,
-        readyState: 4,
-        videoWidth: 320,
-        videoHeight: 240,
-        style: {} as CSSStyleDeclaration,
-        setAttribute: vi.fn(),
-        parentNode: { removeChild: vi.fn() },
-        play: vi.fn().mockResolvedValue(undefined),
-      };
-
-      vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
-        if (tag === 'video') return mockVideo as unknown as HTMLVideoElement;
-        if (tag === 'canvas') {
-          return {
-            width: 320,
-            height: 240,
-            getContext: vi.fn().mockReturnValue({
-              drawImage: vi.fn(),
-              getImageData: vi.fn().mockReturnValue({ data: new Uint8ClampedArray(4) }),
-            }),
-          } as unknown as HTMLCanvasElement;
-        }
-        return document.createElement(tag);
-      });
-
+    it('cancels frame capture, releases tracks and detaches the preview on stop', async () => {
+      const { track, stream, video, removeChild } = installCamera();
       await ppgService.start();
-      // srcObject should be set to the stream
-      expect(mockVideo.srcObject).toBe(stream);
-
+      expect(video.srcObject).toBe(stream);
       ppgService.stop();
-      expect(mockVideo.srcObject).toBeNull();
+      expect(cancelAnimationFrame).toHaveBeenCalledWith(42);
+      expect(track.stop).toHaveBeenCalledOnce();
+      expect(removeChild).toHaveBeenCalledOnce();
+      expect(video.srcObject).toBeNull();
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Torch handling
-  // -------------------------------------------------------------------------
-
   describe('torch handling', () => {
     it('attempts to enable torch when supported', async () => {
-      const track = makeMockTrack({ torchSupported: true });
-      const stream = makeMockStream(track);
-      mockGetUserMediaSuccess(stream);
-
-      vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
-        if (tag === 'video') {
-          return {
-            srcObject: null,
-            playsInline: false,
-            muted: false,
-            readyState: 4,
-            videoWidth: 320,
-            videoHeight: 240,
-            style: {} as CSSStyleDeclaration,
-            setAttribute: vi.fn(),
-            parentNode: { removeChild: vi.fn() },
-            play: vi.fn().mockResolvedValue(undefined),
-          } as unknown as HTMLVideoElement;
-        }
-        if (tag === 'canvas') {
-          return {
-            width: 320,
-            height: 240,
-            getContext: vi.fn().mockReturnValue({
-              drawImage: vi.fn(),
-              getImageData: vi.fn().mockReturnValue({ data: new Uint8ClampedArray(4) }),
-            }),
-          } as unknown as HTMLCanvasElement;
-        }
-        return document.createElement(tag);
-      });
-
+      const { track } = installCamera({ torch: true });
       await ppgService.start();
 
       expect(track.applyConstraints).toHaveBeenCalledWith(
@@ -1333,50 +878,14 @@ describe('ppgService', () => {
     });
 
     it('continues capturing even when torch is not available', async () => {
-      const track = makeMockTrack({ torchSupported: false });
-      const stream = makeMockStream(track);
-      mockGetUserMediaSuccess(stream);
-
-      vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
-        if (tag === 'video') {
-          return {
-            srcObject: null,
-            playsInline: false,
-            muted: false,
-            readyState: 4,
-            videoWidth: 320,
-            videoHeight: 240,
-            style: {} as CSSStyleDeclaration,
-            setAttribute: vi.fn(),
-            parentNode: { removeChild: vi.fn() },
-            play: vi.fn().mockResolvedValue(undefined),
-          } as unknown as HTMLVideoElement;
-        }
-        if (tag === 'canvas') {
-          return {
-            width: 320,
-            height: 240,
-            getContext: vi.fn().mockReturnValue({
-              drawImage: vi.fn(),
-              getImageData: vi.fn().mockReturnValue({ data: new Uint8ClampedArray(4) }),
-            }),
-          } as unknown as HTMLCanvasElement;
-        }
-        return document.createElement(tag);
-      });
-
+      installCamera();
       const errors: Error[] = [];
       await ppgService.start({ onError: (e) => errors.push(e) });
 
-      // No error should be emitted for torch failure
       expect(errors.length).toBe(0);
       expect(ppgService.getStatus()).toBe('capturing');
     });
   });
-
-  // -------------------------------------------------------------------------
-  // Camera channel extraction
-  // -------------------------------------------------------------------------
 
   describe('camera channel extraction', () => {
     it('uses media timestamps through callback jitter, skips repeated frames and cancels on stop', () => {
@@ -1521,6 +1030,89 @@ describe('ppgService', () => {
       expect(metrics.pnn50).toBe(0);
     });
 
+    it('keeps high coverage across normal RSA and mild heart-rate drift without adaptive-filter churn', () => {
+      for (const scenario of [
+        { name: '60-to-68 BPM drift', bpmAt: (t: number) => 60 + (t / 130_000) * 8 },
+        {
+          name: '55 +/- 8 BPM RSA at 4.5 breaths/min',
+          bpmAt: (t: number) => 55 + 8 * Math.sin((2 * Math.PI * 4.5 * t) / 60_000),
+        },
+        {
+          name: '60 +/- 8 BPM RSA at 5.5 breaths/min',
+          bpmAt: (t: number) => 60 + 8 * Math.sin((2 * Math.PI * 5.5 * t) / 60_000),
+        },
+      ]) {
+        const service = createFreshService();
+        const samples: IBISample[] = [];
+        service.setCallbacks({ onIBI: (sample) => samples.push(sample) });
+        let phase = 0;
+        for (let frame = 0; frame < 130 * 30; frame++) {
+          const time = (frame * 1_000) / 30;
+          phase += (2 * Math.PI * (scenario.bpmAt(time) / 60)) / 30;
+          service['processFrameSample'](180 + 8 * Math.sin(phase), time);
+        }
+        const result = finalizeMeasurement(samples, 'quick-check', {
+          settlingSeconds: 5,
+          endingSeconds: 3,
+        });
+        expect(result.eligibility.reasons, scenario.name).toEqual([]);
+        expect(result.eligibility.coveragePercentage, scenario.name).toBeGreaterThanOrEqual(95);
+        expect(result.eligibility.warnings, scenario.name).not.toContain('limited-coverage');
+      }
+    });
+
+    it('anchors cameraOriginMs only after mediaTime advances past zero', () => {
+      const service = createFreshService();
+      const getImageData = vi.fn(() => ({ data: [120, 0, 0, 255] }));
+      Object.assign(service, {
+        status: 'capturing',
+        video: { readyState: 4 },
+        canvas: { width: 2, height: 2 },
+        ctx: { drawImage: vi.fn(), getImageData },
+      });
+      const process = vi.spyOn(service, 'processSignalSample');
+
+      service['captureFrame'](1_000, undefined, {
+        mediaTime: 0,
+        presentedFrames: 1,
+      } as VideoFrameCallbackMetadata);
+      service['captureFrame'](1_033.33, undefined, {
+        mediaTime: 0,
+        presentedFrames: 2,
+      } as VideoFrameCallbackMetadata);
+      service['captureFrame'](1_066.67, undefined, {
+        mediaTime: 1 / 30,
+        presentedFrames: 3,
+      } as VideoFrameCallbackMetadata);
+      service['captureFrame'](1_100, undefined, {
+        mediaTime: 2 / 30,
+        presentedFrames: 4,
+      } as VideoFrameCallbackMetadata);
+
+      expect(getImageData).toHaveBeenCalledTimes(4);
+      expect(process.mock.calls.at(-1)![1]).toBeCloseTo(1_100, 1);
+    });
+
+    it('recalculates signal quality immediately for recovered beats after an interruption', () => {
+      const service = createFreshService();
+      const samples: IBISample[] = [];
+      service.setCallbacks({ onIBI: (sample) => samples.push(sample) });
+
+      for (let frame = 0; frame < 240; frame++) {
+        const time = (frame * 1_000) / 30;
+        // Interrupt at frame 122 (90 BPM = 1.5 Hz): frame 150 check has <30 samples and is
+        // skipped, so periodic quality wouldn't run until frame 180 (6000 ms).
+        const value = frame === 122 ? 255 : 180 + 8 * Math.sin((2 * Math.PI * 1.5 * frame) / 30);
+        service['processFrameSample'](value, time);
+      }
+
+      const earlyRecovered = samples.filter(
+        (sample) => sample.timestamp >= 5_100 && sample.timestamp < 6_000
+      );
+      expect(earlyRecovered.length).toBeGreaterThanOrEqual(1);
+      expect(earlyRecovered.some((sample) => sample.quality > 0)).toBe(true);
+    });
+
     it.each([
       { label: 'unsaturated red and green', red: [40, 60], green: [180, 220], expected: 50 },
       { label: 'dark red', red: [0, 0], green: [180, 220], expected: 200 },
@@ -1530,10 +1122,7 @@ describe('ppgService', () => {
       { label: 'both channels saturated', red: [255, 255], green: [255, 255], expected: 255 },
       { label: 'both channels dark', red: [0, 0], green: [0, 0], expected: 0 },
     ])('extracts the expected signal from $label pixels', async ({ red, green, expected }) => {
-      const track = makeMockTrack({ torchSupported: false });
-      const stream = makeMockStream(track);
-      mockGetUserMediaSuccess(stream);
-
+      const { context } = installCamera();
       // captureFrame reads the central 160 x 120 ROI of a 320 x 240 frame.
       const makeRoiPixels = (rPair: number[], gPair: number[]) => {
         const pixels = new Uint8ClampedArray(160 * 120 * 4);
@@ -1544,42 +1133,11 @@ describe('ppgService', () => {
       };
       const isValid = expected >= 1 && expected <= 254;
       const pulseStep = (pair: number[]) => pair.map((v) => (v >= 1 && v <= 252 ? v + 2 : v));
-      const getImageData = vi
-        .fn()
+      const getImageData = context.getImageData
         .mockReturnValueOnce({ data: makeRoiPixels(red, green) })
         .mockReturnValueOnce({ data: makeRoiPixels(pulseStep(red), pulseStep(green)) });
       const rawValues: number[] = [];
       const processSample = vi.spyOn(ppgService, 'processSignalSample');
-      const createElement = document.createElement.bind(document);
-
-      vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
-        if (tag === 'video') {
-          return {
-            srcObject: null,
-            playsInline: false,
-            muted: false,
-            readyState: 4,
-            videoWidth: 320,
-            videoHeight: 240,
-            style: {} as CSSStyleDeclaration,
-            setAttribute: vi.fn(),
-            parentNode: { removeChild: vi.fn() },
-            play: vi.fn().mockResolvedValue(undefined),
-          } as unknown as HTMLVideoElement;
-        }
-        if (tag === 'canvas') {
-          return {
-            width: 320,
-            height: 240,
-            getContext: vi.fn().mockReturnValue({
-              drawImage: vi.fn(),
-              getImageData,
-            }),
-          } as unknown as HTMLCanvasElement;
-        }
-        return createElement(tag);
-      });
-
       await ppgService.start({
         torchEnabled: false,
         callbacks: { onRawSignal: (value) => rawValues.push(value) },
@@ -1611,10 +1169,6 @@ describe('ppgService', () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Adaptive bandpass filter
-  // -------------------------------------------------------------------------
-
   describe('adaptive bandpass filter', () => {
     it.each(['stop', 'start'] as const)(
       'restores fresh-service filter output on %s after adapting the coefficients',
@@ -1631,7 +1185,7 @@ describe('ppgService', () => {
           internal.status = 'capturing';
           service.stop();
         } else {
-          mockGetUserMediaSuccess(makeMockStream());
+          installMediaDevices(vi.fn().mockResolvedValue(mockStream()));
           const createElement = document.createElement.bind(document);
           vi.spyOn(document, 'createElement').mockImplementation((tag: string) =>
             tag === 'video'
@@ -1648,6 +1202,7 @@ describe('ppgService', () => {
           await expect(service.start({ torchEnabled: false })).resolves.toEqual({ ok: true });
         }
 
+        expect(internal.recentIBIsMs).toEqual([]);
         const actual: number[] = [];
         const expected: number[] = [];
         service.setCallbacks({ onRawSignal: (value) => actual.push(value) });
@@ -1669,12 +1224,10 @@ describe('ppgService', () => {
       (ppgService as unknown as { currentLowCut: number }).currentLowCut = 1.2;
       (ppgService as unknown as { currentHighCut: number }).currentHighCut = 2.4;
 
-      // With fewer than 3 IBIs, updateAdaptiveFilter should revert to defaults without error
       expect(() => {
         (ppgService as unknown as { updateAdaptiveFilter: () => void }).updateAdaptiveFilter();
       }).not.toThrow();
 
-      // Cutoffs should remain at defaults (0.7–3.5 Hz)
       const lowCut = (ppgService as unknown as { currentLowCut: number }).currentLowCut;
       const highCut = (ppgService as unknown as { currentHighCut: number }).currentHighCut;
       expect(lowCut).toBe(0.7);
@@ -1691,9 +1244,7 @@ describe('ppgService', () => {
       (ppgService as unknown as { updateAdaptiveFilter: () => void }).updateAdaptiveFilter();
 
       const highCut = (ppgService as unknown as { currentHighCut: number }).currentHighCut;
-      // high cut should have moved toward 2.5 (from 3.5)
-      expect(highCut).toBeLessThanOrEqual(3.5);
-      expect(highCut).toBeGreaterThan(2.0);
+      expect(highCut).toBe(2.5);
     });
 
     it('does not settle the adaptive filter at -1 before the first sample arrives', () => {
@@ -1713,8 +1264,11 @@ describe('ppgService', () => {
       service.currentHighCut = 3.5;
       service.recentIBIsMs = [];
 
+      const filter = ppgService['bandpassFilter'];
+      ppgService['lastPeakTimestamp'] = 1000;
       service.updateAdaptiveFilter();
-
+      expect(ppgService['bandpassFilter']).toBe(filter);
+      expect(ppgService['lastPeakTimestamp']).toBe(1000);
       expect(service.currentLowCut).toBe(0.7);
       expect(service.currentHighCut).toBe(3.5);
     });
@@ -1725,8 +1279,11 @@ describe('ppgService', () => {
       service.currentHighCut = 2.5;
       service.recentIBIsMs = [1000, 1000, 1000];
 
+      const filter = ppgService['bandpassFilter'];
+      ppgService['lastPeakTimestamp'] = 1000;
       service.updateAdaptiveFilter();
-
+      expect(ppgService['bandpassFilter']).toBe(filter);
+      expect(ppgService['lastPeakTimestamp']).toBe(1000);
       expect(service.currentLowCut).toBe(0.7);
       expect(service.currentHighCut).toBe(2.5);
     });
@@ -1736,6 +1293,7 @@ describe('ppgService', () => {
       service.torchEnabled = true;
 
       await service.disableTorch();
+      expect(Torch.disable).not.toHaveBeenCalled();
 
       expect(service.torchEnabled).toBe(false);
     });
@@ -1750,7 +1308,6 @@ describe('ppgService', () => {
       ];
       (ppgService as unknown as { updateAdaptiveFilter: () => void }).updateAdaptiveFilter();
 
-      // Now process a 1 Hz signal — should still detect IBIs
       const { values, timestamps } = generateSyntheticPPG(1.0, 15, 30, 0);
       for (let i = 0; i < values.length; i++) {
         ppgService.processSignalSample(values[i], timestamps[i]);
@@ -1763,27 +1320,7 @@ describe('ppgService', () => {
       expect(avgInterval).toBeGreaterThan(700);
       expect(avgInterval).toBeLessThan(1300);
     });
-
-    it('adaptive filter resets state on stop()', async () => {
-      // Inject some IBI state
-      (ppgService as unknown as { recentIBIsMs: number[] }).recentIBIsMs = [1000, 1000, 1000];
-      (ppgService as unknown as { currentHighCut: number }).currentHighCut = 2.5;
-
-      // Force status to capturing so stop() runs cleanup
-      (ppgService as unknown as { status: PPGStatus }).status = 'capturing';
-      ppgService.stop();
-
-      const recentIBIs = (ppgService as unknown as { recentIBIsMs: number[] }).recentIBIsMs;
-      const highCut = (ppgService as unknown as { currentHighCut: number }).currentHighCut;
-
-      expect(recentIBIs.length).toBe(0);
-      expect(highCut).toBe(3.5);
-    });
   });
-
-  // -------------------------------------------------------------------------
-  // setCallbacks
-  // -------------------------------------------------------------------------
 
   describe('setCallbacks', () => {
     it('registers callbacks that are subsequently invoked', () => {
@@ -1798,42 +1335,10 @@ describe('ppgService', () => {
       const rawB: number[] = [];
       ppgService.setCallbacks({ onRawSignal: (v) => rawA.push(v) });
 
-      const track = makeMockTrack({ torchSupported: false });
-      const stream = makeMockStream(track);
-      mockGetUserMediaSuccess(stream);
-
-      vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
-        if (tag === 'video') {
-          return {
-            srcObject: null,
-            playsInline: false,
-            muted: false,
-            readyState: 4,
-            videoWidth: 320,
-            videoHeight: 240,
-            style: {} as CSSStyleDeclaration,
-            setAttribute: vi.fn(),
-            parentNode: { removeChild: vi.fn() },
-            play: vi.fn().mockResolvedValue(undefined),
-          } as unknown as HTMLVideoElement;
-        }
-        if (tag === 'canvas') {
-          return {
-            width: 320,
-            height: 240,
-            getContext: vi.fn().mockReturnValue({
-              drawImage: vi.fn(),
-              getImageData: vi.fn().mockReturnValue({ data: new Uint8ClampedArray(4) }),
-            }),
-          } as unknown as HTMLCanvasElement;
-        }
-        return document.createElement(tag);
-      });
-
+      installCamera();
       await ppgService.start({ onRawSignal: (v) => rawB.push(v) });
       ppgService.processSignalSample(100, 0);
 
-      // Only rawB should have been populated (callbacks replaced by start())
       expect(rawB.length).toBe(1);
       expect(rawA.length).toBe(0);
     });

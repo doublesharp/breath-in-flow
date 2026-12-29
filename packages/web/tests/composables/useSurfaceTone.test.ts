@@ -1,5 +1,5 @@
 /* eslint-disable vue/one-component-per-file */
-import { flushPromises, mount } from '@vue/test-utils';
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { defineComponent, nextTick, ref, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -19,7 +19,9 @@ vi.mock('@capacitor/core', () => ({
 }));
 vi.mock('@capacitor/device', () => ({ Device: { getInfo: native.getInfo } }));
 
-type Tone = 'light' | 'dark';
+import type { SurfaceTone as Tone } from '@/composables/useSurfaceTone';
+
+enableAutoUnmount(afterEach);
 
 describe('useSurfaceTone', () => {
   let themeColor: HTMLMetaElement;
@@ -57,13 +59,17 @@ describe('useSurfaceTone', () => {
     expect(surface()).toBe('light');
     expect(themeColor.content).toBe('#faf7ee');
 
+    session.value = 'light';
+    await nextTick();
+    page.value = 'dark';
+    await nextTick();
+    expect(surface()).toBe('light');
+
     session.value = 'dark';
     await nextTick();
     expect(surface()).toBe('dark');
     expect(themeColor.content).toBe('#0d2424');
 
-    // A page change behind an open session must not reach the status bar.
-    page.value = 'dark';
     session.value = 'light';
     await nextTick();
     expect(surface()).toBe('light');
@@ -75,7 +81,7 @@ describe('useSurfaceTone', () => {
 
   it.each([
     ['iOS', 'ios', {}],
-    ['Android 15 and later', 'android', { androidSDKVersion: 35, webViewVersion: '144.0.7559.1' }],
+    ['Android 15 and later', 'android', { androidSDKVersion: 35, webViewVersion: '140.0.7559.1' }],
   ])('matches the bar icons to the surface on %s', async (_name, platform, info) => {
     native.platform = platform;
     native.getInfo.mockResolvedValue(info);
@@ -130,9 +136,19 @@ describe('useSurfaceTone', () => {
     expect(native.setStyle).toHaveBeenLastCalledWith({ style: 'LIGHT' });
   });
 
+  it('restores light system bars explicitly before navigating to a standalone light page', async () => {
+    native.platform = 'ios';
+    await mountSurface(ref<Tone>('dark'));
+    expect(native.setStyle).toHaveBeenLastCalledWith({ style: 'DARK' });
+
+    const { restoreLightSystemBars } = await import('@/composables/useSurfaceTone');
+    await restoreLightSystemBars();
+    expect(native.setStyle).toHaveBeenLastCalledWith({ style: 'LIGHT' });
+  });
+
   it.each([
-    ['Android 14', { androidSDKVersion: 34, webViewVersion: '144.0.7559.1' }],
-    ['an outdated WebView', { androidSDKVersion: 36, webViewVersion: '133.0.6943.1' }],
+    ['Android 14', { androidSDKVersion: 34, webViewVersion: '140.0.7559.1' }],
+    ['an outdated WebView', { androidSDKVersion: 36, webViewVersion: '139.0.6943.1' }],
     ['a device that hides its versions', {}],
   ])('keeps light icons on the solid bars of %s', async (_name, info) => {
     native.platform = 'android';
@@ -142,16 +158,55 @@ describe('useSurfaceTone', () => {
     expect(native.setStyle).not.toHaveBeenCalled();
   });
 
-  it('keeps working when the platform rejects a request', async () => {
+  it('retries a failed Android capability lookup on the next surface', async () => {
     native.platform = 'android';
-    native.getInfo.mockRejectedValue(new Error('unavailable'));
-    await mountSurface(ref<Tone>('dark'));
+    native.getInfo
+      .mockRejectedValueOnce(new Error('unavailable'))
+      .mockResolvedValue({ androidSDKVersion: 35, webViewVersion: '140' });
+    const tone = ref<Tone>('dark');
+    await mountSurface(tone);
     expect(document.documentElement.dataset.surface).toBe('dark');
+    expect(native.setStyle).not.toHaveBeenCalled();
+    tone.value = 'light';
+    await flushPromises();
+    expect(native.getInfo).toHaveBeenCalledTimes(2);
+    expect(native.setStyle).toHaveBeenCalledExactlyOnceWith({ style: 'LIGHT' });
+    tone.value = 'dark';
+    await flushPromises();
+    expect(native.getInfo).toHaveBeenCalledTimes(2);
+    expect(native.setStyle).toHaveBeenLastCalledWith({ style: 'DARK' });
+  });
 
-    vi.resetModules();
+  it('retries the same tone after a style failure', async () => {
     native.platform = 'ios';
-    native.setStyle.mockRejectedValue(new Error('unavailable'));
+    native.setStyle.mockRejectedValueOnce(new Error('unavailable'));
     await mountSurface(ref<Tone>('light'));
     expect(document.documentElement.dataset.surface).toBe('light');
+    await mountSurface(ref<Tone>('light'));
+    expect(native.setStyle.mock.calls).toEqual([[{ style: 'LIGHT' }], [{ style: 'LIGHT' }]]);
+  });
+
+  it('ignores a late failure after a newer request for the same tone succeeded', async () => {
+    native.platform = 'ios';
+    let reject!: (error: Error) => void;
+    native.setStyle.mockReturnValueOnce(
+      new Promise((_, fail) => {
+        reject = fail;
+      })
+    );
+    const tone = ref<Tone>('light');
+    await mountSurface(tone);
+    tone.value = 'dark';
+    await flushPromises();
+    tone.value = 'light';
+    await flushPromises();
+    reject(new Error('stale'));
+    await flushPromises();
+    await mountSurface(ref<Tone>('light'));
+    expect(native.setStyle.mock.calls.map(([{ style }]) => style)).toEqual([
+      'LIGHT',
+      'DARK',
+      'LIGHT',
+    ]);
   });
 });

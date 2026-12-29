@@ -35,9 +35,24 @@ const FOCUSABLE_SELECTOR = [
 ].join(',');
 
 function focusableElements(dialog: HTMLElement): HTMLElement[] {
-  return Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    (element) => element.getAttribute('aria-hidden') !== 'true' && !element.hasAttribute('inert')
+  const controls = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (element) =>
+      element.tabIndex >= 0 &&
+      !element.matches(':disabled, input[type="hidden"]') &&
+      !element.closest('[inert], [aria-hidden="true"], [hidden]')
   );
+  return controls.filter((element) => {
+    if (!(element instanceof HTMLInputElement) || element.type !== 'radio' || !element.name)
+      return true;
+    const group = controls.filter(
+      (other): other is HTMLInputElement =>
+        other instanceof HTMLInputElement &&
+        other.type === 'radio' &&
+        other.name === element.name &&
+        other.form === element.form
+    );
+    return element === (group.find((radio) => radio.checked) ?? group[0]);
+  });
 }
 
 // Safari and iOS leave focus on the page when a button is clicked or tapped, so the
@@ -149,14 +164,12 @@ export function useModalIsolation(
 
   function handleKeydown(event: KeyboardEvent) {
     const dialog = dialogRef.value;
-    // Only the top-most modal handles focus and Escape while dialogs are nested.
     const isTopMost = activeIsolations[activeIsolations.length - 1] === isolation;
     if (!openRef.value || !dialog || !isTopMost) return;
 
     if (event.key === 'Escape') {
       if (!options.onEscape || options.canEscape?.() === false) return;
       event.preventDefault();
-      event.stopPropagation();
       event.stopImmediatePropagation();
       options.onEscape();
       return;
@@ -173,10 +186,11 @@ export function useModalIsolation(
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
     const active = document.activeElement;
-    if (event.shiftKey && (active === first || !dialog.contains(active))) {
+    const outsideTabOrder = !(active instanceof HTMLElement) || !focusable.includes(active);
+    if (event.shiftKey && (active === first || outsideTabOrder)) {
       event.preventDefault();
       last.focus();
-    } else if (!event.shiftKey && (active === last || !dialog.contains(active))) {
+    } else if (!event.shiftKey && (active === last || outsideTabOrder)) {
       event.preventDefault();
       first.focus();
     }
@@ -240,33 +254,33 @@ export function useModalIsolation(
     }
     if (!restoreFocus && !closing.inheritedFocus) return;
     const older = activeIsolations[activeIsolations.length - 1];
-    if (closing.returnFocusTo?.isConnected) closing.returnFocusTo.focus();
-    else older?.dialog.focus();
+    const target = closing.returnFocusTo;
+    if (!target?.isConnected) older?.dialog.focus();
+    else if (target.matches(':disabled')) {
+      // Vue may still be rendering the update that re-enables the trigger.
+      void nextTick(() => {
+        if (activeIsolations.at(-1) === older && target.isConnected) target.focus();
+      });
+    } else target.focus();
   }
 
   useDimmedPage(() => openRef.value && !!dialogRef.value?.closest('.flow-overlay'));
-  const stopWatching = watch(openRef, (open) => {
+  watch(openRef, (open) => {
     if (open) void activate();
     else deactivate();
   });
-  const stopWatchingFocusKey = options.focusKey
-    ? watch(options.focusKey, () => {
-        if (openRef.value) void focusChangedPhase();
-      })
-    : undefined;
+  if (options.focusKey) {
+    watch(options.focusKey, () => {
+      if (openRef.value) void focusChangedPhase();
+    });
+  }
 
   // The watcher only sees changes, so cover a dialog that is open on first render.
   onMounted(() => {
     if (openRef.value) void activate();
   });
 
-  onBeforeUnmount(() => {
-    stopWatching();
-    stopWatchingFocusKey?.();
-    deactivate({ restoreFocus: false });
-  });
-
-  return { deactivate };
+  onBeforeUnmount(() => deactivate({ restoreFocus: false }));
 }
 
 export type { ModalIsolationOptions };

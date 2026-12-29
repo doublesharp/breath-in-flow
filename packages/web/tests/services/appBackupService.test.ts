@@ -1,7 +1,4 @@
-// Uses a real IndexedDB so the round-trip exercises the actual composables the UI
-// wires, proving the export/replace pairs are structurally symmetric (what a
-// restore writes, an export reads back identically) and a legitimate backup
-// verifies cleanly instead of false-failing at the 'verify' stage.
+import { deleteHrvDatabase, makeAssessment } from '../utils/hrvStorage';
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
@@ -23,26 +20,9 @@ import {
 import { DEFAULT_BREATHING_CONFIG, type AssessmentResult } from '@breath-in-flow/shared';
 
 function storeLegacyAssessment(): AssessmentResult {
-  const assessment: AssessmentResult = {
-    id: crypto.randomUUID(),
-    trials: [
-      { rate: 6, inhaleTime: 5, exhaleTime: 5, repetitions: 5, comfortRating: 4, symptoms: [] },
-    ],
-    selectedRate: 6,
-    completedAt: new Date('2026-01-01T00:00:00.000Z'),
-    config: { warmupDurationSeconds: 120, warmupRate: 6, restDurationSeconds: 120 },
-  };
+  const assessment = makeAssessment({ completedAt: new Date('2026-01-01T00:00:00.000Z') });
   localStorage.setItem('breath-in-flow-assessments', JSON.stringify([assessment]));
   return assessment;
-}
-
-function deleteHrvDatabase(): Promise<void> {
-  return new Promise((resolve) => {
-    const req = indexedDB.deleteDatabase('breath-in-flow-hrv');
-    req.onsuccess = () => resolve();
-    req.onerror = () => resolve();
-    req.onblocked = () => resolve();
-  });
 }
 
 /** The text of the file an export makes, and the data in it. */
@@ -198,9 +178,9 @@ describe('appBackupService integration (real repositories)', () => {
     });
     onTestFinished(() => clear.mockRestore());
 
-    const save = vi.spyOn(localStorage, 'setItem');
+    const beforeRestore = localStorage.getItem(RESTART_SIGNAL_KEY);
     await expect(service.restoreBackup(emptyBackup)).rejects.toMatchObject({ stage: 'write' });
-    expect(save.mock.calls.map(([key]) => key)).not.toContain(RESTART_SIGNAL_KEY);
+    expect(localStorage.getItem(RESTART_SIGNAL_KEY)).toBe(beforeRestore);
 
     expect(clear).toHaveBeenCalledTimes(1);
     expect(readDurable()).toEqual(durable);
@@ -210,17 +190,75 @@ describe('appBackupService integration (real repositories)', () => {
     expect(await useHrvStorage().getMeasurements()).toEqual([]);
   });
 
-  it('reads no last config when localStorage.getItem throws', async () => {
-    localStorage.setItem(LAST_CONFIG_STORAGE_KEY, JSON.stringify(DEFAULT_BREATHING_CONFIG));
-    const original = localStorage.getItem.bind(localStorage);
-    const getItem = vi.spyOn(localStorage, 'getItem').mockImplementation((key: string) => {
-      if (key === LAST_CONFIG_STORAGE_KEY) throw new Error('storage blocked');
-      return original(key);
+  it.each([
+    CONFIGS_STORAGE_KEY,
+    SESSIONS_STORAGE_KEY,
+    SOUND_THEME_STORAGE_KEY,
+    LAST_CONFIG_STORAGE_KEY,
+    PREFERENCES_STORAGE_KEY,
+  ])('aborts export and restore on one denied read of %s', async (blocked) => {
+    const service = createDefaultBackupService();
+    const empty = service.parseBackupText(await exportText(service));
+    const config = useStorage().createConfig({
+      ...DEFAULT_BREATHING_CONFIG,
+      name: 'Keep this routine',
     });
-    onTestFinished(() => getItem.mockRestore());
+    useStorage().createSession(config);
+    useStorage().setSoundTheme('water');
+    usePreferences().setGoal('RELAX');
+    localStorage.setItem(LAST_CONFIG_STORAGE_KEY, JSON.stringify(config));
+    const read = localStorage.getItem.bind(localStorage);
+    const before = read(blocked);
+    const replace = vi.spyOn(IDBObjectStore.prototype, 'clear');
+    function denyOnce() {
+      const get = vi.spyOn(localStorage, 'getItem').mockImplementation((key: string) => {
+        if (key !== blocked) return read(key);
+        get.mockRestore();
+        throw new Error('storage blocked');
+      });
+    }
+    denyOnce();
+    await expect(service.createBackup()).rejects.toThrow('storage blocked');
+    denyOnce();
+    await expect(service.restoreBackup(empty)).rejects.toMatchObject({ stage: 'snapshot' });
+    expect(replace).not.toHaveBeenCalled();
+    expect(read(blocked)).toBe(before);
+    expect((await exportData(service)).configs).toMatchObject([{ id: config.id }]);
+  });
 
-    expect((await exportData(createDefaultBackupService())).lastConfig).toBeNull();
-    expect(getItem).toHaveBeenCalledWith(LAST_CONFIG_STORAGE_KEY);
+  it('prevents a routine save from being silently rolled back during restore', async () => {
+    const service = createDefaultBackupService();
+    const empty = service.parseBackupText(await exportText(service));
+    const storage = useStorage();
+    storage.createConfig({ ...DEFAULT_BREATHING_CONFIG, name: 'Original' });
+    const overlappingWrite = vi.fn(() =>
+      storage.createConfig({ ...DEFAULT_BREATHING_CONFIG, name: 'Overlapping' })
+    );
+    let overlappingExport: Promise<unknown> | undefined;
+    vi.spyOn(IDBObjectStore.prototype, 'clear').mockImplementationOnce(() => {
+      overlappingExport = service.createBackup().catch((error) => error);
+      overlappingWrite();
+      throw new Error('simulated write failure');
+    });
+    await expect(service.restoreBackup(empty)).rejects.toMatchObject({ stage: 'write' });
+    expect(overlappingWrite.mock.results[0]?.type).toBe('throw');
+    expect(await overlappingExport).toBeInstanceOf(Error);
+    expect(storage.getAllConfigs().map((c) => c.name)).toEqual(['Original']);
+    storage.createConfig({ ...DEFAULT_BREATHING_CONFIG, name: 'Retry' });
+    expect((await exportData(service)).configs.map((c: { name: string }) => c.name)).toEqual([
+      'Original',
+      'Retry',
+    ]);
+  });
+
+  it('reconciles an in-progress session restored without its original window', async () => {
+    const storage = useStorage();
+    const service = createDefaultBackupService();
+    const session = storage.createSession({ ...DEFAULT_BREATHING_CONFIG });
+    const parsed = service.parseBackupText(await exportText(service));
+    storage.deleteAllSessions();
+    await service.restoreBackup(parsed);
+    await vi.waitFor(() => expect(storage.getSession(session.id!)?.status).toBe('CANCELLED'));
   });
 
   it('reads no last config when the stored value is not valid JSON', async () => {

@@ -1,3 +1,4 @@
+import { hasDetectedProvenance } from './provenance.js';
 import { mean } from '../dsp/statistics.js';
 import { PEAK_TIMING_TOLERANCE_MS, preprocessIBI } from './preprocessing.js';
 import type {
@@ -30,7 +31,13 @@ function metricGroupsFor(
   protocol: MeasurementProtocol,
   observedDurationSeconds: number
 ): MetricGroup[] {
-  switch (protocol) {
+  const resolved =
+    protocol === 'freeform'
+      ? observedDurationSeconds >= 300
+        ? 'full-analysis'
+        : 'quick-check'
+      : protocol;
+  switch (resolved) {
     case 'quick-check':
     case 'morning-readiness':
       return ['average-pulse', 'rmssd', 'pnn50', 'sdnn-short-recording'];
@@ -38,10 +45,6 @@ function metricGroupsFor(
       return ['average-pulse', 'rmssd', 'pnn50', 'sdnn', 'frequency-domain', 'poincare'];
     case 'resonance-trial':
       return ['average-pulse', 'rmssd', 'pnn50', 'sdnn-short-recording', 'resonance-training'];
-    case 'freeform':
-      return observedDurationSeconds >= 300
-        ? ['average-pulse', 'rmssd', 'pnn50', 'sdnn', 'frequency-domain', 'poincare']
-        : ['average-pulse', 'rmssd', 'pnn50', 'sdnn-short-recording'];
   }
 }
 
@@ -137,7 +140,12 @@ export function evaluateMeasurementEligibility(
     reasons.add('implausible-interval');
   }
 
-  if (samples.some((sample) => !sample.provenance)) {
+  if (
+    samples.some(
+      ({ provenance }) =>
+        provenance?.method !== 'autocorrelation-estimate' && !hasDetectedProvenance(provenance)
+    )
+  ) {
     reasons.add('unknown-provenance');
   }
   if (samples.some((sample) => sample.provenance?.method === 'autocorrelation-estimate')) {
@@ -147,7 +155,7 @@ export function evaluateMeasurementEligibility(
   const qualityValues = samples
     .map((sample) => sample.quality)
     .filter((quality) => Number.isFinite(quality));
-  const meanQuality = qualityValues.length > 0 ? mean(qualityValues) : 0;
+  const meanQuality = mean(qualityValues);
   if (meanQuality < 0.5) reasons.add('low-signal-quality');
 
   let artifactPercentage = 0;
@@ -156,6 +164,11 @@ export function evaluateMeasurementEligibility(
       samples.map((sample) => sample.interval),
       samples.map((sample) => sample.timestamp)
     );
+    // Coverage can exceed 85% even when each beat starts a new segment.
+    // RMSSD and pNN50 need at least one consecutive pair.
+    if (preprocessing.segmentStarts.size === samples.length - 1) {
+      reasons.add('insufficient-beats');
+    }
     // A second stream can fill every gap and still report the same beats.
     // Test corrected intervals so a single recoverable outlier is not a failure.
     if (
@@ -179,13 +192,8 @@ export function evaluateMeasurementEligibility(
   if (options.hasUnresolvedSensorError) reasons.add('sensor-error');
 
   const eligible = reasons.size === 0;
-  if (
-    eligible &&
-    (protocol === 'quick-check' ||
-      protocol === 'morning-readiness' ||
-      protocol === 'resonance-trial' ||
-      (protocol === 'freeform' && observedDurationSeconds < 300))
-  ) {
+  const availableMetrics = eligible ? metricGroupsFor(protocol, observedDurationSeconds) : [];
+  if (availableMetrics.includes('sdnn-short-recording')) {
     warnings.add('short-recording-sdnn');
   }
 
@@ -193,7 +201,7 @@ export function evaluateMeasurementEligibility(
     eligible,
     reasons: [...reasons],
     warnings: [...warnings],
-    availableMetrics: eligible ? metricGroupsFor(protocol, observedDurationSeconds) : [],
+    availableMetrics,
     artifactPercentage,
     meanQuality,
     detectedBeatCount: samples.length,

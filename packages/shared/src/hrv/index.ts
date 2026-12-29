@@ -7,11 +7,13 @@ export * from './resultsFusion.js';
 export * from './eligibility.js';
 export * from './finalizeMeasurement.js';
 
+import { hasDetectedProvenance } from './provenance.js';
 import { mean } from '../dsp/statistics.js';
 import type {
   IBISample,
   HRVAnalysis,
   MetricAvailability,
+  MeasurementEligibility,
   PoincareMetrics,
   PoincareUnavailableReason,
   ResonanceMetrics,
@@ -29,28 +31,19 @@ function availableMetric<T, Reason extends string>(value: T): MetricAvailability
 
 function poincareMetrics(
   intervals: number[],
-  segmentStarts: ReadonlySet<number>,
-  unavailableForProtocol: boolean
+  segmentStarts: ReadonlySet<number>
 ): MetricAvailability<PoincareMetrics, PoincareUnavailableReason> {
-  if (unavailableForProtocol) {
-    return { available: false, reason: 'protocol-not-supported' };
-  }
   if (intervals.length < 3 || segmentStarts.size === intervals.length - 1) {
     return { available: false, reason: 'insufficient-data' };
   }
 
-  return availableMetric({
-    points: intervals.slice(0, -1).flatMap((previousInterval, index) =>
-      segmentStarts.has(index + 1)
-        ? []
-        : [
-            {
-              previousInterval,
-              nextInterval: intervals[index + 1],
-            },
-          ]
-    ),
-  });
+  const points: PoincareMetrics['points'] = [];
+  for (let i = 1; i < intervals.length; i++) {
+    if (!segmentStarts.has(i)) {
+      points.push({ previousInterval: intervals[i - 1], nextInterval: intervals[i] });
+    }
+  }
+  return availableMetric({ points });
 }
 
 function normalizeIBISamples(samples: IBISample[]): {
@@ -60,7 +53,7 @@ function normalizeIBISamples(samples: IBISample[]): {
   const finiteSamples = samples
     .filter(
       (sample) =>
-        sample.provenance?.method === 'peak-detected' &&
+        hasDetectedProvenance(sample.provenance) &&
         Number.isFinite(sample.timestamp) &&
         Number.isFinite(sample.interval) &&
         sample.interval > 0
@@ -72,12 +65,10 @@ function normalizeIBISamples(samples: IBISample[]): {
     .sort((a, b) => a.timestamp - b.timestamp);
 
   const normalizedSamples: IBISample[] = [];
-  let duplicateOrUnorderedCount = 0;
 
   for (const sample of finiteSamples) {
     const previous = normalizedSamples[normalizedSamples.length - 1];
     if (previous && sample.timestamp <= previous.timestamp) {
-      duplicateOrUnorderedCount++;
       continue;
     }
     normalizedSamples.push(sample);
@@ -85,7 +76,7 @@ function normalizeIBISamples(samples: IBISample[]): {
 
   return {
     samples: normalizedSamples,
-    discardedCount: samples.length - finiteSamples.length + duplicateOrUnorderedCount,
+    discardedCount: samples.length - normalizedSamples.length,
   };
 }
 
@@ -96,62 +87,73 @@ function normalizeIBISamples(samples: IBISample[]): {
  * @param breathingRateBPM  - optional breathing rate for resonance metrics
  */
 export function analyzeRawHRV(samples: IBISample[], breathingRateBPM?: number): HRVAnalysis {
-  return analyzeSamples(samples, breathingRateBPM, true, true);
+  return analyzeSamples(samples, breathingRateBPM);
 }
 
 function analyzeSamples(
   samples: IBISample[],
   breathingRateBPM: number | undefined,
-  allowFrequencyDomain: boolean,
-  allowResonance: boolean
+  eligibility?: MeasurementEligibility
 ): HRVAnalysis {
+  const groups = eligibility?.eligible ? eligibility.availableMetrics : [];
+  const allowFrequency = !eligibility || groups.includes('frequency-domain');
+  const allowPoincare = !eligibility || groups.includes('poincare');
+  const allowResonance = !eligibility || groups.includes('resonance-training');
+  const unavailable = {
+    available: false,
+    reason:
+      eligibility?.reasons[0] ??
+      (eligibility && !eligibility.eligible ? 'insufficient-data' : 'protocol-not-supported'),
+  } as const;
+
   const normalized = normalizeIBISamples(samples);
   const usableSamples = normalized.samples;
 
-  // 1. Extract intervals and timestamps
   const rawIntervals = usableSamples.map((s) => s.interval);
   const rawTimestamps = usableSamples.map((s) => s.timestamp);
   const signalQualities = usableSamples.map((s) => s.quality);
 
-  // 2. Preprocessing
   const preprocessed = preprocessIBI(rawIntervals, rawTimestamps);
   const { cleanedIntervals, cleanedTimestamps, artifactIndices } = preprocessed;
 
-  // 3. Time-domain metrics
-  const timeDomain = computeTimeDomainMetrics(cleanedIntervals, preprocessed.segmentStarts);
+  const timeDomain = computeTimeDomainMetrics(
+    eligibility && !eligibility.eligible ? [] : cleanedIntervals,
+    preprocessed.segmentStarts
+  );
 
-  // 4. Frequency-domain metrics
   const hasBreathingContext =
-    breathingRateBPM != null && Number.isFinite(breathingRateBPM) && breathingRateBPM > 0;
+    allowResonance &&
+    breathingRateBPM != null &&
+    Number.isFinite(breathingRateBPM) &&
+    breathingRateBPM > 0;
   const analysisDurationSeconds =
     cleanedTimestamps.length > 1 ? (cleanedTimestamps.at(-1)! - cleanedTimestamps[0]) / 1_000 : 0;
   // Short recordings without breathing context and ineligible protocols
   // cannot use the spectrum. Eligible resonance trials still need it.
-  const needsSpectrum = hasBreathingContext
-    ? allowResonance
-    : allowFrequencyDomain && analysisDurationSeconds >= 300;
+  const needsSpectrum = hasBreathingContext || (allowFrequency && analysisDurationSeconds >= 300);
   const computedFrequencyDomain = needsSpectrum
     ? computeFrequencyDomainMetrics(cleanedIntervals, cleanedTimestamps)
-    : ({ available: false, reason: 'protocol-not-supported' } as const);
-  const frequencyDomain = hasBreathingContext
-    ? ({ available: false, reason: 'protocol-not-supported' } as const)
-    : analysisDurationSeconds < 300
-      ? ({ available: false, reason: 'duration-too-short' } as const)
-      : computedFrequencyDomain;
+    : unavailable;
+  const frequencyDomain =
+    !allowFrequency || hasBreathingContext
+      ? unavailable
+      : analysisDurationSeconds < 300
+        ? ({ available: false, reason: 'duration-too-short' } as const)
+        : computedFrequencyDomain;
 
-  const poincare = poincareMetrics(
-    cleanedIntervals,
-    preprocessed.segmentStarts,
-    hasBreathingContext
-  );
+  const poincare =
+    allowPoincare && !hasBreathingContext
+      ? poincareMetrics(cleanedIntervals, preprocessed.segmentStarts)
+      : unavailable;
 
-  // 5. Resonance metrics
   let resonance: MetricAvailability<ResonanceMetrics, ResonanceUnavailableReason>;
-  if (hasBreathingContext && cleanedIntervals.length < 2) {
-    resonance = { available: false, reason: 'insufficient-data' };
-  } else if (hasBreathingContext && !computedFrequencyDomain.available) {
-    resonance = { available: false, reason: computedFrequencyDomain.reason };
-  } else if (hasBreathingContext && computedFrequencyDomain.available) {
+  if (!allowResonance) {
+    resonance = unavailable;
+  } else if (!hasBreathingContext) {
+    resonance = { available: false, reason: 'missing-breathing-rate' };
+  } else if (!computedFrequencyDomain.available) {
+    resonance = computedFrequencyDomain;
+  } else {
     resonance = availableMetric(
       computeResonanceMetrics(
         cleanedIntervals,
@@ -160,20 +162,16 @@ function analyzeSamples(
         computedFrequencyDomain.value.spectrum
       )
     );
-  } else {
-    resonance = { available: false, reason: 'missing-breathing-rate' };
   }
 
-  // 6. Quality metrics
   const artifactsDetected = artifactIndices.length + normalized.discardedCount;
   const quality = {
     totalSamples: samples.length,
     artifactsDetected,
     artifactPercentage: samples.length > 0 ? (artifactsDetected / samples.length) * 100 : 0,
-    meanSignalQuality: signalQualities.length > 0 ? mean(signalQualities) : 0,
+    meanSignalQuality: mean(signalQualities),
   };
 
-  // 7. Raw output
   const instantaneousHR = cleanedIntervals.map((rr) => 60000 / rr);
 
   return {
@@ -191,35 +189,16 @@ function analyzeSamples(
 }
 
 /**
- * Production analysis boundary. Metric availability is inherited from the
- * finalized measurement contract so mathematically computable values cannot
- * bypass protocol, quality, artifact, or provenance eligibility.
+ * Rejected measurements retain diagnostics and the empty-series numeric shape
+ * for compatibility. Only use timeDomain when timeDomainAvailable is true.
  */
 export function analyzeHRV(
   measurement: FinalizedMeasurement,
   breathingRateBPM?: number
-): HRVAnalysis {
-  const { eligibility } = measurement;
-  const analysis = analyzeSamples(
-    measurement.samples,
-    breathingRateBPM,
-    eligibility.availableMetrics.includes('frequency-domain'),
-    eligibility.availableMetrics.includes('resonance-training')
-  );
-  const unavailableReason =
-    eligibility.reasons[0] ??
-    (eligibility.eligible ? 'protocol-not-supported' : 'insufficient-data');
-
+): HRVAnalysis & { timeDomainAvailable: boolean } {
+  const { samples, eligibility } = measurement;
   return {
-    ...analysis,
-    frequencyDomain: eligibility.availableMetrics.includes('frequency-domain')
-      ? analysis.frequencyDomain
-      : { available: false, reason: unavailableReason },
-    poincare: eligibility.availableMetrics.includes('poincare')
-      ? analysis.poincare
-      : { available: false, reason: unavailableReason },
-    resonance: eligibility.availableMetrics.includes('resonance-training')
-      ? analysis.resonance
-      : { available: false, reason: unavailableReason },
+    ...analyzeSamples(samples, breathingRateBPM, eligibility),
+    timeDomainAvailable: eligibility.eligible,
   };
 }

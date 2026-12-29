@@ -11,7 +11,7 @@ const surfaces = new Map<symbol, SurfaceTone>();
 // Open dialogs that dim the page behind them, the status bar included.
 const dimming = new Set<symbol>();
 let applied: SurfaceTone | undefined;
-let barsFor: SurfaceTone | undefined;
+let barRequest: { tone: SurfaceTone } | undefined;
 let drawsBehindBars: Promise<boolean> | undefined;
 
 // The page reaches behind the system bars on iOS, and on Android 15 or later with
@@ -23,16 +23,20 @@ async function pageIsBehindBars(): Promise<boolean> {
 }
 
 async function styleSystemBars(tone: SurfaceTone) {
-  if (tone === barsFor) return;
-  barsFor = tone;
+  if (tone === barRequest?.tone) return;
+  const request = { tone };
+  barRequest = request;
   try {
-    drawsBehindBars ??= pageIsBehindBars();
-    if (!(await drawsBehindBars) || tone !== barsFor) return;
+    drawsBehindBars ??= pageIsBehindBars().catch((error) => {
+      drawsBehindBars = undefined;
+      throw error;
+    });
+    if (!(await drawsBehindBars) || request !== barRequest) return;
     await SystemBars.setStyle({
       style: tone === 'dark' ? SystemBarsStyle.Dark : SystemBarsStyle.Light,
     });
   } catch {
-    // Bar icons are decorative. The app stays usable with the platform's choice.
+    if (barRequest === request) barRequest = undefined;
   }
 }
 
@@ -58,6 +62,11 @@ export function useSurfaceTone(tone: MaybeRefOrGetter<SurfaceTone | undefined>) 
     surfaces.delete(id);
     applyTopSurface();
   });
+}
+
+/** Restores dark system-bar icons before navigating to a light standalone page (e.g. privacy.html). */
+export async function restoreLightSystemBars(): Promise<void> {
+  await styleSystemBars('light');
 }
 
 /** Gives the status bar light icons while a dialog dims the page. */

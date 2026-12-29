@@ -1,3 +1,4 @@
+import { createRng, randomInt } from './random.js';
 import { describe, it, expect } from 'vitest';
 import {
   BreathingConfigSchema,
@@ -6,25 +7,13 @@ import {
   getPhaseInfo,
   TimerStateSchema,
   INITIAL_TIMER_STATE,
-  MeasurementRecordMetadataSchema,
   AssessmentResultSchema,
+  type AssessmentResult,
   UserGoalSchema,
   UserPreferencesSchema,
   SessionCheckInSchema,
   SessionSchema,
 } from '../src/schemas';
-
-function createRng(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 0x100000000;
-  };
-}
-
-function randomInt(rng: () => number, min: number, max: number): number {
-  return Math.floor(rng() * (max - min + 1)) + min;
-}
 
 describe('BreathingConfigSchema', () => {
   it.each(['repetitions', 'targetSets'])(
@@ -247,20 +236,11 @@ describe('BreathingConfigSchema', () => {
         ttsEnabled: rng() < 0.5,
       };
 
-      const result = CreateBreathingConfigSchema.safeParse(config);
-
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.data.inhaleTime).toBeGreaterThanOrEqual(1);
-        expect(result.data.exhaleTime).toBeGreaterThanOrEqual(1);
-        expect(result.data.repetitions).toBeGreaterThanOrEqual(1);
-        expect(result.data.targetSets).toBeLessThanOrEqual(20);
-      }
+      expect(CreateBreathingConfigSchema.parse(config)).toMatchObject(config);
     }
   });
 
-  it('fuzzes invalid config bounds and refinements', () => {
-    const rng = createRng(0xbad2026);
+  it('rejects invalid config bounds and refinements', () => {
     const invalidVariants: Array<Record<string, unknown>> = [
       { name: '' },
       { name: 'x'.repeat(101) },
@@ -292,13 +272,8 @@ describe('BreathingConfigSchema', () => {
       },
     ];
 
-    for (let i = 0; i < 80; i++) {
-      const invalidConfig = {
-        ...DEFAULT_BREATHING_CONFIG,
-        name: `Invalid Fuzz ${i}`,
-        ...invalidVariants[randomInt(rng, 0, invalidVariants.length - 1)],
-      };
-
+    for (const variant of invalidVariants) {
+      const invalidConfig = { ...DEFAULT_BREATHING_CONFIG, ...variant };
       expect(CreateBreathingConfigSchema.safeParse(invalidConfig).success).toBe(false);
     }
   });
@@ -311,6 +286,7 @@ describe('DEFAULT_BREATHING_CONFIG', () => {
   });
 
   it('should have sensible defaults', () => {
+    expect(DEFAULT_BREATHING_CONFIG).toHaveProperty('ttsVoice', undefined);
     expect(DEFAULT_BREATHING_CONFIG.inhaleTime).toBe(4);
     expect(DEFAULT_BREATHING_CONFIG.exhaleTime).toBe(4);
     expect(DEFAULT_BREATHING_CONFIG.repetitions).toBe(4);
@@ -396,47 +372,8 @@ describe('getPhaseInfo', () => {
   });
 });
 
-describe('MeasurementRecordMetadataSchema', () => {
-  it('parses legacy records with backward-compatible metadata defaults', () => {
-    expect(MeasurementRecordMetadataSchema.parse({})).toEqual({
-      algorithmVersion: 1,
-    });
-  });
-
-  it('validates versioned provenance metadata', () => {
-    expect(
-      MeasurementRecordMetadataSchema.parse({
-        algorithmVersion: 2,
-        sampleProvenance: {
-          sources: ['ppg', 'fused'],
-          detectionMethods: ['peak-detected'],
-        },
-      })
-    ).toEqual({
-      algorithmVersion: 2,
-      sampleProvenance: {
-        sources: ['ppg', 'fused'],
-        detectionMethods: ['peak-detected'],
-      },
-    });
-  });
-
-  it('rejects stored provenance that explicitly contains a non-peak detection method', () => {
-    expect(
-      MeasurementRecordMetadataSchema.safeParse({
-        algorithmVersion: 2,
-        sampleProvenance: {
-          sources: ['ppg'],
-          detectionMethods: ['autocorrelation-estimate'],
-        },
-      }).success
-    ).toBe(false);
-    expect(MeasurementRecordMetadataSchema.safeParse({ algorithmVersion: 1 }).success).toBe(true);
-  });
-});
-
 describe('AssessmentResultSchema', () => {
-  function validAssessment() {
+  function validAssessment(): AssessmentResult {
     return {
       id: crypto.randomUUID(),
       trials: [
@@ -466,49 +403,28 @@ describe('AssessmentResultSchema', () => {
   });
 
   it.each([
-    ['empty trials', (value: ReturnType<typeof validAssessment>) => (value.trials = [])],
+    ['empty trials', (value: AssessmentResult) => (value.trials = [])],
     [
       'fractional comfort rating',
-      (value: ReturnType<typeof validAssessment>) => (value.trials[0].comfortRating = 4.5),
+      (value: AssessmentResult) => (value.trials[0].comfortRating = 4.5),
     ],
     [
       'non-finite rate',
-      (value: ReturnType<typeof validAssessment>) => (value.trials[0].rate = Number.NaN),
+      (value: AssessmentResult) => value.trials.push({ ...value.trials[0], rate: Number.NaN }),
     ],
-    [
-      'zero inhale',
-      (value: ReturnType<typeof validAssessment>) => (value.trials[0].inhaleTime = 0),
-    ],
-    [
-      'non-finite exhale',
-      (value: ReturnType<typeof validAssessment>) => (value.trials[0].exhaleTime = Infinity),
-    ],
-    [
-      'negative inhale hold',
-      (value: ReturnType<typeof validAssessment>) => (value.trials[0].inhaleHoldTime = -1),
-    ],
-    [
-      'non-integer repetitions',
-      (value: ReturnType<typeof validAssessment>) => (value.trials[0].repetitions = 12.5),
-    ],
-    [
-      'zero repetitions',
-      (value: ReturnType<typeof validAssessment>) => (value.trials[0].repetitions = 0),
-    ],
+    ['zero inhale', (value: AssessmentResult) => (value.trials[0].inhaleTime = 0)],
+    ['non-finite exhale', (value: AssessmentResult) => (value.trials[0].exhaleTime = Infinity)],
+    ['negative inhale hold', (value: AssessmentResult) => (value.trials[0].inhaleHoldTime = -1)],
+    ['non-integer repetitions', (value: AssessmentResult) => (value.trials[0].repetitions = 12.5)],
+    ['zero repetitions', (value: AssessmentResult) => (value.trials[0].repetitions = 0)],
     [
       'uncompleted selected trial',
-      (value: ReturnType<typeof validAssessment>) => {
+      (value: AssessmentResult) => {
         delete value.trials[0].comfortRating;
       },
     ],
-    [
-      'unmatched selected rate',
-      (value: ReturnType<typeof validAssessment>) => (value.selectedRate = 5.5),
-    ],
-    [
-      'invalid rest duration',
-      (value: ReturnType<typeof validAssessment>) => (value.config.restDurationSeconds = -1),
-    ],
+    ['unmatched selected rate', (value: AssessmentResult) => (value.selectedRate = 5.5)],
+    ['invalid rest duration', (value: AssessmentResult) => (value.config.restDurationSeconds = -1)],
   ])('rejects %s', (_label, mutate) => {
     const value = validAssessment();
     mutate(value);
@@ -538,7 +454,7 @@ describe('UserPreferencesSchema', () => {
 describe('SessionCheckInSchema', () => {
   it('parses a complete before/after check-in with a trimmed comment', () => {
     expect(
-      SessionCheckInSchema.parse({ before: 1, after: 5, comment: 'More comfortable' })
+      SessionCheckInSchema.parse({ before: 1, after: 5, comment: '  More comfortable  ' })
     ).toEqual({
       before: 1,
       after: 5,
@@ -561,20 +477,41 @@ describe('SessionCheckInSchema', () => {
 });
 
 describe('SessionSchema check-in', () => {
-  it('rejects a fractional session target set count', () => {
-    expect(
-      SessionSchema.safeParse({
-        configSnapshot: DEFAULT_BREATHING_CONFIG,
-        startedAt: new Date(),
-        targetSets: 2.5,
-      }).success
-    ).toBe(false);
-  });
-
   const validSession = {
     configSnapshot: DEFAULT_BREATHING_CONFIG,
     startedAt: new Date('2026-07-20T12:00:00.000Z'),
   };
+  const set = { setNumber: 1, completedRepetitions: 2, startedAt: validSession.startedAt };
+
+  it.each([
+    { targetSets: 2.5 },
+    { completedSets: 2.5 },
+    { sets: [{ ...set, setNumber: 1.5 }] },
+    { sets: [{ ...set, completedRepetitions: 2.5 }] },
+  ])('rejects fractional history counts %j', (fields) => {
+    expect(SessionSchema.safeParse({ ...validSession, ...fields }).success).toBe(false);
+  });
+
+  it('preserves fractional breathing and recorded hold durations', () => {
+    const session = {
+      ...validSession,
+      configSnapshot: { ...DEFAULT_BREATHING_CONFIG, inhaleTime: 3.5 },
+      sets: [
+        {
+          ...set,
+          extendedHolds: [
+            {
+              type: 'EXHALE',
+              mode: 'TOLERANCE',
+              actualDuration: 12.75,
+              completedAt: set.startedAt,
+            },
+          ],
+        },
+      ],
+    };
+    expect(SessionSchema.parse(session)).toMatchObject(session);
+  });
 
   it('parses an optional check-in attached to a session', () => {
     expect(

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { defineComponent } from 'vue';
 import { mount } from '@vue/test-utils';
 import { useBreathingTimer } from '../../src/composables/useBreathingTimer';
 import { soundService } from '../../src/services/soundService';
@@ -7,12 +8,22 @@ import { DEFAULT_BREATHING_CONFIG } from '@breath-in-flow/shared';
 
 describe('useBreathingTimer', () => {
   let config: BreathingConfig;
+  const timers: ReturnType<typeof useBreathingTimer>[] = [];
+
+  function makeTimer(...args: Parameters<typeof useBreathingTimer>) {
+    const timer = useBreathingTimer(...args);
+    timers.push(timer);
+    return timer;
+  }
+
+  function oneBreath(inhaleTime = 1, exhaleTime = 1): BreathingConfig {
+    return { ...DEFAULT_BREATHING_CONFIG, inhaleTime, exhaleTime, repetitions: 1 };
+  }
 
   beforeEach(() => {
     vi.useFakeTimers();
     config = {
       ...DEFAULT_BREATHING_CONFIG,
-      name: 'Test Config',
       inhaleTime: 2,
       inhaleHoldTime: 1,
       exhaleTime: 2,
@@ -22,13 +33,14 @@ describe('useBreathingTimer', () => {
   });
 
   afterEach(() => {
+    for (const timer of timers.splice(0)) timer.stop();
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
   describe('Basic Functionality', () => {
     it('should initialize with IDLE phase', () => {
-      const timer = useBreathingTimer(config);
+      const timer = makeTimer(config);
 
       expect(timer.phase.value).toBe('IDLE');
       expect(timer.isRunning.value).toBe(false);
@@ -36,7 +48,7 @@ describe('useBreathingTimer', () => {
     });
 
     it('should start with INHALE phase', () => {
-      const timer = useBreathingTimer(config);
+      const timer = makeTimer(config);
 
       timer.start();
 
@@ -48,7 +60,7 @@ describe('useBreathingTimer', () => {
     });
 
     it('should transition through phases', () => {
-      const timer = useBreathingTimer(config);
+      const timer = makeTimer(config);
 
       timer.start();
       expect(timer.phase.value).toBe('INHALE');
@@ -67,7 +79,7 @@ describe('useBreathingTimer', () => {
     });
 
     it('should pause and resume', () => {
-      const timer = useBreathingTimer(config);
+      const timer = makeTimer(config);
 
       timer.start();
       vi.advanceTimersByTime(300);
@@ -81,12 +93,11 @@ describe('useBreathingTimer', () => {
 
       timer.resume();
       expect(timer.isPaused.value).toBe(false);
-      // Time should remain approximately what it was when paused (within 0.1s)
-      expect(Math.abs(timer.currentTime.value - timeBeforePause)).toBeLessThan(0.2);
+      expect(timer.currentTime.value).toBe(timeBeforePause);
     });
 
     it('should not resume if not paused', () => {
-      const timer = useBreathingTimer(config);
+      const timer = makeTimer(config);
 
       timer.start();
       vi.advanceTimersByTime(500);
@@ -94,23 +105,22 @@ describe('useBreathingTimer', () => {
       const phase = timer.phase.value;
       const time = timer.currentTime.value;
 
-      // Resume without pausing should have no effect
       timer.resume();
       expect(timer.phase.value).toBe(phase);
       expect(timer.currentTime.value).toBe(time);
+      expect(timer.isPaused.value).toBe(false);
     });
 
     it('should not pause if not running', () => {
-      const timer = useBreathingTimer(config);
+      const timer = makeTimer(config);
 
-      // Try to pause before starting - should have no effect
       timer.pause();
       expect(timer.isPaused.value).toBe(false);
       expect(timer.phase.value).toBe('IDLE');
     });
 
     it('should not pause if already paused', () => {
-      const timer = useBreathingTimer(config);
+      const timer = makeTimer(config);
 
       timer.start();
       vi.advanceTimersByTime(500);
@@ -120,13 +130,15 @@ describe('useBreathingTimer', () => {
 
       const pausedPhase = timer.phase.value;
 
-      // Try to pause again - should have no effect
       timer.pause();
+      expect(timer.isPaused.value).toBe(true);
       expect(timer.phase.value).toBe(pausedPhase);
+      timer.resume();
+      expect(timer.phase.value).toBe('INHALE');
     });
 
     it('should stop and reset', () => {
-      const timer = useBreathingTimer(config);
+      const timer = makeTimer(config);
 
       timer.start();
       vi.advanceTimersByTime(1000);
@@ -140,7 +152,7 @@ describe('useBreathingTimer', () => {
 
     it('should call onPhaseChange callback', () => {
       const onPhaseChange = vi.fn();
-      const timer = useBreathingTimer(config, { onPhaseChange });
+      const timer = makeTimer(config, { onPhaseChange });
 
       timer.start();
 
@@ -148,11 +160,10 @@ describe('useBreathingTimer', () => {
     });
 
     it('should calculate breathing scale correctly', () => {
-      const timer = useBreathingTimer(config);
+      const timer = makeTimer(config);
 
       timer.start();
 
-      // At start of inhale (scale should be around 0.6)
       expect(timer.breathingScale.value).toBeCloseTo(0.6, 1);
 
       vi.advanceTimersByTime(1000);
@@ -161,21 +172,15 @@ describe('useBreathingTimer', () => {
       vi.advanceTimersByTime(1000);
       expect(timer.phase.value).toBe('INHALE_HOLD');
       expect(timer.breathingScale.value).toBe(1);
-      vi.advanceTimersByTime(2000);
+      vi.advanceTimersByTime(1500);
+      expect(timer.breathingScale.value).toBeCloseTo(0.941421, 6);
+      vi.advanceTimersByTime(500);
       expect(timer.phase.value).toBe('EXHALE');
       expect(timer.breathingScale.value).toBeCloseTo(0.8, 6);
     });
 
-    it('should format display time correctly', () => {
-      const timer = useBreathingTimer(config);
-
-      timer.start();
-
-      expect(timer.displayTime.value).toMatch(/^\d+$/);
-    });
-
     it('should skip phase when skipPhase is called', () => {
-      const timer = useBreathingTimer(config);
+      const timer = makeTimer(config);
 
       timer.start();
       expect(timer.phase.value).toBe('INHALE');
@@ -186,13 +191,14 @@ describe('useBreathingTimer', () => {
     });
 
     it('should handle nextSet correctly', () => {
-      const timer = useBreathingTimer(config);
+      const timer = makeTimer(config);
 
       timer.start();
-      vi.advanceTimersByTime(13000); // With buffer
+      vi.advanceTimersByTime(12000);
       expect(timer.phase.value).toBe('SET_COMPLETE');
-
+      expect(vi.getTimerCount()).toBe(0);
       timer.nextSet();
+      expect(vi.getTimerCount()).toBe(1);
 
       expect(timer.phase.value).toBe('INHALE');
       expect(timer.currentSet.value).toBe(2);
@@ -200,11 +206,8 @@ describe('useBreathingTimer', () => {
     });
 
     it('counts down configured rest and starts the next set automatically', () => {
-      const timer = useBreathingTimer({
-        ...DEFAULT_BREATHING_CONFIG,
-        inhaleTime: 1,
-        exhaleTime: 1,
-        repetitions: 1,
+      const timer = makeTimer({
+        ...oneBreath(),
         targetSets: 2,
         restBetweenSetsSeconds: 3,
       });
@@ -224,11 +227,8 @@ describe('useBreathingTimer', () => {
     });
 
     it('starts the next set early when nextSet is called during rest', () => {
-      const timer = useBreathingTimer({
-        ...DEFAULT_BREATHING_CONFIG,
-        inhaleTime: 1,
-        exhaleTime: 1,
-        repetitions: 1,
+      const timer = makeTimer({
+        ...oneBreath(),
         targetSets: 2,
         restBetweenSetsSeconds: 30,
       });
@@ -245,12 +245,9 @@ describe('useBreathingTimer', () => {
 
     it.each([0, 30])('finishes by hand between sets with a %i s rest', (rest) => {
       const onSessionComplete = vi.fn();
-      const timer = useBreathingTimer(
+      const timer = makeTimer(
         {
-          ...DEFAULT_BREATHING_CONFIG,
-          inhaleTime: 1,
-          exhaleTime: 1,
-          repetitions: 1,
+          ...oneBreath(),
           targetSets: 0,
           restBetweenSetsSeconds: rest,
         },
@@ -273,9 +270,206 @@ describe('useBreathingTimer', () => {
   });
 
   describe('Clock accuracy and scheduling', () => {
+    const fractionalBreath = oneBreath(1, 1.05);
+
+    it('counts a completed breath before pausing between ticks', () => {
+      const onRepetitionComplete = vi.fn();
+      const timer = makeTimer({ ...fractionalBreath, repetitions: 2 }, { onRepetitionComplete });
+      timer.start();
+      vi.advanceTimersByTime(2075);
+      timer.pause();
+      expect(onRepetitionComplete).toHaveBeenCalledExactlyOnceWith(1, expect.any(Object));
+      expect(timer.currentRepetition.value).toBe(2);
+      expect(timer.pausedPhase.value).toBe('INHALE');
+      expect(timer.currentTime.value).toBeCloseTo(0.975, 6);
+      timer.resume();
+      vi.advanceTimersByTime(100);
+      expect(onRepetitionComplete).toHaveBeenCalledOnce();
+      expect(timer.currentTime.value).toBeCloseTo(0.875, 6);
+    });
+
+    it('finishes a timed hold and the session if pause lands just after the deadline', () => {
+      const onExtendedHoldEnd = vi.fn();
+      const onSessionComplete = vi.fn();
+      const timer = makeTimer(
+        {
+          ...fractionalBreath,
+          targetSets: 1,
+          extendedHoldEnabled: true,
+          extendedHoldMode: 'TIMED',
+          extendedHoldDuration: 3,
+        },
+        { onExtendedHoldEnd, onSessionComplete }
+      );
+      timer.start();
+      vi.advanceTimersByTime(5075);
+      timer.pause();
+      expect(onExtendedHoldEnd).toHaveBeenCalledExactlyOnceWith(3, 'EXHALE', expect.any(Object));
+      expect(onSessionComplete).toHaveBeenCalledOnce();
+      expect(timer.phase.value).toBe('SESSION_COMPLETE');
+      expect(timer.isPaused.value).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('leaves a failed set save waiting for manual progression when pausing late', () => {
+      const onSetComplete = vi.fn(() => false);
+      const timer = makeTimer(
+        { ...fractionalBreath, restBetweenSetsSeconds: 3, targetSets: 2 },
+        { onSetComplete }
+      );
+      timer.start();
+      vi.advanceTimersByTime(2075);
+      timer.pause();
+      expect(onSetComplete).toHaveBeenCalledOnce();
+      expect(timer.phase.value).toBe('SET_COMPLETE');
+      expect(timer.isPaused.value).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it.each(['onRepetitionComplete', 'onSetComplete', 'onExtendedHoldEnd'] as const)(
+      'honors stop from %s without advancing the stopped session',
+      (callback) => {
+        const onPhaseChange = vi.fn();
+        const onSessionComplete = vi.fn();
+        const timer = makeTimer(
+          {
+            ...fractionalBreath,
+            repetitions: callback === 'onRepetitionComplete' ? 2 : 1,
+            targetSets: 1,
+            extendedHoldEnabled: callback === 'onExtendedHoldEnd',
+            extendedHoldMode: 'TIMED',
+            extendedHoldDuration: 1,
+          },
+          { onPhaseChange, onSessionComplete, [callback]: () => timer.stop() }
+        );
+        timer.start();
+        vi.advanceTimersByTime(3100);
+        expect(timer.phase.value).toBe('IDLE');
+        expect(onPhaseChange).toHaveBeenLastCalledWith('IDLE', expect.any(Object));
+        expect(onSessionComplete).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(0);
+      }
+    );
+
+    it.each(['INHALE', 'EXTENDED_EXHALE_HOLD', 'SESSION_COMPLETE'] as const)(
+      'does not leave work pending when a phase callback stops at %s',
+      (stopAt) => {
+        const onExtendedHoldStart = vi.fn();
+        const onSessionComplete = vi.fn();
+        const timer = makeTimer(
+          { ...oneBreath(), targetSets: 1, extendedHoldEnabled: stopAt === 'EXTENDED_EXHALE_HOLD' },
+          {
+            onPhaseChange: (phase) => {
+              if (phase === stopAt) timer.stop();
+            },
+            onExtendedHoldStart,
+            onSessionComplete,
+          }
+        );
+        timer.start();
+        vi.advanceTimersByTime(2000);
+        expect(timer.phase.value).toBe('IDLE');
+        expect(onExtendedHoldStart).not.toHaveBeenCalled();
+        expect(onSessionComplete).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(0);
+      }
+    );
+
+    it('ignores nested skips and releases while reporting a breath or hold', () => {
+      const onRepetitionComplete = vi.fn().mockImplementationOnce(() => timer.skipPhase());
+      const onExtendedHoldEnd = vi.fn().mockImplementationOnce(() => timer.endExtendedHold());
+      const onSetComplete = vi.fn();
+      const timer = makeTimer(
+        { ...oneBreath(), extendedHoldEnabled: true, extendedHoldMode: 'TOLERANCE', targetSets: 1 },
+        { onRepetitionComplete, onExtendedHoldEnd, onSetComplete }
+      );
+      timer.start();
+      vi.advanceTimersByTime(2500);
+      timer.endExtendedHold();
+      expect(onRepetitionComplete).toHaveBeenCalledOnce();
+      expect(onExtendedHoldEnd).toHaveBeenCalledExactlyOnceWith(0.5, 'EXHALE', expect.any(Object));
+      expect(onSetComplete).toHaveBeenCalledOnce();
+      expect(timer.phase.value).toBe('SESSION_COMPLETE');
+    });
+
+    it('cannot skip past a set save veto from inside its callback', () => {
+      const onSetComplete = vi.fn().mockImplementationOnce(() => {
+        timer.skipPhase();
+        return false;
+      });
+      const timer = makeTimer({ ...oneBreath(), restBetweenSetsSeconds: 5 }, { onSetComplete });
+      timer.start();
+      vi.advanceTimersByTime(2000);
+      expect(onSetComplete).toHaveBeenCalledOnce();
+      expect(timer.phase.value).toBe('SET_COMPLETE');
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('does not resume a failed completion and allows retry after a callback throws', () => {
+      const onRepetitionComplete = vi.fn().mockImplementationOnce(() => {
+        throw new Error('callback failure');
+      });
+      const timer = makeTimer({ ...oneBreath(), repetitions: 2 }, { onRepetitionComplete });
+      timer.start();
+      timer.skipPhase();
+      expect(() => timer.skipPhase()).toThrow('callback failure');
+      timer.pause();
+      timer.resume();
+      expect(timer.phase.value).toBe('EXHALE');
+      expect(timer.currentRepetition.value).toBe(1);
+      timer.skipPhase();
+      expect(onRepetitionComplete).toHaveBeenCalledTimes(2);
+      expect(timer.phase.value).toBe('INHALE');
+      expect(timer.currentRepetition.value).toBe(2);
+    });
+
+    it('resumes after a completion callback without reporting the same breath twice', () => {
+      const onRepetitionComplete = vi.fn(() => timer.pause());
+      const timer = makeTimer({ ...oneBreath(), repetitions: 2 }, { onRepetitionComplete });
+      timer.start();
+      vi.advanceTimersByTime(3000);
+      expect(timer.phase.value).toBe('PAUSED');
+      timer.resume();
+      vi.advanceTimersByTime(100);
+      expect(onRepetitionComplete).toHaveBeenCalledOnce();
+      expect(timer.currentRepetition.value).toBe(2);
+      expect(timer.phase.value).toBe('INHALE');
+      expect(timer.currentTime.value).toBeCloseTo(0.9, 6);
+    });
+
+    it('keeps a save veto when resuming a set completion callback', () => {
+      const onSetComplete = vi.fn(() => {
+        timer.pause();
+        return false;
+      });
+      const timer = makeTimer({ ...oneBreath(), restBetweenSetsSeconds: 5 }, { onSetComplete });
+      timer.start();
+      vi.advanceTimersByTime(2000);
+      expect(timer.phase.value).toBe('PAUSED');
+      timer.resume();
+      expect(timer.phase.value).toBe('SET_COMPLETE');
+      expect(onSetComplete).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('starts a fresh beat interval when advancing manually from an interrupted rest', () => {
+      const click = vi.spyOn(soundService, 'playClick').mockImplementation(() => {});
+      const timer = makeTimer({ ...fractionalBreath, restBetweenSetsSeconds: 30 });
+      timer.start();
+      vi.advanceTimersByTime(2300);
+      timer.pause();
+      vi.advanceTimersByTime(2100);
+      timer.nextSet();
+      click.mockClear();
+      vi.advanceTimersByTime(999);
+      expect(click).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(click).toHaveBeenCalledOnce();
+    });
+
     it('does not accumulate sampling delay across fractional phases', () => {
       const onSessionComplete = vi.fn();
-      const timer = useBreathingTimer(
+      const timer = makeTimer(
         {
           ...config,
           inhaleTime: 1.25,
@@ -296,7 +490,7 @@ describe('useBreathingTimer', () => {
 
     it('catches up delayed callbacks without overlapping overdue clicks', () => {
       const click = vi.spyOn(soundService, 'playClick').mockImplementation(() => {});
-      const timer = useBreathingTimer({
+      const timer = makeTimer({
         ...config,
         inhaleTime: 1,
         exhaleTime: 1,
@@ -331,7 +525,7 @@ describe('useBreathingTimer', () => {
         (action) => {
           const suspend = suspendable();
           const onExtendedHoldEnd = vi.fn();
-          const timer = useBreathingTimer(
+          const timer = makeTimer(
             {
               ...config,
               repetitions: 1,
@@ -358,7 +552,7 @@ describe('useBreathingTimer', () => {
         const suspend = suspendable();
         const onSetComplete = vi.fn();
         const onSessionComplete = vi.fn();
-        const timer = useBreathingTimer(
+        const timer = makeTimer(
           { ...config, repetitions: 8, targetSets: 1 },
           { onSetComplete, onSessionComplete }
         );
@@ -383,7 +577,7 @@ describe('useBreathingTimer', () => {
       it('leaves the time asleep out of a breath hold', () => {
         const suspend = suspendable();
         const onExtendedHoldEnd = vi.fn();
-        const timer = useBreathingTimer(
+        const timer = makeTimer(
           {
             ...config,
             repetitions: 1,
@@ -407,7 +601,7 @@ describe('useBreathingTimer', () => {
 
       it('notices a short sleep while the guide is in view', () => {
         const suspend = suspendable();
-        const timer = useBreathingTimer({ ...config, repetitions: 20 });
+        const timer = makeTimer({ ...config, repetitions: 20 });
         timer.start();
         suspend(20);
         expect(timer.isPaused.value).toBe(true);
@@ -417,7 +611,7 @@ describe('useBreathingTimer', () => {
       it('keeps going when a background tab only wakes once a minute, and when it returns', () => {
         const suspend = suspendable();
         const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
-        const timer = useBreathingTimer({ ...config, repetitions: 40 });
+        const timer = makeTimer({ ...config, repetitions: 40 });
         timer.start();
         suspend(60);
         expect(timer.isPaused.value).toBe(false);
@@ -428,10 +622,55 @@ describe('useBreathingTimer', () => {
         expect(timer.isPaused.value).toBe(false);
         expect(timer.currentRepetition.value).toBe(21);
       });
+
+      it('does not falsely suspend when starting visible, switching away for 30 seconds, and returning', () => {
+        const suspend = suspendable();
+        let isHidden = false;
+        vi.spyOn(document, 'hidden', 'get').mockImplementation(() => isHidden);
+        const timer = makeTimer({ ...config, repetitions: 40 });
+        timer.start();
+
+        // User leaves the tab (zero ticks fire while hidden), then returns 30 seconds later.
+        isHidden = true;
+        document.dispatchEvent(new Event('visibilitychange'));
+        isHidden = false;
+        document.dispatchEvent(new Event('visibilitychange'));
+        suspend(30);
+
+        expect(timer.isPaused.value).toBe(false);
+        expect(timer.currentRepetition.value).toBe(6);
+      });
+
+      it('allows nextSet and finish to leave a paused SET_REST phase cleanly', () => {
+        const timer = makeTimer({
+          ...config,
+          repetitions: 1,
+          targetSets: 3,
+          restBetweenSetsSeconds: 30,
+        });
+        timer.start();
+        vi.advanceTimersByTime(6000);
+        expect(timer.phase.value).toBe('SET_REST');
+        timer.pause();
+        expect(timer.phase.value).toBe('PAUSED');
+        expect(timer.pausedPhase.value).toBe('SET_REST');
+
+        timer.nextSet();
+        expect(timer.isPaused.value).toBe(false);
+        expect(timer.phase.value).toBe('INHALE');
+        expect(timer.currentSet.value).toBe(2);
+
+        vi.advanceTimersByTime(6000);
+        expect(timer.phase.value).toBe('SET_REST');
+        timer.pause();
+        timer.finish();
+        expect(timer.isPaused.value).toBe(false);
+        expect(timer.phase.value).toBe('SESSION_COMPLETE');
+      });
     });
 
     it('preserves phase overflow when pausing between its deadline and next tick', () => {
-      const timer = useBreathingTimer({
+      const timer = makeTimer({
         ...config,
         inhaleTime: 1.25,
         exhaleTime: 1.25,
@@ -449,7 +688,7 @@ describe('useBreathingTimer', () => {
     });
 
     it('preserves time elapsed between the last tick and pause', () => {
-      const timer = useBreathingTimer(config);
+      const timer = makeTimer(config);
       timer.start();
       vi.advanceTimersByTime(350);
       timer.pause();
@@ -461,7 +700,7 @@ describe('useBreathingTimer', () => {
     });
 
     it('ignores wall clock changes during a running phase', () => {
-      const timer = useBreathingTimer(config);
+      const timer = makeTimer(config);
       timer.start();
       vi.advanceTimersByTime(500);
       vi.setSystemTime(Date.now() + 60000);
@@ -471,7 +710,7 @@ describe('useBreathingTimer', () => {
     });
 
     it('does not restart background ticks when resuming between sets', () => {
-      const timer = useBreathingTimer(config);
+      const timer = makeTimer(config);
       timer.start();
       vi.advanceTimersByTime(13000);
       expect(timer.phase.value).toBe('SET_COMPLETE');
@@ -485,7 +724,7 @@ describe('useBreathingTimer', () => {
     });
 
     it('does not leave a deferred transition at the phase deadline', () => {
-      const timer = useBreathingTimer(config);
+      const timer = makeTimer(config);
       timer.start();
       vi.advanceTimersByTime(2000);
       timer.stop();
@@ -501,7 +740,7 @@ describe('useBreathingTimer', () => {
       config.repetitions = 1;
 
       const onExtendedHoldStart = vi.fn();
-      const timer = useBreathingTimer(config, { onExtendedHoldStart });
+      const timer = makeTimer(config, { onExtendedHoldStart });
 
       timer.start();
       vi.advanceTimersByTime(6500); // Complete one rep with buffer
@@ -510,12 +749,12 @@ describe('useBreathingTimer', () => {
       expect(onExtendedHoldStart).toHaveBeenCalledWith('EXHALE', expect.any(Object));
 
       vi.advanceTimersByTime(5000);
-      expect(timer.extendedHoldElapsed.value).toBeGreaterThan(4);
+      expect(timer.extendedHoldElapsed.value).toBe(5.5);
     });
 
     it('should complete set after all repetitions', () => {
       const onSetComplete = vi.fn();
-      const timer = useBreathingTimer(config, { onSetComplete });
+      const timer = makeTimer(config, { onSetComplete });
 
       timer.start();
       vi.advanceTimersByTime(13000); // 2 full cycles with buffer
@@ -531,50 +770,22 @@ describe('useBreathingTimer', () => {
       config.secondExtendedHoldType = 'INHALE';
       config.repetitions = 1;
 
-      const timer = useBreathingTimer(config);
+      const timer = makeTimer(config);
       timer.start();
 
-      // 1. Complete the cycle: Inhale(2) -> Hold(1) -> Exhale(2) -> Hold(1)
       vi.advanceTimersByTime(6500);
 
-      // 2. Should be in EXTENDED_EXHALE_HOLD
       expect(timer.phase.value).toBe('EXTENDED_EXHALE_HOLD');
 
-      // 3. End the extended hold
       timer.endExtendedHold();
 
-      // 4. Should transition to INHALE (Recovery Breath) because second hold is INHALE type
       expect(timer.phase.value).toBe('INHALE');
-      expect(timer.isRecoveryBreath.value).toBe(true);
+      expect(timer.state.value.isRecoveryBreath).toBe(true);
 
-      // 5. Complete the recovery inhale
       vi.advanceTimersByTime(2100);
 
-      // 6. Should now be in EXTENDED_INHALE_HOLD (Retention)
       expect(timer.phase.value).toBe('EXTENDED_INHALE_HOLD');
-      expect(timer.isRecoveryBreath.value).toBe(false);
-    });
-
-    it('should handle timed extended holds', () => {
-      config.extendedHoldEnabled = true;
-      config.extendedHoldMode = 'TIMED';
-      config.extendedHoldDuration = 5;
-      config.repetitions = 1;
-
-      const timer = useBreathingTimer(config);
-      timer.start();
-
-      // Complete cycle
-      vi.advanceTimersByTime(6500);
-
-      // Should be in extended hold
-      expect(timer.phase.value).toBe('EXTENDED_EXHALE_HOLD');
-
-      // Advance by duration (5s)
-      vi.advanceTimersByTime(5100);
-
-      // Should be SET_COMPLETE (since no second hold)
-      expect(timer.phase.value).toBe('SET_COMPLETE');
+      expect(timer.state.value.isRecoveryBreath).toBe(false);
     });
 
     it('reports elapsed duration when a timed extended hold completes', () => {
@@ -584,7 +795,7 @@ describe('useBreathingTimer', () => {
       config.extendedHoldDuration = 5;
       config.repetitions = 1;
 
-      const timer = useBreathingTimer(config, { onExtendedHoldEnd });
+      const timer = makeTimer(config, { onExtendedHoldEnd });
       timer.start();
 
       vi.advanceTimersByTime(6500);
@@ -592,11 +803,9 @@ describe('useBreathingTimer', () => {
 
       vi.advanceTimersByTime(5100);
 
-      expect(onExtendedHoldEnd).toHaveBeenCalled();
-      const [duration, type] = onExtendedHoldEnd.mock.calls[0];
-      expect(duration).toBeCloseTo(5, 1);
-      expect(type).toBe('EXHALE');
-      expect(timer.extendedHoldElapsed.value).toBeCloseTo(5, 1);
+      expect(onExtendedHoldEnd).toHaveBeenCalledExactlyOnceWith(5, 'EXHALE', expect.any(Object));
+      expect(timer.extendedHoldElapsed.value).toBe(5);
+      expect(timer.phase.value).toBe('SET_COMPLETE');
     });
 
     it('starts recovery inhale before first EXTENDED_INHALE_HOLD', () => {
@@ -608,24 +817,19 @@ describe('useBreathingTimer', () => {
       config.repetitions = 1;
       config.inhaleHoldTime = 0;
       config.exhaleHoldTime = 0;
-      config.inhaleTime = 2;
-      config.exhaleTime = 2;
 
-      const timer = useBreathingTimer(config, { onExtendedHoldStart });
+      const timer = makeTimer(config, { onExtendedHoldStart });
       timer.start();
 
-      // Complete inhale + exhale to trigger first extended hold
       vi.advanceTimersByTime(4500);
 
-      // Should insert recovery inhale before extended inhale hold
       expect(timer.phase.value).toBe('INHALE');
-      expect(timer.isRecoveryBreath.value).toBe(true);
+      expect(timer.state.value.isRecoveryBreath).toBe(true);
       expect(onExtendedHoldStart).not.toHaveBeenCalled();
 
-      // After recovery inhale, should enter EXTENDED_INHALE_HOLD
       vi.advanceTimersByTime(2100);
       expect(timer.phase.value).toBe('EXTENDED_INHALE_HOLD');
-      expect(timer.isRecoveryBreath.value).toBe(false);
+      expect(timer.state.value.isRecoveryBreath).toBe(false);
       expect(onExtendedHoldStart).toHaveBeenCalledTimes(1);
       expect(onExtendedHoldStart).toHaveBeenCalledWith(
         'INHALE',
@@ -633,38 +837,6 @@ describe('useBreathingTimer', () => {
           phase: 'EXTENDED_INHALE_HOLD',
         })
       );
-    });
-
-    it('handles second extended hold of type INHALE (recovery breath) after EXHALE hold', () => {
-      config.extendedHoldEnabled = true;
-      config.extendedHoldType = 'EXHALE';
-      config.extendedHoldMode = 'TOLERANCE';
-      config.secondExtendedHoldEnabled = true;
-      config.secondExtendedHoldType = 'INHALE';
-      config.secondExtendedHoldMode = 'TIMED';
-      config.secondExtendedHoldDuration = 15;
-      config.inhaleTime = 2;
-      config.exhaleTime = 2;
-      config.inhaleHoldTime = 0;
-      config.exhaleHoldTime = 0;
-      config.repetitions = 1;
-
-      const timer = useBreathingTimer(config);
-
-      timer.start();
-
-      // Advance until we reach the extended exhale hold
-      // inhale 2s + exhale 2s = ~4s; add buffer
-      vi.advanceTimersByTime(4500);
-      expect(timer.phase.value).toBe('EXTENDED_EXHALE_HOLD');
-
-      // Simulate user ending tolerance hold
-      timer.endExtendedHold();
-
-      // After ending the first extended (EXHALE) and with second hold type INHALE,
-      // the composable should set recovery breath and move to INHALE phase
-      expect(timer.isRecoveryBreath.value).toBe(true);
-      expect(timer.phase.value).toBe('INHALE');
     });
 
     it('starts recovery exhale before second EXTENDED_EXHALE_HOLD after INHALE extended hold', () => {
@@ -676,146 +848,88 @@ describe('useBreathingTimer', () => {
       config.secondExtendedHoldType = 'EXHALE';
       config.secondExtendedHoldMode = 'TIMED';
       config.secondExtendedHoldDuration = 10;
-      config.inhaleTime = 2;
-      config.exhaleTime = 2;
       config.inhaleHoldTime = 0;
       config.exhaleHoldTime = 0;
       config.repetitions = 1;
 
-      const timer = useBreathingTimer(config);
+      const timer = makeTimer(config);
 
       timer.start();
 
-      // Advance through a full inhale+exhale cycle to reach the extended inhale hold
       vi.advanceTimersByTime(4500); // inhale(2s) + exhale(2s) + buffer
       expect(timer.phase.value).toBe('INHALE');
-      expect(timer.isRecoveryBreath.value).toBe(true);
-
-      // Complete recovery inhale
-      vi.advanceTimersByTime(2100);
-      expect(timer.phase.value).toBe('EXTENDED_INHALE_HOLD');
-
-      // End the first extended inhale hold and expect the second (EXHALE) hold to start
-      timer.endExtendedHold();
-      expect(timer.phase.value).toBe('EXHALE');
-      expect(timer.isRecoveryExhale.value).toBe(true);
-
-      // Complete recovery exhale
-      vi.advanceTimersByTime(2100);
-      expect(timer.phase.value).toBe('EXTENDED_EXHALE_HOLD');
-    });
-
-    it('after ending first extended hold with second hold INHALE, enters recovery inhale', () => {
-      const onExtendedHoldEnd = vi.fn();
-      const baseConfig: BreathingConfig = {
-        name: 'Test',
-        inhaleTime: 2,
-        inhaleHoldTime: 0,
-        exhaleTime: 2,
-        exhaleHoldTime: 0,
-        repetitions: 1,
-        extendedHoldEnabled: true,
-        extendedHoldMode: 'TIMED',
-        extendedHoldType: 'EXHALE',
-        extendedHoldDuration: 10,
-        secondExtendedHoldEnabled: true,
-        secondExtendedHoldMode: 'TIMED',
-        secondExtendedHoldType: 'INHALE',
-        secondExtendedHoldDuration: 15,
-        targetSets: 0,
-        restBetweenSetsSeconds: 0,
-        soundEnabled: false,
-        soundTheme: 'wood',
-        ttsEnabled: false,
-      };
-      const timer = useBreathingTimer(baseConfig, { onExtendedHoldEnd });
-
-      timer.start();
-      timer.skipPhase();
-      timer.skipPhase();
-      expect(timer.phase.value).toBe('EXTENDED_EXHALE_HOLD');
-      vi.advanceTimersByTime(3500);
-
-      timer.endExtendedHold();
-
-      // After ending, should have set isFirstExtendedHold -> false, and isRecoveryBreath true, and phase INHALE
-      expect(timer.state.value.isFirstExtendedHold).toBe(false);
       expect(timer.state.value.isRecoveryBreath).toBe(true);
-      expect(timer.phase.value).toBe('INHALE');
-    });
 
-    it('after ending first extended INHALE hold and second is EXHALE, should recover exhale first', () => {
-      const baseConfig: BreathingConfig = {
-        name: 'Test',
-        inhaleTime: 2,
-        inhaleHoldTime: 0,
-        exhaleTime: 2,
-        exhaleHoldTime: 0,
-        repetitions: 1,
-        extendedHoldEnabled: true,
-        extendedHoldMode: 'TIMED',
-        extendedHoldType: 'INHALE',
-        extendedHoldDuration: 10,
-        secondExtendedHoldEnabled: true,
-        secondExtendedHoldMode: 'TIMED',
-        secondExtendedHoldType: 'EXHALE',
-        secondExtendedHoldDuration: 15,
-        targetSets: 0,
-        restBetweenSetsSeconds: 0,
-        soundEnabled: false,
-        soundTheme: 'wood',
-        ttsEnabled: false,
-      };
-      const timer = useBreathingTimer(baseConfig);
-
-      timer.start();
-      timer.skipPhase();
-      timer.skipPhase();
-      timer.skipPhase();
+      vi.advanceTimersByTime(2100);
       expect(timer.phase.value).toBe('EXTENDED_INHALE_HOLD');
-      vi.advanceTimersByTime(4000);
 
       timer.endExtendedHold();
-
-      // Should insert recovery exhale before second extended hold
-      expect(timer.state.value.isFirstExtendedHold).toBe(false);
-      expect(timer.state.value.isRecoveryExhale).toBe(true);
       expect(timer.phase.value).toBe('EXHALE');
+      expect(timer.state.value.isRecoveryExhale).toBe(true);
+
+      vi.advanceTimersByTime(2100);
+      expect(timer.phase.value).toBe('EXTENDED_EXHALE_HOLD');
     });
 
-    it('should not end extended hold if not in extended hold phase', () => {
-      const baseConfig: BreathingConfig = {
-        name: 'Test',
-        inhaleTime: 2,
-        inhaleHoldTime: 0,
-        exhaleTime: 2,
-        exhaleHoldTime: 0,
-        repetitions: 1,
-        extendedHoldEnabled: true,
-        extendedHoldMode: 'TIMED',
-        extendedHoldType: 'EXHALE',
-        extendedHoldDuration: 10,
-        secondExtendedHoldEnabled: false,
-        secondExtendedHoldType: 'INHALE',
-        secondExtendedHoldMode: 'TIMED',
-        secondExtendedHoldDuration: 15,
-        targetSets: 0,
-        restBetweenSetsSeconds: 0,
-        soundEnabled: false,
-        soundTheme: 'wood',
-        ttsEnabled: false,
-      };
-      const timer = useBreathingTimer(baseConfig);
+    it.each([
+      ['EXHALE', 'INHALE', 3.5, 'isRecoveryBreath'],
+      ['INHALE', 'EXHALE', 4, 'isRecoveryExhale'],
+    ] as const)(
+      'recovers after releasing a timed %s hold early before %s',
+      (first, second, duration, recovery) => {
+        const onExtendedHoldEnd = vi.fn();
+        const timer = makeTimer(
+          {
+            ...oneBreath(2, 2),
+            extendedHoldEnabled: true,
+            extendedHoldMode: 'TIMED',
+            extendedHoldType: first,
+            extendedHoldDuration: 10,
+            secondExtendedHoldEnabled: true,
+            secondExtendedHoldType: second,
+            soundEnabled: false,
+          },
+          { onExtendedHoldEnd }
+        );
 
-      timer.start();
-      expect(timer.phase.value).toBe('INHALE');
+        timer.start();
+        timer.skipPhase();
+        timer.skipPhase();
+        if (first === 'INHALE') timer.skipPhase();
+        expect(timer.phase.value).toBe(`EXTENDED_${first}_HOLD`);
+        vi.advanceTimersByTime(duration * 1000);
+        timer.endExtendedHold();
+        expect(onExtendedHoldEnd).toHaveBeenCalledExactlyOnceWith(
+          duration,
+          first,
+          expect.objectContaining({ isFirstExtendedHold: true })
+        );
+        expect(timer.state.value.isFirstExtendedHold).toBe(false);
+        expect(timer.state.value[recovery]).toBe(true);
+        expect(timer.phase.value).toBe(second);
+      }
+    );
 
-      // Try to end extended hold while in INHALE phase (not extended hold)
-      timer.endExtendedHold();
-
-      // Should still be in INHALE phase
-      expect(timer.phase.value).toBe('INHALE');
-    });
+    it.each([true, false])(
+      'ignores a release during inhale with extended holds enabled=%s',
+      (extendedHoldEnabled) => {
+        const onExtendedHoldEnd = vi.fn();
+        const timer = makeTimer(
+          {
+            ...oneBreath(2, 2),
+            extendedHoldEnabled,
+            extendedHoldMode: 'TIMED',
+            extendedHoldDuration: 10,
+            soundEnabled: false,
+          },
+          { onExtendedHoldEnd }
+        );
+        timer.start();
+        timer.endExtendedHold();
+        expect(onExtendedHoldEnd).not.toHaveBeenCalled();
+        expect(timer.phase.value).toBe('INHALE');
+      }
+    );
   });
 
   describe('Session Management', () => {
@@ -823,27 +937,23 @@ describe('useBreathingTimer', () => {
       config.targetSets = 2;
       config.repetitions = 1;
 
-      const timer = useBreathingTimer(config);
+      const timer = makeTimer(config);
       timer.start();
 
-      // Complete Set 1
       vi.advanceTimersByTime(6500); // Cycle complete
       expect(timer.phase.value).toBe('SET_COMPLETE');
       expect(timer.currentSet.value).toBe(1);
 
-      // Start Set 2
       timer.nextSet();
       expect(timer.phase.value).toBe('INHALE');
 
-      // Complete Set 2
       vi.advanceTimersByTime(6500); // Cycle complete
 
-      // Should be SESSION_COMPLETE instead of SET_COMPLETE
       expect(timer.phase.value).toBe('SESSION_COMPLETE');
     });
 
     it('should correctly reset state on stop', () => {
-      const timer = useBreathingTimer(config);
+      const timer = makeTimer(config);
       timer.start();
       vi.advanceTimersByTime(2000);
       timer.pause();
@@ -860,20 +970,16 @@ describe('useBreathingTimer', () => {
 
     it('completes session when targetSets is 1', () => {
       const shortConfig = {
-        ...DEFAULT_BREATHING_CONFIG,
-        inhaleTime: 1,
-        exhaleTime: 1,
-        repetitions: 1,
+        ...oneBreath(),
         targetSets: 1,
         extendedHoldEnabled: false,
       };
 
       const onSessionComplete = vi.fn();
-      const timer = useBreathingTimer(shortConfig, { onSessionComplete });
+      const timer = makeTimer(shortConfig, { onSessionComplete });
 
       timer.start();
 
-      // Advance through one full cycle (inhale+exhale) with buffer
       vi.advanceTimersByTime(2500);
 
       expect(onSessionComplete).toHaveBeenCalled();
@@ -882,90 +988,70 @@ describe('useBreathingTimer', () => {
   });
 
   describe('Advanced Modes', () => {
-    it('should handle mixed mode: Tolerance Exhale -> Timed Inhale (15s)', () => {
-      config.extendedHoldEnabled = true;
-      config.extendedHoldType = 'EXHALE';
-      config.extendedHoldMode = 'TOLERANCE';
-      config.secondExtendedHoldEnabled = true;
-      config.secondExtendedHoldType = 'INHALE';
-      config.secondExtendedHoldMode = 'TIMED';
-      config.secondExtendedHoldDuration = 15;
-      config.repetitions = 1;
-      // Reset hold times for simpler math
-      config.inhaleHoldTime = 0;
-      config.exhaleHoldTime = 0;
-
-      const timer = useBreathingTimer(config);
+    it('follows a tolerance exhale with a recovery breath and a 15s inhale hold', () => {
+      const onExtendedHoldEnd = vi.fn();
+      const timer = makeTimer(
+        {
+          ...oneBreath(2, 2),
+          extendedHoldEnabled: true,
+          extendedHoldMode: 'TOLERANCE',
+          extendedHoldType: 'EXHALE',
+          secondExtendedHoldEnabled: true,
+          secondExtendedHoldType: 'INHALE',
+          secondExtendedHoldMode: 'TIMED',
+          secondExtendedHoldDuration: 15,
+        },
+        { onExtendedHoldEnd }
+      );
       timer.start();
-
-      // 1. Complete the cycle: Inhale(2) -> Exhale(2) = 4s total + buffer for transition
-      // With 100ms tick rate, need extra time for setTimeout(0) to execute
       vi.advanceTimersByTime(4200);
-
-      // 2. Should be in EXTENDED_EXHALE_HOLD (Tolerance)
       expect(timer.phase.value).toBe('EXTENDED_EXHALE_HOLD');
-      // In tolerance mode, currentTime should be counting up from 0
-      expect(timer.currentTime.value).toBeGreaterThanOrEqual(0);
-
-      // 3. End the extended hold manually
+      expect(timer.currentTime.value).toBe(0.2);
       timer.endExtendedHold();
-
-      // 4. Should transition to INHALE (Recovery Breath)
       expect(timer.phase.value).toBe('INHALE');
-      expect(timer.isRecoveryBreath.value).toBe(true);
+      expect(timer.state.value.isRecoveryBreath).toBe(true);
+      vi.advanceTimersByTime(2000);
+      expect(timer.phase.value).toBe('EXTENDED_INHALE_HOLD');
+      expect(timer.currentTime.value).toBe(15);
+      vi.advanceTimersByTime(15000);
+      expect(timer.phase.value).toBe('SET_COMPLETE');
+      expect(onExtendedHoldEnd.mock.calls.map(([duration, type]) => [duration, type])).toEqual([
+        [0.2, 'EXHALE'],
+        [15, 'INHALE'],
+      ]);
     });
 
     it('recovery breath flag causes startExtendedHold when INHALE transitions', () => {
       const recConfig: BreathingConfig = {
-        ...DEFAULT_BREATHING_CONFIG,
-        inhaleTime: 1,
-        exhaleTime: 2,
-        inhaleHoldTime: 0,
-        exhaleHoldTime: 0,
-        repetitions: 1,
+        ...oneBreath(1, 2),
         extendedHoldEnabled: true,
         extendedHoldType: 'INHALE',
       };
 
-      const timer = useBreathingTimer(recConfig);
+      const timer = makeTimer(recConfig);
 
-      // Start -> INHALE
       timer.start();
       expect(timer.phase.value).toBe('INHALE');
 
       timer.skipPhase();
       timer.skipPhase();
       expect(timer.phase.value).toBe('INHALE');
-      expect(timer.isRecoveryBreath.value).toBe(true);
+      expect(timer.state.value.isRecoveryBreath).toBe(true);
       timer.skipPhase();
       expect(timer.phase.value).toBe('EXTENDED_INHALE_HOLD');
-      expect(timer.isRecoveryBreath.value).toBe(false);
+      expect(timer.state.value.isRecoveryBreath).toBe(false);
     });
 
     it('skipPhase ends tolerance extended hold', () => {
       const baseConfig: BreathingConfig = {
-        name: 'Test',
-        inhaleTime: 1,
-        inhaleHoldTime: 0,
-        exhaleTime: 1,
-        exhaleHoldTime: 0,
-        repetitions: 1,
+        ...oneBreath(),
         extendedHoldEnabled: true,
         extendedHoldMode: 'TOLERANCE',
         extendedHoldType: 'EXHALE',
-        extendedHoldDuration: 10,
-        secondExtendedHoldEnabled: false,
-        secondExtendedHoldMode: 'TIMED',
-        secondExtendedHoldType: 'INHALE',
-        secondExtendedHoldDuration: 15,
-        targetSets: 0,
-        restBetweenSetsSeconds: 0,
         soundEnabled: false,
-        soundTheme: 'wood',
-        ttsEnabled: false,
       };
       const onExtendedHoldEnd = vi.fn();
-      const timer = useBreathingTimer(baseConfig, { onExtendedHoldEnd });
+      const timer = makeTimer(baseConfig, { onExtendedHoldEnd });
 
       timer.start();
       timer.skipPhase();
@@ -978,21 +1064,15 @@ describe('useBreathingTimer', () => {
 
     it('pauses and resumes tolerance extended hold without time jump', () => {
       const baseConfig: BreathingConfig = {
-        ...DEFAULT_BREATHING_CONFIG,
-        inhaleTime: 1,
-        exhaleTime: 1,
-        inhaleHoldTime: 0,
-        exhaleHoldTime: 0,
-        repetitions: 1,
+        ...oneBreath(),
         extendedHoldEnabled: true,
         extendedHoldMode: 'TOLERANCE',
         extendedHoldType: 'EXHALE',
       };
 
-      const timer = useBreathingTimer(baseConfig);
+      const timer = makeTimer(baseConfig);
       timer.start();
 
-      // Advance to extended exhale hold
       vi.advanceTimersByTime(2500);
       expect(timer.phase.value).toBe('EXTENDED_EXHALE_HOLD');
 
@@ -1005,8 +1085,7 @@ describe('useBreathingTimer', () => {
       timer.resume();
       vi.advanceTimersByTime(1000);
 
-      expect(timer.extendedHoldElapsed.value).toBeGreaterThan(elapsedBeforePause);
-      expect(timer.extendedHoldElapsed.value).toBeLessThan(elapsedBeforePause + 2.5);
+      expect(timer.extendedHoldElapsed.value).toBe(elapsedBeforePause + 1);
     });
 
     it('increments extendedHoldElapsed for second (non-first) tolerance mode', () => {
@@ -1017,28 +1096,22 @@ describe('useBreathingTimer', () => {
       config.secondExtendedHoldEnabled = true;
       config.secondExtendedHoldType = 'EXHALE';
       config.secondExtendedHoldMode = 'TOLERANCE';
-      config.inhaleTime = 2;
-      config.exhaleTime = 2;
       config.inhaleHoldTime = 0;
       config.exhaleHoldTime = 0;
       config.repetitions = 1;
 
-      const timer = useBreathingTimer(config);
+      const timer = makeTimer(config);
       timer.start();
 
-      // Complete first cycle and first extended hold (TIMED, 3s)
-      // Inhale(2s) + Exhale(2s) + Extended hold(3s) = 7s + extra buffer for transitions
+      // Inhale (2s) + exhale (2s) + timed hold (3s) leaves 0.4s in the second hold.
       vi.advanceTimersByTime(7400);
 
-      // Should now be in second extended hold (TOLERANCE mode)
       expect(timer.phase.value).toBe('EXTENDED_EXHALE_HOLD');
       expect(timer.isFirstExtendedHold.value).toBe(false);
 
-      // Let some time pass in tolerance mode
+      expect(timer.extendedHoldElapsed.value).toBe(0.4);
       vi.advanceTimersByTime(500);
-
-      // ExtendedHoldElapsed should have incremented
-      expect(timer.extendedHoldElapsed.value).toBeGreaterThan(0);
+      expect(timer.extendedHoldElapsed.value).toBe(0.9);
     });
 
     it('starts second EXHALE extended hold (else branch) when first was EXHALE', () => {
@@ -1051,19 +1124,16 @@ describe('useBreathingTimer', () => {
       config.secondExtendedHoldMode = 'TIMED';
       config.secondExtendedHoldDuration = 5;
       config.inhaleTime = 4;
-      config.exhaleTime = 2;
       config.inhaleHoldTime = 0;
       config.exhaleHoldTime = 0;
       config.repetitions = 1;
 
-      const timer = useBreathingTimer(config);
+      const timer = makeTimer(config);
       timer.start();
 
-      // Advance to extended exhale hold (inhale 4s + exhale 2s + small buffer)
       vi.advanceTimersByTime(6500);
       expect(timer.phase.value).toBe('EXTENDED_EXHALE_HOLD');
 
-      // End the first extended exhale hold
       timer.endExtendedHold();
       expect(timer.isFirstExtendedHold.value).toBe(false);
       expect(timer.phase.value).toBe('EXTENDED_EXHALE_HOLD');
@@ -1072,9 +1142,26 @@ describe('useBreathingTimer', () => {
   });
 
   describe('Sound Handling', () => {
+    it.each(['IDLE', 'SESSION_COMPLETE'] as const)('plays no extra cue on entering %s', (phase) => {
+      const cue = vi.spyOn(soundService, 'playPhaseCue').mockImplementation(() => {});
+      const timer = makeTimer({ ...oneBreath(), targetSets: 1, soundEnabled: true });
+      timer.start();
+      expect(cue).toHaveBeenCalledOnce();
+      if (phase === 'IDLE') {
+        timer.stop();
+      } else {
+        vi.advanceTimersByTime(1000);
+        expect(timer.phase.value).toBe('EXHALE');
+        expect(cue).toHaveBeenCalledTimes(2);
+        vi.advanceTimersByTime(1000);
+      }
+      expect(timer.phase.value).toBe(phase);
+      expect(cue).toHaveBeenCalledTimes(phase === 'IDLE' ? 1 : 2);
+    });
+
     it('plays clicks at the countdown boundaries shown on screen', () => {
       const click = vi.spyOn(soundService, 'playClick').mockImplementation(() => {});
-      const timer = useBreathingTimer({ ...config, inhaleTime: 3 });
+      const timer = makeTimer({ ...config, inhaleTime: 3 });
       timer.start();
       vi.advanceTimersByTime(900);
       expect(timer.displayTime.value).toBe('3');
@@ -1095,7 +1182,7 @@ describe('useBreathingTimer', () => {
       const cue = vi.spyOn(soundService, 'playPhaseCue').mockImplementation(() => {});
       const phaseTimes: number[] = [];
       const start = performance.now();
-      const timer = useBreathingTimer(
+      const timer = makeTimer(
         { ...config, inhaleTime: 2.5, inhaleHoldTime: 0 },
         { onPhaseChange: () => phaseTimes.push(performance.now() - start) }
       );
@@ -1112,32 +1199,12 @@ describe('useBreathingTimer', () => {
   });
 
   describe('Computed Properties & Edge Cases', () => {
-    it('progress returns 0 when totalPhaseTime is 0 and computed value otherwise', () => {
-      const lineConfig = {
-        ...DEFAULT_BREATHING_CONFIG,
-        inhaleTime: 4,
-        exhaleTime: 2,
-        inhaleHoldTime: 0,
-        exhaleHoldTime: 0,
-        repetitions: 1,
-      };
-
-      const timer = useBreathingTimer(lineConfig);
-      expect(timer.progress.value).toBe(0);
-      timer.start();
-      vi.advanceTimersByTime(2000);
-      expect(timer.progress.value).toBe(0.5);
-    });
-
     it('breathingScale returns expected values for EXHALE_HOLD, SESSION_COMPLETE, and IDLE', () => {
-      config.inhaleTime = 2;
-      config.exhaleTime = 2;
       config.inhaleHoldTime = 0;
-      config.exhaleHoldTime = 0;
       config.repetitions = 1;
       config.targetSets = 1;
 
-      const timer = useBreathingTimer(config);
+      const timer = makeTimer(config);
 
       config.exhaleHoldTime = 2;
       timer.start();
@@ -1153,48 +1220,17 @@ describe('useBreathingTimer', () => {
       expect(timer.breathingScale.value).toBeCloseTo(0.8, 3);
     });
 
-    it('breathingScale computes for EXHALE branch', () => {
-      const exhaleConfig = {
-        ...DEFAULT_BREATHING_CONFIG,
-        inhaleTime: 4,
-        exhaleTime: 2,
-        inhaleHoldTime: 0,
-        exhaleHoldTime: 0,
-        repetitions: 1,
-      };
-
-      const timer = useBreathingTimer(exhaleConfig);
-      timer.start();
-      timer.skipPhase();
-      vi.advanceTimersByTime(1000);
-      expect(timer.phase.value).toBe('EXHALE');
-      expect(timer.breathingScale.value).toBeCloseTo(0.8, 6);
-    });
-
-    it('endExtendedHold invokes onExtendedHoldEnd with elapsed duration', async () => {
+    it('endExtendedHold includes elapsed time since the last tick', () => {
       const onExtendedHoldEnd = vi.fn();
       const baseConfig: BreathingConfig = {
-        name: 'Test',
-        inhaleTime: 1,
-        inhaleHoldTime: 0,
-        exhaleTime: 1,
-        exhaleHoldTime: 0,
-        repetitions: 1,
+        ...oneBreath(),
         extendedHoldEnabled: true,
         extendedHoldMode: 'TOLERANCE',
         extendedHoldType: 'EXHALE',
-        extendedHoldDuration: 10,
         secondExtendedHoldEnabled: true,
-        secondExtendedHoldMode: 'TIMED',
-        secondExtendedHoldType: 'INHALE',
-        secondExtendedHoldDuration: 15,
-        targetSets: 0,
-        restBetweenSetsSeconds: 0,
         soundEnabled: false,
-        soundTheme: 'wood',
-        ttsEnabled: false,
       };
-      const timer = useBreathingTimer(baseConfig, { onExtendedHoldEnd });
+      const timer = makeTimer(baseConfig, { onExtendedHoldEnd });
 
       timer.start();
       timer.skipPhase();
@@ -1210,91 +1246,11 @@ describe('useBreathingTimer', () => {
       expect(calledWith).toBeCloseTo(5.25, 6);
     });
 
-    it('endExtendedHold is a no-op when not in extended hold', () => {
-      const noExtConfig = {
-        ...DEFAULT_BREATHING_CONFIG,
-        inhaleTime: 2,
-        exhaleTime: 2,
-        inhaleHoldTime: 0,
-        exhaleHoldTime: 0,
-        repetitions: 1,
-        extendedHoldEnabled: false,
-        targetSets: 0,
-        restBetweenSetsSeconds: 0,
-        soundEnabled: false,
-      };
-
-      const timer = useBreathingTimer(noExtConfig);
-      timer.start();
-
-      // Currently in INHALE; calling endExtendedHold should not throw and should not change phase
-      const before = timer.phase.value;
-      timer.endExtendedHold();
-      expect(timer.phase.value).toBe(before);
-    });
-
-    it('endExtendedHold returns early when not in extended hold', () => {
-      const onExtendedEnd = vi.fn();
-      const extConfig = {
-        ...DEFAULT_BREATHING_CONFIG,
-        inhaleTime: 3,
-        exhaleTime: 2,
-        inhaleHoldTime: 0,
-        exhaleHoldTime: 0,
-        repetitions: 1,
-      };
-
-      const timer = useBreathingTimer(extConfig, { onExtendedHoldEnd: onExtendedEnd });
-
-      timer.start();
-      // We're in INHALE; calling endExtendedHold should be ignored
-      timer.endExtendedHold();
-      expect(onExtendedEnd).not.toHaveBeenCalled();
-      expect(timer.phase.value).toBe('INHALE');
-    });
-
-    it('nextSet increments set and moves to INHALE when in SET_COMPLETE', () => {
-      const nextSetConfig = {
-        ...DEFAULT_BREATHING_CONFIG,
-        inhaleTime: 2,
-        exhaleTime: 2,
-        inhaleHoldTime: 0,
-        exhaleHoldTime: 0,
-        repetitions: 1,
-        extendedHoldEnabled: false,
-        targetSets: 0,
-        restBetweenSetsSeconds: 0,
-        soundEnabled: false,
-      };
-
-      const timer = useBreathingTimer(nextSetConfig);
-
-      timer.start();
-      vi.advanceTimersByTime(4000);
-      expect(timer.phase.value).toBe('SET_COMPLETE');
-
-      timer.nextSet();
-
-      expect(timer.currentSet.value).toBe(2);
-      expect(timer.currentRepetition.value).toBe(1);
-      expect(timer.phase.value).toBe('INHALE');
-    });
-
     it('nextSet does nothing when not on SET_COMPLETE', () => {
-      const testConfig = {
-        ...DEFAULT_BREATHING_CONFIG,
-        inhaleTime: 3,
-        exhaleTime: 2,
-        inhaleHoldTime: 0,
-        exhaleHoldTime: 0,
-        repetitions: 1,
-      };
-
-      const timer = useBreathingTimer(testConfig);
+      const timer = makeTimer(oneBreath(3, 2));
       timer.start();
       expect(timer.currentSet.value).toBe(1);
 
-      // nextSet should not advance when not in SET_COMPLETE
       timer.nextSet();
       expect(timer.currentSet.value).toBe(1);
     });
@@ -1309,257 +1265,74 @@ describe('useBreathingTimer', () => {
         repetitions: 1,
       };
 
-      const timer = useBreathingTimer(pauseConfig);
+      const timer = makeTimer(pauseConfig);
       timer.start();
       timer.pause();
       expect(timer.phase.value).toBe('PAUSED');
 
-      // calling skipPhase while paused should not change the phase
       timer.skipPhase();
       expect(timer.phase.value).toBe('PAUSED');
     });
 
     it('skipPhase advances phase immediately from INHALE to EXHALE (no inhale hold)', () => {
-      const skipConfig = {
-        ...DEFAULT_BREATHING_CONFIG,
-        inhaleTime: 2,
-        exhaleTime: 2,
-        inhaleHoldTime: 0,
-        exhaleHoldTime: 0,
-        repetitions: 1,
-        extendedHoldEnabled: false,
-        targetSets: 0,
-        restBetweenSetsSeconds: 0,
-        soundEnabled: false,
-      };
-
-      const timer = useBreathingTimer(skipConfig);
+      const skipConfig = { ...oneBreath(2, 2), soundEnabled: false };
+      const timer = makeTimer(skipConfig);
       timer.start();
 
       expect(timer.phase.value).toBe('INHALE');
 
-      // Skip the current phase
       timer.skipPhase();
 
       expect(timer.phase.value).toBe('EXHALE');
       expect(timer.currentTime.value).toBe(skipConfig.exhaleTime);
     });
 
-    it('skipPhase during INHALE triggers transition to EXHALE', () => {
-      const baseConfig: BreathingConfig = {
-        name: 'Test',
-        inhaleTime: 1,
-        inhaleHoldTime: 0,
-        exhaleTime: 1,
-        exhaleHoldTime: 0,
-        repetitions: 1,
-        extendedHoldEnabled: true,
-        extendedHoldMode: 'TOLERANCE',
-        extendedHoldType: 'EXHALE',
-        extendedHoldDuration: 10,
-        secondExtendedHoldEnabled: true,
-        secondExtendedHoldMode: 'TIMED',
-        secondExtendedHoldType: 'INHALE',
-        secondExtendedHoldDuration: 15,
-        targetSets: 0,
-        restBetweenSetsSeconds: 0,
-        soundEnabled: false,
-        soundTheme: 'wood',
-        ttsEnabled: false,
-      };
-
-      const timer = useBreathingTimer(baseConfig);
-      timer.start();
-      vi.advanceTimersByTime(950);
-
-      timer.skipPhase();
-      vi.advanceTimersByTime(16);
-
-      // after skipPhase the tick() should transition from INHALE to EXHALE (no inhaleHold configured)
-      expect(timer.state.value.phase).toBe('EXHALE');
+    it('removes the visibility handler and stops ticking on component unmount', () => {
+      const onPhaseChange = vi.fn();
+      const add = vi.spyOn(document, 'addEventListener');
+      const remove = vi.spyOn(document, 'removeEventListener');
+      const wrapper = mount(
+        defineComponent({
+          setup() {
+            const timer = useBreathingTimer(oneBreath(4, 2), { onPhaseChange });
+            return { start: timer.start };
+          },
+          template: '<div />',
+        })
+      );
+      const before = vi.getTimerCount();
+      wrapper.vm.start();
+      const listener = add.mock.calls.find(([type]) => type === 'visibilitychange')?.[1];
+      expect(listener).toBeTypeOf('function');
+      expect(vi.getTimerCount()).toBe(before + 1);
+      wrapper.unmount();
+      expect(remove).toHaveBeenCalledWith('visibilitychange', listener);
+      expect(vi.getTimerCount()).toBe(before);
+      vi.advanceTimersByTime(5000);
+      expect(onPhaseChange).toHaveBeenCalledExactlyOnceWith('INHALE', expect.any(Object));
     });
 
-    it('creates timer outside component without lifecycle registration errors', () => {
-      const testConfig = {
-        ...DEFAULT_BREATHING_CONFIG,
-        inhaleTime: 2,
-        exhaleTime: 2,
-        inhaleHoldTime: 0,
-        exhaleHoldTime: 0,
-        repetitions: 1,
-      };
-
-      // Just creating and stopping should not throw
-      const timer = useBreathingTimer(testConfig);
-      expect(() => timer.start()).not.toThrow();
-      vi.advanceTimersByTime(100);
-      expect(() => timer.stop()).not.toThrow();
-    });
-
-    it('registers onUnmounted when used inside a component and clears interval on unmount', async () => {
-      const umConfig = {
-        ...DEFAULT_BREATHING_CONFIG,
-        inhaleTime: 4,
-        exhaleTime: 2,
-        inhaleHoldTime: 0,
-        exhaleHoldTime: 0,
-        repetitions: 1,
-      };
-
-      const timerComp = {
-        template: '<div />',
-        setup() {
-          const t = useBreathingTimer(umConfig);
-          t.start();
-          return {};
-        },
-      };
-
-      const clearSpy = vi.spyOn(globalThis, 'clearInterval');
-      const wrapper = mount(timerComp);
-
-      // allow interval to be created
-      vi.advanceTimersByTime(200);
-
-      await wrapper.unmount();
-
-      expect(clearSpy).toHaveBeenCalled();
-    });
-
-    it('plays click when crossing integer second boundary', () => {
-      const spy = vi.spyOn(soundService, 'playClick').mockImplementation(() => {});
-
-      const clickConfig = {
-        ...DEFAULT_BREATHING_CONFIG,
-        inhaleTime: 3,
-        exhaleTime: 2,
-        inhaleHoldTime: 0,
-        exhaleHoldTime: 0,
-        repetitions: 1,
-        soundEnabled: true,
-      };
-
-      const timer = useBreathingTimer(clickConfig);
-      timer.start();
-
-      // The first click accompanies the displayed countdown changing from 3 to 2.
-      vi.advanceTimersByTime(1000);
-      expect(spy).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  describe('Edge Cases - Early Returns', () => {
     it('should not start if already running', () => {
       const onPhaseChangeMock = vi.fn();
-      const timer2 = useBreathingTimer(config, { onPhaseChange: onPhaseChangeMock });
-
-      timer2.start();
-      const callCount = onPhaseChangeMock.mock.calls.length;
-
-      // Try to start again
-      timer2.start();
-
-      // onPhaseChange should not be called again
-      expect(onPhaseChangeMock.mock.calls.length).toBe(callCount);
-      expect(timer2.isRunning.value).toBe(true);
-    });
-
-    it('should not pause if not running', () => {
-      const timer = useBreathingTimer(config);
-
-      // Pause without starting
-      timer.pause();
-
-      expect(timer.isPaused.value).toBe(false);
-      expect(timer.phase.value).toBe('IDLE');
-    });
-
-    it('should not pause if already paused', () => {
-      const timer = useBreathingTimer(config);
+      const timer = makeTimer(config, { onPhaseChange: onPhaseChangeMock });
 
       timer.start();
-      timer.pause();
-      expect(timer.isPaused.value).toBe(true);
-
-      const currentPhase = timer.phase.value;
-
-      // Try to pause again
-      timer.pause();
-
-      // Should stay paused
-      expect(timer.isPaused.value).toBe(true);
-      expect(timer.phase.value).toBe(currentPhase);
-    });
-
-    it('should not resume if not paused', () => {
-      const timer = useBreathingTimer(config);
-
       timer.start();
 
-      const phase = timer.phase.value;
-      const time = timer.currentTime.value;
-
-      // Try to resume without pausing
-      timer.resume();
-
-      expect(timer.phase.value).toBe(phase);
-      expect(timer.currentTime.value).toBe(time);
-      expect(timer.isPaused.value).toBe(false);
+      expect(onPhaseChangeMock).toHaveBeenCalledOnce();
+      expect(timer.isRunning.value).toBe(true);
     });
 
-    it('should handle resume with missing pausedPhase', () => {
-      const timer = useBreathingTimer(config);
-
+    it('clears the paused phase on stop and ignores later resume attempts', () => {
+      const timer = makeTimer(config);
       timer.start();
       timer.pause();
-      timer.resume();
-
-      // Reset by stopping
+      expect(timer.pausedPhase.value).toBe('INHALE');
       timer.stop();
-
-      // pausedPhase should be null now
-      // Try to resume without pausing - should have no effect
+      expect(timer.pausedPhase.value).toBeNull();
       timer.resume();
-
       expect(timer.phase.value).toBe('IDLE');
       expect(timer.isRunning.value).toBe(false);
-    });
-
-    it('should not play sound when transitioning to IDLE phase', () => {
-      const playSoundMock = vi.fn();
-      vi.doMock('../../src/services/soundService', () => ({
-        soundService: {
-          playPhaseChange: playSoundMock,
-          playClick: vi.fn(),
-          setEnabled: vi.fn(),
-        },
-      }));
-
-      const soundConfig = { ...config, soundEnabled: true };
-      const timer = useBreathingTimer(soundConfig);
-
-      // Start will transition to INHALE, sound should play
-      timer.start();
-
-      // Stop will transition to IDLE, sound should NOT play
-      timer.stop();
-
-      // We can't directly verify this from outside, but we can verify the state
-      expect(timer.phase.value).toBe('IDLE');
-    });
-
-    it('should not play sound when transitioning to SESSION_COMPLETE', () => {
-      const soundConfig = { ...config, soundEnabled: true, repetitions: 1 };
-      const timer = useBreathingTimer(soundConfig);
-
-      timer.start();
-      // Exhale phase
-      expect(timer.phase.value).toBe('INHALE');
-
-      // After many advances, should reach SESSION_COMPLETE where sound doesn't play
-      // This is hard to test directly, but we verify the state is reached
-      timer.stop(); // Reset to IDLE to test
-      expect(timer.phase.value).toBe('IDLE');
     });
   });
 });

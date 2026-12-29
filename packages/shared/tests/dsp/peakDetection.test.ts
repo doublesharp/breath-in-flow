@@ -1,88 +1,40 @@
 import { describe, it, expect } from 'vitest';
 import { detectPeaks, StreamingPeakDetector } from '../../src/dsp/peakDetection.js';
+import { createRng, randomInt, signedNoise } from '../random.js';
+import { generateSine } from './signals.js';
 
-/**
- * Generate a sine wave signal.
- */
-function generateSine(
-  frequencyHz: number,
-  sampleRateHz: number,
-  numSamples: number,
-  amplitude = 1,
-  offset = 0
-): number[] {
-  return Array.from({ length: numSamples }, (_, n) => {
-    return offset + amplitude * Math.sin((2 * Math.PI * frequencyHz * n) / sampleRateHz);
-  });
-}
-
-/**
- * Add random noise to a signal (using a seeded PRNG for reproducibility).
- */
 function addNoise(signal: number[], amplitude: number, seed = 42): number[] {
-  // Simple LCG PRNG
-  let s = seed;
-  const rand = () => {
-    s = (s * 1664525 + 1013904223) & 0xffffffff;
-    return ((s >>> 0) / 0xffffffff) * 2 - 1;
-  };
-  return signal.map((val) => val + amplitude * rand());
+  const noise = signedNoise(seed);
+  return signal.map((val) => val + amplitude * noise());
 }
 
-function createRng(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 0x100000000;
-  };
+function tallAndShallowPeaks(length: number, bumpIndex: number): number[] {
+  const signal = new Array<number>(length).fill(0);
+  signal.splice(8, 5, 3, 7, 10, 7, 3);
+  signal.splice(bumpIndex - 2, 5, 0.4, 0.8, 1, 0.8, 0.4);
+  return signal;
 }
 
-function randomInt(rng: () => number, min: number, max: number): number {
-  return Math.floor(rng() * (max - min + 1)) + min;
+function streamPeaks(detector: StreamingPeakDetector, signal: number[], interval = 1) {
+  return signal
+    .map((value, i) => detector.addSample(value, i * interval))
+    .filter((peak) => peak !== null);
 }
+
+const sineOptions = { minPeakDistance: 50, thresholdFactor: 0.3, adaptiveWindow: 30 };
+const crests = [25, 125, 225, 325, 425];
+const nearbyImpulses = [0, 4, 0, 2, 0, 3, 0, 6, 0];
+const distanceOptions = { minPeakDistance: 4, thresholdFactor: 0, adaptiveWindow: 2 };
 
 describe('detectPeaks (batch)', () => {
-  it('detects peaks in a simple sine wave', () => {
-    // 1 Hz sine at 100 Hz sample rate → 100 samples per period
-    const signal = generateSine(1, 100, 500, 1, 0);
-    const peaks = detectPeaks(signal, {
-      minPeakDistance: 50,
-      thresholdFactor: 0.3,
-      adaptiveWindow: 30,
-    });
-
-    // Expect approximately 4-5 peaks in 500 samples (5 periods)
-    expect(peaks.length).toBeGreaterThanOrEqual(3);
-    expect(peaks.length).toBeLessThanOrEqual(6);
-  });
-
-  it('peaks occur at approximately correct positions in sine wave', () => {
-    // 1 Hz sine at 100 Hz sample rate, peaks at samples ~25, 125, 225, 325, 425
-    const signal = generateSine(1, 100, 500, 1, 0);
-    const peaks = detectPeaks(signal, {
-      minPeakDistance: 50,
-      thresholdFactor: 0.3,
-      adaptiveWindow: 30,
-    });
-
+  it('reports each sine crest at its sample index', () => {
+    const signal = generateSine(1, 100, 500);
     // For sine starting at 0, every peak is at a quarter-period offset.
-    expect(peaks.map((peak) => peak.index)).toEqual([25, 125, 225, 325, 425]);
+    expect(detectPeaks(signal, sineOptions).map((peak) => peak.index)).toEqual(crests);
   });
 
-  it('enforces minimum peak distance', () => {
-    // High frequency sine — without min distance, would detect many peaks
-    const signal = generateSine(10, 1000, 500, 1, 0);
-    const minDist = 50; // Enforce 50 sample minimum
-    const peaks = detectPeaks(signal, {
-      minPeakDistance: minDist,
-      thresholdFactor: 0.3,
-    });
-
-    expect(peaks).toHaveLength(5);
-    for (let i = 1; i < peaks.length; i++) {
-      const distance = peaks[i].index - peaks[i - 1].index;
-      expect(distance).toBeGreaterThanOrEqual(minDist);
-    }
+  it('enforces minimum peak distance including equality at the boundary', () => {
+    expect(detectPeaks(nearbyImpulses, distanceOptions).map((peak) => peak.index)).toEqual([1, 5]);
   });
 
   it('returns no peaks for a flat (constant) signal', () => {
@@ -99,11 +51,11 @@ describe('detectPeaks (batch)', () => {
       minPeakDistance: 60,
       thresholdFactor: 0.4,
       adaptiveWindow: 40,
+      minProminence: 0.15,
     });
-
-    // Should detect roughly the right number of peaks (3-4 in 400 samples)
-    expect(peaks.length).toBeGreaterThanOrEqual(2);
-    expect(peaks.length).toBeLessThanOrEqual(6);
+    expect(peaks).toEqual(
+      [24, 124, 227, 326].map((index) => ({ index, amplitude: noisySine[index] }))
+    );
   });
 
   it('returns empty array for signal with fewer than 3 samples', () => {
@@ -179,62 +131,58 @@ describe('detectPeaks (batch) — prominence filter', () => {
   });
 
   it('rejects low-prominence peaks when minProminence is set', () => {
-    // Construct a signal with one tall peak and one shallow bump
-    // Tall peak at index 10: rises to 10 above a baseline of 0
-    // Shallow bump at index 30: rises to 1 above a baseline of 0
-    // Signal range ~ 10, so minProminence=0.3 → threshold = 3
-    const signal: number[] = new Array(50).fill(0);
-    // Tall peak
-    signal[8] = 3;
-    signal[9] = 7;
-    signal[10] = 10;
-    signal[11] = 7;
-    signal[12] = 3;
-    // Shallow bump (prominence ~1, below 30% of range=10 → rejected)
-    signal[28] = 0.4;
-    signal[29] = 0.8;
-    signal[30] = 1.0;
-    signal[31] = 0.8;
-    signal[32] = 0.4;
-
-    const peaksWithProminence = detectPeaks(signal, {
-      minPeakDistance: 5,
-      thresholdFactor: 0.1,
-      adaptiveWindow: 5,
-      minProminence: 0.3,
-    });
-
-    const peaksWithoutProminence = detectPeaks(signal, {
-      minPeakDistance: 5,
-      thresholdFactor: 0.1,
-      adaptiveWindow: 5,
-    });
+    const signal = tallAndShallowPeaks(50, 30);
+    const options = { minPeakDistance: 5, thresholdFactor: 0.1, adaptiveWindow: 5 };
+    const peaksWithProminence = detectPeaks(signal, { ...options, minProminence: 0.3 });
+    const peaksWithoutProminence = detectPeaks(signal, options);
 
     expect(peaksWithoutProminence.map((peak) => peak.index)).toEqual([10, 30]);
     expect(peaksWithProminence).toEqual([{ index: 10, amplitude: 10 }]);
   });
 
   it('accepts all peaks when minProminence is 0 (disabled)', () => {
-    const signal = generateSine(1, 100, 500, 1, 0);
-    const peaks = detectPeaks(signal, {
-      minPeakDistance: 50,
-      thresholdFactor: 0.3,
-      adaptiveWindow: 30,
-      minProminence: 0,
-    });
-
-    // Should behave identically to no prominence setting
-    const peaksDefault = detectPeaks(signal, {
-      minPeakDistance: 50,
-      thresholdFactor: 0.3,
-      adaptiveWindow: 30,
-    });
-
-    expect(peaks.length).toBe(peaksDefault.length);
+    const signal = generateSine(1, 100, 500);
+    expect(detectPeaks(signal, { ...sineOptions, minProminence: 0 })).toEqual(
+      detectPeaks(signal, sineOptions)
+    );
   });
 });
 
 describe('StreamingPeakDetector', () => {
+  it.each([NaN, Infinity, -Infinity])(
+    'breaks continuity at %s without renumbering samples',
+    (invalid) => {
+      const detector = new StreamingPeakDetector({ minPeakDistance: 10 });
+      const peaks = [0, 1, 0, 2, invalid, 0, 3, 0]
+        .map((v, i) => detector.addSample(v, i))
+        .filter(Boolean);
+      expect(peaks).toEqual([
+        { index: 1, amplitude: 1, timestamp: 1 },
+        { index: 6, amplitude: 3, timestamp: 6 },
+      ]);
+      detector.reset();
+      expect([0, 1, invalid, 0].map((v) => detector.addSample(v)).filter(Boolean)).toEqual([]);
+      detector.reset();
+      expect([0, invalid, 0].map((v) => detector.addSample(v)).filter(Boolean)).toEqual([]);
+    }
+  );
+
+  it.each([2.5, NaN, 0, -1, Infinity])(
+    'rejects unsupported adaptive window %s in both modes',
+    (adaptiveWindow) => {
+      const options = { minPeakDistance: 1, adaptiveWindow };
+      expect(() => new StreamingPeakDetector(options)).toThrow(RangeError);
+      expect(() => detectPeaks([0, 1, 0], options)).toThrow(RangeError);
+    }
+  );
+
+  it('drops invalid timestamps and retains the global index after a gap', () => {
+    const detector = new StreamingPeakDetector({ minPeakDistance: 1 });
+    expect(
+      [0, 1, 0, 1, 0].map((v, i) => detector.addSample(v, i === 1 ? NaN : i)).filter(Boolean)
+    ).toEqual([{ index: 3, amplitude: 1, timestamp: 3 }]);
+  });
+
   it('recovers after an old amplitude spike leaves the adaptive window', () => {
     const detector = new StreamingPeakDetector({
       minPeakDistance: 20,
@@ -245,9 +193,7 @@ describe('StreamingPeakDetector', () => {
     const signal = Array.from({ length: 1000 }, (_, i) =>
       i === 10 ? 100 : i >= 60 && i % 50 === 10 ? 1 : 0
     );
-    const peaks = signal
-      .map((value, i) => detector.addSample(value, i * 10))
-      .filter((peak) => peak !== null);
+    const peaks = streamPeaks(detector, signal, 10);
     expect(peaks).toEqual([
       { index: 10, amplitude: 100, timestamp: 100 },
       ...Array.from({ length: 19 }, (_, i) => ({
@@ -267,79 +213,33 @@ describe('StreamingPeakDetector', () => {
     expect(retained.timestamps.length).toBe(retained.buffer.length);
   });
 
-  it('detects peaks in a sine wave (streaming mode)', () => {
-    const signal = generateSine(1, 100, 500, 1, 0);
-    const detector = new StreamingPeakDetector({
-      minPeakDistance: 50,
-      thresholdFactor: 0.3,
-      adaptiveWindow: 30,
-    });
-
-    const peaks = signal.map((val, idx) => detector.addSample(val, idx)).filter((p) => p !== null);
-
-    expect(peaks.length).toBeGreaterThanOrEqual(3);
-    expect(peaks.length).toBeLessThanOrEqual(6);
+  it('reports the exact crest indices after waiting for the confirming sample', () => {
+    const signal = generateSine(1, 100, 500);
+    const peaks = streamPeaks(new StreamingPeakDetector(sineOptions), signal);
+    expect(peaks.map((peak) => peak.index)).toEqual(crests);
   });
 
   it('enforces minimum peak distance in streaming mode', () => {
-    const signal = generateSine(10, 1000, 500, 1, 0);
-    const minDist = 50;
-    const detector = new StreamingPeakDetector({
-      minPeakDistance: minDist,
-      thresholdFactor: 0.3,
-    });
-
-    const peaks = signal.map((val) => detector.addSample(val)).filter((p) => p !== null);
-
-    for (let i = 1; i < peaks.length; i++) {
-      const distance = peaks[i]!.index - peaks[i - 1]!.index;
-      expect(distance).toBeGreaterThanOrEqual(minDist);
-    }
+    const peaks = streamPeaks(new StreamingPeakDetector(distanceOptions), nearbyImpulses);
+    expect(peaks.map((peak) => peak.index)).toEqual([1, 5]);
   });
 
   it('returns no peaks for a flat signal', () => {
-    const signal = new Array(100).fill(5);
-    const detector = new StreamingPeakDetector({ minPeakDistance: 10 });
-    const peaks = signal.map((val) => detector.addSample(val)).filter((p) => p !== null);
-    expect(peaks).toHaveLength(0);
+    expect(
+      streamPeaks(new StreamingPeakDetector({ minPeakDistance: 10 }), new Array(100).fill(5))
+    ).toEqual([]);
   });
 
-  it('reset clears state so re-processing gives same results', () => {
-    const signal = generateSine(1, 100, 300, 1, 0);
-    const detector = new StreamingPeakDetector({
-      minPeakDistance: 50,
-      thresholdFactor: 0.3,
-      adaptiveWindow: 30,
-    });
-
-    const run1 = signal.map((val, idx) => detector.addSample(val, idx)).filter((p) => p !== null);
-
+  it('preserves ordered timestamps and fully resets indices and amplitudes', () => {
+    const signal = generateSine(1, 100, 300);
+    const detector = new StreamingPeakDetector(sineOptions);
+    const first = streamPeaks(detector, signal, 10);
+    expect(first.map((peak) => peak.index)).toEqual([25, 125, 225]);
+    expect(first.map((peak) => peak.timestamp)).toEqual(
+      [250, 1250, 2250].map((t) => expect.closeTo(t, 8))
+    );
     detector.reset();
-
-    const run2 = signal.map((val, idx) => detector.addSample(val, idx)).filter((p) => p !== null);
-
-    expect(run1.length).toBe(run2.length);
-    run1.forEach((peak, i) => {
-      expect(peak!.index).toBe(run2[i]!.index);
-    });
-  });
-
-  it('preserves timestamps when provided', () => {
-    const signal = generateSine(1, 100, 300, 1, 0);
-    const detector = new StreamingPeakDetector({
-      minPeakDistance: 50,
-      thresholdFactor: 0.3,
-      adaptiveWindow: 30,
-    });
-
-    const peaks = signal
-      .map((val, idx) => detector.addSample(val, idx * 10)) // 10ms per sample
-      .filter((p) => p !== null);
-
-    if (peaks.length > 0) {
-      // Timestamps should be defined and correspond to sample indices
-      expect(peaks[0]!.timestamp).toBeDefined();
-    }
+    expect(streamPeaks(detector, signal, 10)).toEqual(first);
   });
 
   it.each([
@@ -360,12 +260,8 @@ describe('StreamingPeakDetector', () => {
       if (peak) crests.push(peak.timestamp!);
     }
 
-    expect(crests.length).toBeGreaterThanOrEqual(5);
-    // The wave crests at 225 ms and then every 900 ms.
-    for (const crest of crests) {
-      const nearest = 225 + 900 * Math.round((crest - 225) / 900);
-      expect(Math.abs(crest - nearest)).toBeLessThan(1);
-    }
+    expect(crests).toHaveLength(6);
+    crests.forEach((crest, i) => expect(Math.abs(crest - (225 + 900 * i))).toBeLessThan(1));
   });
 
   it('keeps the sample time when timestamps do not advance', () => {
@@ -378,7 +274,7 @@ describe('StreamingPeakDetector', () => {
   it.each([
     ['underflowed rise slope', [0, 1e-300, 0], [0, 1e200, 2e200], 1e200],
     ['underflowed fall slope', [0, 1e-300, 0], [0, 1e-300, 1e200], 1e-300],
-    ['non-finite peak slopes', [0, Infinity, 0], [0, 1, 2], 1],
+    ['overflowing peak slopes', [0, 1, 0], [0, 1e-310, 2e-310], 1e-310],
     ['missing neighbor timestamp', [0, 1, 0], [undefined, 500, 1000], 500],
   ])('falls back to sample timestamp on %s', (_label, values, times, expectedTimestamp) => {
     const detector = new StreamingPeakDetector({ minPeakDistance: 1, adaptiveWindow: 3 });
@@ -389,117 +285,37 @@ describe('StreamingPeakDetector', () => {
     expect(peaks).toEqual([{ index: 1, amplitude: values[1], timestamp: expectedTimestamp }]);
   });
 
-  it('streaming results are consistent with batch results', () => {
-    const signal = generateSine(1, 100, 500, 1, 0);
-    const opts = {
-      minPeakDistance: 60,
-      thresholdFactor: 0.3,
-      adaptiveWindow: 30,
-    };
-
-    const batchPeaks = detectPeaks(signal, opts);
-
-    const detector = new StreamingPeakDetector(opts);
-    const streamPeaks = signal.map((val) => detector.addSample(val)).filter((p) => p !== null);
-
-    // Streaming detects peaks one sample late (needs the next sample to confirm)
-    // so indices may differ by 0-1, but counts should be close
-    const countDiff = Math.abs(batchPeaks.length - streamPeaks.length);
-    expect(countDiff).toBeLessThanOrEqual(2);
+  it('matches batch indices and amplitudes when the threshold window wraps', () => {
+    const signal = generateSine(1, 100, 500);
+    const options = { ...sineOptions, minPeakDistance: 60 };
+    const peaks = streamPeaks(new StreamingPeakDetector(options), signal);
+    expect(peaks.map(({ index, amplitude }) => ({ index, amplitude }))).toEqual(
+      detectPeaks(signal, options)
+    );
   });
 
-  it('prominence filter rejects low-prominence peaks in streaming mode', () => {
-    // Build signal: one tall peak, then one shallow bump, separated enough
-    const signal: number[] = new Array(80).fill(0);
-    // Tall peak at index 10
-    signal[8] = 3;
-    signal[9] = 7;
-    signal[10] = 10;
-    signal[11] = 7;
-    signal[12] = 3;
-    // Shallow bump while the tall peak is still in the adaptive window.
-    signal[48] = 0.4;
-    signal[49] = 0.8;
-    signal[50] = 1.0;
-    signal[51] = 0.8;
-    signal[52] = 0.4;
-
-    const detectorWithProminence = new StreamingPeakDetector({
-      minPeakDistance: 5,
-      thresholdFactor: 0.1,
-      adaptiveWindow: 60,
-      minProminence: 0.3,
-    });
-
-    const detectorWithout = new StreamingPeakDetector({
-      minPeakDistance: 5,
-      thresholdFactor: 0.1,
-      adaptiveWindow: 60,
-    });
-
-    const peaksWithProminence = signal
-      .map((val) => detectorWithProminence.addSample(val))
-      .filter((p) => p !== null);
-
-    const peaksWithout = signal
-      .map((val) => detectorWithout.addSample(val))
-      .filter((p) => p !== null);
-
-    // Prominence filter should reduce or maintain peak count
-    expect(peaksWithProminence.length).toBeLessThanOrEqual(peaksWithout.length);
-
-    // Any remaining peaks should be the tall one
-    for (const p of peaksWithProminence) {
-      expect(p!.amplitude).toBeGreaterThanOrEqual(5);
-    }
+  it('rejects only the shallow bump with streaming prominence enabled', () => {
+    // The tall peak must still be in the adaptive window when the bump arrives.
+    const signal = tallAndShallowPeaks(80, 50);
+    const options = { minPeakDistance: 5, thresholdFactor: 0.1, adaptiveWindow: 60 };
+    const indices = (minProminence: number) =>
+      streamPeaks(new StreamingPeakDetector({ ...options, minProminence }), signal).map(
+        (p) => p.index
+      );
+    expect(indices(0)).toEqual([10, 50]);
+    expect(indices(0.3)).toEqual([10]);
   });
 
-  it('adaptive refractory adjusts based on recent peak intervals', () => {
-    // Generate a 1 Hz sine (100 samples/period) — peaks ~100 samples apart
-    const signal = generateSine(1, 100, 600, 1, 0);
-
-    const detectorAdaptive = new StreamingPeakDetector({
-      minPeakDistance: 20, // absolute floor: 20 samples
-      thresholdFactor: 0.3,
-      adaptiveWindow: 30,
-      adaptiveRefractory: true,
-    });
-
-    const peaksAdaptive = signal
-      .map((val, idx) => detectorAdaptive.addSample(val, idx))
-      .filter((p) => p !== null);
-
-    // Should still detect peaks at approximately 100-sample intervals
-    expect(peaksAdaptive.length).toBeGreaterThanOrEqual(3);
-
-    // Verify no two peaks are closer than the absolute floor
-    for (let i = 1; i < peaksAdaptive.length; i++) {
-      const dist = peaksAdaptive[i]!.index - peaksAdaptive[i - 1]!.index;
-      expect(dist).toBeGreaterThanOrEqual(20);
-    }
-  });
-
-  it('adaptive refractory does not alter behavior when disabled', () => {
-    const signal = generateSine(1, 100, 500, 1, 0);
-    const opts = {
-      minPeakDistance: 50,
-      thresholdFactor: 0.3,
-      adaptiveWindow: 30,
-    };
-
-    const detectorFixed = new StreamingPeakDetector({ ...opts, adaptiveRefractory: false });
-    const detectorAdaptive = new StreamingPeakDetector({ ...opts, adaptiveRefractory: true });
-
-    const peaksFixed = signal
-      .map((val, idx) => detectorFixed.addSample(val, idx))
-      .filter((p) => p !== null);
-
-    const peaksAdaptive = signal
-      .map((val, idx) => detectorAdaptive.addSample(val, idx))
-      .filter((p) => p !== null);
-
-    // Both should find a similar number of peaks (adaptive learns from the signal)
-    expect(Math.abs(peaksFixed.length - peaksAdaptive.length)).toBeLessThanOrEqual(2);
+  it('learns a longer refractory period after two intervals and forgets it on reset', () => {
+    const indices = [10, 110, 210, 240, 310];
+    const signal = Array.from({ length: 320 }, (_, i) => (indices.includes(i) ? 1 : 0));
+    const options = { minPeakDistance: 20, adaptiveWindow: 30 };
+    const fixed = new StreamingPeakDetector(options);
+    const adaptive = new StreamingPeakDetector({ ...options, adaptiveRefractory: true });
+    expect(streamPeaks(fixed, signal).map((p) => p.index)).toEqual(indices);
+    expect(streamPeaks(adaptive, signal).map((p) => p.index)).toEqual([10, 110, 210, 310]);
+    adaptive.reset();
+    expect(streamPeaks(adaptive, signal.slice(200)).map((p) => p.index)).toEqual([10, 40, 110]);
   });
 });
 
@@ -553,12 +369,16 @@ describe('peak detection fuzz invariants', () => {
       const length = randomInt(rng, 180, 520);
       const minPeakDistance = randomInt(rng, 10, 36);
       const signal = Array.from({ length }, () => rng() * 0.1 - 0.05);
+      const clean = new Array<number>(length).fill(0);
+      const injected: number[] = [];
 
       for (
         let index = randomInt(rng, 5, minPeakDistance);
         index < length - 5;
         index += minPeakDistance + randomInt(rng, 4, minPeakDistance)
       ) {
+        injected.push(index);
+        clean[index] = 1;
         signal[index - 1] += 0.75 + rng() * 0.4;
         signal[index] += 2 + rng() * 2;
         signal[index + 1] += 0.75 + rng() * 0.4;
@@ -570,6 +390,12 @@ describe('peak detection fuzz invariants', () => {
         adaptiveWindow: Math.max(8, minPeakDistance),
         minProminence: 0,
       };
+      expect(detectPeaks(signal, { ...opts, minProminence: 0.2 }).map((p) => p.index)).toEqual(
+        injected
+      );
+      expect(streamPeaks(new StreamingPeakDetector(opts), clean).map((p) => p.index)).toEqual(
+        injected
+      );
       const peaks = detectPeaks(signal, opts);
 
       expect(peaks.length).toBeGreaterThan(0);
@@ -584,13 +410,11 @@ describe('peak detection fuzz invariants', () => {
       }
 
       const detector = new StreamingPeakDetector(opts);
-      const streamingPeaks = signal
-        .map((value, index) => detector.addSample(value, index))
-        .filter((peak) => peak !== null);
+      const streamingPeaks = streamPeaks(detector, signal);
 
       expect(streamingPeaks.length).toBeGreaterThan(0);
       for (let i = 1; i < streamingPeaks.length; i++) {
-        expect(streamingPeaks[i]!.index - streamingPeaks[i - 1]!.index).toBeGreaterThanOrEqual(
+        expect(streamingPeaks[i].index - streamingPeaks[i - 1].index).toBeGreaterThanOrEqual(
           minPeakDistance
         );
       }

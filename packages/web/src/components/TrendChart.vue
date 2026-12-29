@@ -10,7 +10,7 @@
       <span :data-testid="`${id}-comparable-count`">
         {{ points.length }} {{ shown.protocol }} {{ points.length === 1 ? 'reading' : 'readings' }}
       </span>
-      <span>{{ selected === null ? 'Latest' : readingDate.format(shown.date) }}</span>
+      <span>{{ selected === null ? 'Latest' : mediumDateFormat.format(shown.date) }}</span>
     </p>
     <p v-else class="chart-empty">No readings in this range.</p>
 
@@ -65,6 +65,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRedrawOnResize } from '../composables/useRedrawOnResize';
+import { mediumDateFormat } from '../utils/formatting';
 import { formatLocalDate } from '../utils/localDate';
 import { chartColors } from './charts/chartColors';
 import {
@@ -75,6 +76,7 @@ import {
   prepareCanvas,
   roundTicks,
   strokeLine,
+  valueBounds,
   type Point,
 } from './charts/canvas';
 
@@ -93,7 +95,6 @@ const props = withDefaults(
 const AVERAGE_READINGS = 7;
 const DATE_LABEL_WIDTH = 44;
 const axisDate = new Intl.DateTimeFormat(undefined, { month: 'numeric', day: 'numeric' });
-const readingDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 
 const canvasEl = ref<HTMLCanvasElement | null>(null);
 const selected = ref<number | null>(null);
@@ -126,9 +127,7 @@ function draw() {
   const bottom = plot.top + plot.height;
 
   const values = props.points.map((point) => point.value);
-  const margin = Math.max(1, (Math.max(...values) - Math.min(...values)) * 0.1);
-  const min = Math.min(...values) - margin;
-  const max = Math.max(...values) + margin;
+  const { min, max } = valueBounds(values, 1, 0.1);
   const from = props.points[0].date.getTime();
   const to = props.points[props.points.length - 1].date.getTime();
   const x = (time: number) => plot.left + (from === to ? 0.5 : (time - from) / (to - from)) * plot.width;
@@ -137,7 +136,7 @@ function draw() {
   drawGrid(
     ctx,
     plot,
-    roundTicks(min, max, 4).map((value) => ({ at: y(value), label: format(value) })),
+    roundTicks(min, max, 4, 10 ** -props.decimals).map((value) => ({ at: y(value), label: format(value) })),
     dateTicks(from, to, plot.width).map((time) => ({ at: x(time), label: axisDate.format(time) }))
   );
 
@@ -179,13 +178,14 @@ function stopInspecting(event: PointerEvent) {
   if (event.pointerType === 'mouse') selected.value = null;
 }
 
+const redraw = useRedrawOnResize(draw);
 watch(
   () => props.points,
   () => {
     selected.value = null;
   }
 );
-watch([() => props.points, selected], draw, { flush: 'post' });
+watch(() => props.points, draw, { flush: 'post' });
+watch(selected, redraw, { flush: 'post' });
 onMounted(draw);
-useRedrawOnResize(draw);
 </script>

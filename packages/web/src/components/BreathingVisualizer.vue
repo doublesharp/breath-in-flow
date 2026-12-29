@@ -6,10 +6,9 @@
     <div v-else class="breath-orbit" aria-hidden="true">
       <div
         class="breathing-circle"
-        :class="{ 'breathing-circle-paused': phase === 'PAUSED' }"
         :style="{ transform: 'scale(' + visualScale + ')', transition: 'transform 0.1s linear' }"
       >
-        <BreathingPressureField :scale="visualScale" :phase="phase" />
+        <BreathingPressureField :scale="visualScale" :phase="visualPhase" />
       </div>
       <div class="filament silk" :style="layerTransform(-15 + 24 * depth)"></div>
       <div class="filament veil" :style="layerTransform(23 - 25 * depth)"></div>
@@ -18,9 +17,19 @@
       </div>
     </div>
     <div class="breath-cue">
-      <div role="status" aria-atomic="true" class="phase-pill" :class="phaseColorClass">{{ phaseLabel }}</div>
+      <div
+        role="status"
+        aria-atomic="true"
+        class="phase-pill"
+        :class="{ 'phase-pill-clay': phase.endsWith('_HOLD'), 'phase-pill-paused': phase === 'PAUSED' }"
+      >
+        {{ phaseLabel }}
+      </div>
       <FlowIcon v-if="phase === 'SESSION_COMPLETE'" name="check" data-testid="completion-mark" />
-      <div v-else-if="!focusMode && phase !== 'SET_COMPLETE' && phase !== 'IDLE'" data-testid="phase-time">
+      <div
+        v-else-if="!focusMode && (pausedPhase ?? phase) !== 'SET_COMPLETE' && phase !== 'IDLE'"
+        data-testid="phase-time"
+      >
         {{ displayTime }}
       </div>
       <p class="sr-only">{{ instruction }}</p>
@@ -29,8 +38,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { getPhaseInfo, formatTime, type BreathingPhase, type BreathingConfig } from '@breath-in-flow/shared';
+import { useReducedMotion } from '../composables/useReducedMotion';
 import FlowIcon from './FlowIcon.vue';
 import BreathingPressureField from './BreathingPressureField.vue';
 
@@ -46,9 +56,7 @@ const props = defineProps<{
   focusMode?: boolean;
 }>();
 
-const phaseInfo = computed(() => {
-  return getPhaseInfo(props.phase, props.config);
-});
+const phaseInfo = computed(() => getPhaseInfo(props.phase, props.config));
 // A paused hold says which one it is, to come back to it the same way.
 const pausedPhaseLabels: Partial<Record<BreathingPhase, string>> = {
   INHALE_HOLD: 'Inhale hold',
@@ -66,46 +74,24 @@ const instruction = computed(() =>
   props.phase.startsWith('EXTENDED_') && props.totalTime > 0 ? 'Hold for the timer' : phaseInfo.value.instruction
 );
 const displayTime = computed(() => formatTime(props.totalTime > 0 ? props.currentTime : Math.round(props.currentTime)));
-const motionQuery = typeof window === 'undefined' ? null : window.matchMedia?.('(prefers-reduced-motion: reduce)');
-const reduceMotion = ref(motionQuery?.matches ?? false);
-const visualScale = ref(props.scale);
 
-const updateVisualScale = () => {
-  if (!reduceMotion.value && props.phase !== 'PAUSED') visualScale.value = props.scale;
+// Keep the last moving frame even when switching between the orbit and the horizon.
+const visualScale = ref(props.scale);
+const visualPhase = ref(props.phase);
+const updateVisual = () => {
+  if (reduceMotion.value || props.phase === 'PAUSED') return;
+  visualScale.value = props.scale;
+  visualPhase.value = props.phase;
 };
-const handleMotionPreference = (event: MediaQueryListEvent) => {
-  reduceMotion.value = event.matches;
-  if (!event.matches) updateVisualScale();
-};
-onMounted(() => motionQuery?.addEventListener('change', handleMotionPreference));
-onBeforeUnmount(() => motionQuery?.removeEventListener('change', handleMotionPreference));
-watch([() => props.scale, () => props.phase], updateVisualScale);
+const reduceMotion = useReducedMotion((matches) => {
+  if (!matches) updateVisual();
+});
+watch([() => props.scale, () => props.phase], updateVisual);
 
 // The timer already applies sine easing. Interpolate one tick with transforms only.
 const depth = computed(() => Math.max(0, Math.min(1, (visualScale.value - 0.6) / 0.4)));
 const progress = computed(() => Math.min(1, Math.max(0, 1 - props.currentTime / props.totalTime)));
 const layerTransform = (degrees: number) => ({
   transform: `rotate(${degrees}deg) scale(${0.81 + 0.21 * depth.value})`,
-});
-
-const phaseColorClass = computed(() => {
-  switch (props.phase) {
-    case 'INHALE':
-    case 'SET_COMPLETE':
-    case 'SESSION_COMPLETE':
-      return 'phase-pill-sage';
-    case 'INHALE_HOLD':
-    case 'EXHALE_HOLD':
-    case 'EXTENDED_INHALE_HOLD':
-    case 'EXTENDED_EXHALE_HOLD':
-      return 'phase-pill-clay';
-    case 'EXHALE':
-    case 'SET_REST':
-      return 'phase-pill-sand';
-    case 'PAUSED':
-      return 'phase-pill-paused';
-    default:
-      return '';
-  }
 });
 </script>

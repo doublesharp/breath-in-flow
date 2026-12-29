@@ -35,12 +35,29 @@ export function prepareCanvas(canvas: HTMLCanvasElement | null) {
   return { ctx, width, height };
 }
 
+/** Computes padded [min, max] axis bounds in a single pass without argument spread limits. */
+export function valueBounds(
+  values: readonly number[],
+  minMargin: number,
+  padRatio: number
+): { min: number; max: number } {
+  let low = values[0];
+  let high = values[0];
+  for (let i = 1; i < values.length; i++) {
+    const v = values[i];
+    if (v < low) low = v;
+    if (v > high) high = v;
+  }
+  const margin = Math.max(minMargin, (high - low) * padRatio);
+  return { min: low - margin, max: high + margin };
+}
+
 /** Round values inside a range, in whichever step of 1, 2 or 5 comes closest to `count` of them. */
-export function roundTicks(min: number, max: number, count: number): number[] {
+export function roundTicks(min: number, max: number, count: number, minStep = 0): number[] {
   const magnitude = 10 ** Math.floor(Math.log10((max - min) / count));
   const [closest] = [1, 2, 5, 10]
     .map((size) => {
-      const step = size * magnitude;
+      const step = Math.max(minStep, size * magnitude);
       const first = Math.ceil(min / step);
       return { step, first, length: Math.floor(max / step) - first + 1 };
     })

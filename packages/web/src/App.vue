@@ -1,23 +1,15 @@
 <template>
   <div
-    class="app-shell min-h-screen relative pb-(--tab-bar) lg:pb-0"
+    class="app-shell min-h-screen relative pb-(--tab-bar) lg:pb-(--safe-area-inset-bottom)"
     :class="{ 'flow-paper': pageTone === 'light', 'at-home': activeTab === 'practice' }"
   >
-    <!-- Animated background -->
-    <div class="animated-bg"></div>
-
-    <GoalOnboarding
-      :open="needsOnboarding && !helpOpen && !settingsOpen"
-      :save-error="saveError"
-      @select="handleGoalSelect"
-    />
+    <GoalOnboarding :open="needsOnboarding && !helpOpen && !settingsOpen" :save-error="saveError" @select="setGoal" />
 
     <header
       :class="[
         'app-header sticky top-0 z-50 safe-area-top transition-transform duration-300 border-b border-line-subtle',
         headerHidden ? '-translate-y-full' : 'translate-y-0',
       ]"
-      style="background: var(--surface-page)"
       @focusin="headerHidden = false"
     >
       <div
@@ -75,7 +67,7 @@
           :open-settings="openPracticeSettings"
           :editing-preset-id="editingPresetId"
           @settings-opened="clearSettingsRequest"
-          @switch-tab="(tab: string) => (activeTab = tab as 'practice' | 'lab' | 'history' | 'configs' | 'analytics')"
+          @switch-tab="(tab: string) => (activeTab = tab as AppTab)"
         />
         <LabTab v-else-if="activeTab === 'lab'" key="lab" />
         <SessionHistory
@@ -134,17 +126,16 @@ import TabLoadError from './components/TabLoadError.vue';
 import { usePreferences, useStorage } from './composables';
 import { goBackInModal } from './composables/useModalIsolation';
 import { useSurfaceTone } from './composables/useSurfaceTone';
-import { AppConfig, type BreathingConfig, type UserGoal } from '@breath-in-flow/shared';
+import { pruneCachedBackups } from './services/supportService';
+import { AppConfig, type BreathingConfig } from '@breath-in-flow/shared';
 import brandMark from '../assets/icon.svg';
+
+type AppTab = 'practice' | 'lab' | 'history' | 'configs' | 'analytics';
 
 const { selectedGoal, needsOnboarding, saveError, setGoal } = usePreferences();
 const { practiceResetVersion } = useStorage();
 const helpOpen = ref(false);
 const settingsOpen = ref(false);
-
-function handleGoalSelect(goal: UserGoal) {
-  setGoal(goal);
-}
 
 const loadTab = (loader: AsyncComponentLoader) => defineAsyncComponent({ loader, errorComponent: TabLoadError });
 const AnalyticsDashboard = loadTab(() => import('./components/AnalyticsDashboard.vue'));
@@ -161,7 +152,7 @@ const tabs = [
 function isCurrent(id: string) {
   return id === activeTab.value || (id === 'history' && activeTab.value === 'analytics');
 }
-const activeTab = ref<'practice' | 'lab' | 'history' | 'configs' | 'analytics'>('practice');
+const activeTab = ref<AppTab>('practice');
 const pageTone = computed(() => (activeTab.value === 'lab' ? 'dark' : 'light'));
 useSurfaceTone(pageTone);
 const selectedConfig = ref<BreathingConfig | null>(null);
@@ -225,30 +216,24 @@ onMounted(async () => {
   if (!opened) nativeShortcut(launch?.url);
 });
 
-// Auto-hide header on scroll down, show on scroll up
 const headerHidden = ref(false);
-let lastScrollY = 0;
+let scrollAnchor = 0;
 const SCROLL_THRESHOLD = 10;
 
 function onScroll() {
   // The page only seems to be at its top while a dialog holds it. See useModalIsolation.
   if (document.documentElement.hasAttribute('data-held')) return;
   const currentY = window.scrollY;
-  if (currentY < 50) {
-    // Always show near top of page
-    headerHidden.value = false;
-  } else if (currentY - lastScrollY > SCROLL_THRESHOLD) {
-    // Scrolling down
-    headerHidden.value = true;
-  } else if (lastScrollY - currentY > SCROLL_THRESHOLD) {
-    // Scrolling up
-    headerHidden.value = false;
-  }
-  lastScrollY = currentY;
+  // Measure from the last turning point so small scroll events add up.
+  scrollAnchor = headerHidden.value ? Math.max(scrollAnchor, currentY) : Math.min(scrollAnchor, currentY);
+  if (currentY >= 50 && Math.abs(currentY - scrollAnchor) <= SCROLL_THRESHOLD) return;
+  headerHidden.value = currentY >= 50 && currentY > scrollAnchor;
+  scrollAnchor = currentY;
 }
 
 // The page itself scrolls, so a new tab would otherwise open part-way down.
 function showTabFromTop() {
+  scrollAnchor = 0;
   window.scrollTo(0, 0);
   // This is what scrolls while a dialog is open.
   document.getElementById('app')?.scrollTo(0, 0);
@@ -257,9 +242,10 @@ function showTabFromTop() {
 }
 
 onMounted(async () => {
-  lastScrollY = window.scrollY;
+  scrollAnchor = window.scrollY;
   window.addEventListener('scroll', onScroll, { passive: true });
   if (Capacitor.isNativePlatform()) {
+    void pruneCachedBackups();
     backButtonListener = await NativeApp.addListener('backButton', () => {
       // An open dialog or running session owns Back before navigation does.
       if (goBackInModal()) return;
@@ -277,7 +263,6 @@ onUnmounted(() => {
   void shortcutListener?.remove();
   window.removeEventListener('scroll', onScroll);
   void backButtonListener?.remove();
-  backButtonListener = null;
 });
 
 function loadConfig(config: BreathingConfig) {

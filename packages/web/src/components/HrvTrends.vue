@@ -7,7 +7,13 @@
     </p>
     <slot name="empty-action" />
   </div>
-  <div v-else class="hrv-trends space-y-4">
+  <div v-else-if="!charts.length" class="chart-card">
+    <h3>No readings to plot yet</h3>
+    <p class="chart-summary">
+      Your readings are saved in Recent results. Trends need a supported measurement with enough clear pulse data.
+    </p>
+  </div>
+  <div v-else class="space-y-4">
     <div class="duration-strip !mt-0" role="group" aria-label="Trend range" data-testid="time-range-selector">
       <button
         v-for="range in timeRanges"
@@ -32,7 +38,7 @@
     </div>
 
     <div class="grid gap-4 lg:grid-cols-2">
-      <TrendChart v-for="{ points, ...chart } in charts" :key="chart.id" v-bind="chart" :points="inRange(points)" />
+      <TrendChart v-for="chart in rangedCharts" :key="chart.id" v-bind="chart" />
     </div>
   </div>
 </template>
@@ -40,6 +46,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import TrendChart from './TrendChart.vue';
+import { useLocalDay } from '../composables/useLocalDay';
 import type { HrvMeasurement } from '../composables/useHrvStorage';
 import {
   getLatestComparableMeasurements,
@@ -66,13 +73,16 @@ interface Reading {
   protocol: string;
 }
 
-const rangeStart = computed(() => {
+const localDay = useLocalDay();
+const dateRange = computed(() => {
   if (selectedDays.value === ALL_READINGS) return null;
-  const start = new Date();
+  const today = localDay.value;
+  const end = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+  const start = new Date(end);
   start.setDate(start.getDate() - selectedDays.value);
-  return start;
+  return { start, end };
 });
-const isInRange = (date: Date) => rangeStart.value === null || date >= rangeStart.value;
+const isInRange = (date: Date) => !dateRange.value || (date >= dateRange.value.start && date < dateRange.value.end);
 const inRange = (points: Reading[]) => points.filter((point) => isInRange(point.date));
 
 function readings(measurements: HrvMeasurement[], value: (measurement: HrvMeasurement) => number | null): Reading[] {
@@ -130,6 +140,13 @@ const charts = computed(() => {
     },
   ].filter((chart) => chart.points.length > 0);
 });
+
+const rangedCharts = computed(() =>
+  charts.value.map((chart) => ({
+    ...chart,
+    points: inRange(chart.points),
+  }))
+);
 
 const shownMeasurements = computed(() =>
   props.measurements.filter((measurement) => isInRange(measurement.completedAt))

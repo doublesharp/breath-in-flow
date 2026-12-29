@@ -81,97 +81,81 @@ export function computeResonanceMetrics(
   const breathingFreqHz = breathingRateBPM / 60;
   const cycleDurationSec = 60 / breathingRateBPM;
 
-  // Compute instantaneous HR series (BPM)
   const instantaneousHR = rrIntervals.map((rr) => 60000 / rr);
   // Subtract before converting to seconds to avoid large epoch-angle errors.
   const timestampsSec = timestamps.map((t) => (t - timestamps[0]) / 1000);
 
-  // --- Peak-to-trough amplitude ---
   let peakToTroughAmplitude = 0;
-  if (rrIntervals.length >= 2) {
-    const totalDuration = timestampsSec[timestampsSec.length - 1] - timestampsSec[0];
-    const numCycles = Math.floor(totalDuration / cycleDurationSec);
+  const totalDuration = timestampsSec[timestampsSec.length - 1];
+  const numCycles = Math.floor(totalDuration / cycleDurationSec);
 
-    if (numCycles >= 1) {
-      const amplitudes: number[] = [];
-      const startTime = timestampsSec[0];
+  if (numCycles >= 1) {
+    let amplitudeSum = 0;
+    let validCycles = 0;
+    let idx = 0;
 
-      for (let c = 0; c < numCycles; c++) {
-        const cycleStart = startTime + c * cycleDurationSec;
-        const cycleEnd = cycleStart + cycleDurationSec;
-        const cycleHR: number[] = [];
+    for (let c = 0; c < numCycles; c++) {
+      const cycleEnd = (c + 1) * cycleDurationSec;
+      let cycleCount = 0;
+      let cycleMin = Infinity;
+      let cycleMax = -Infinity;
 
-        for (let i = 0; i < timestampsSec.length; i++) {
-          const t = timestampsSec[i];
-          if (t >= cycleStart && t < cycleEnd) {
-            cycleHR.push(instantaneousHR[i]);
-          }
-        }
-
-        if (cycleHR.length >= 2) {
-          // The measurement does not retain absolute pacer phase. A full-cycle
-          // range is invariant to where the retained sample window starts,
-          // unlike assuming that its first 40% is always inhale.
-          amplitudes.push(Math.max(...cycleHR) - Math.min(...cycleHR));
-        }
+      while (idx < timestampsSec.length && timestampsSec[idx] < cycleEnd) {
+        const hr = instantaneousHR[idx++];
+        if (hr < cycleMin) cycleMin = hr;
+        if (hr > cycleMax) cycleMax = hr;
+        cycleCount++;
       }
 
-      if (amplitudes.length > 0) {
-        peakToTroughAmplitude = mean(amplitudes);
-      }
-    } else {
-      // Fallback: use overall range if no full cycles
-      peakToTroughAmplitude = Math.max(...instantaneousHR) - Math.min(...instantaneousHR);
-    }
-  }
-
-  // --- Waveform smoothness ---
-  // Power within ±0.015 Hz of breathing frequency / total LF power
-  let waveformSmoothness = 0;
-  if (spectrum.length > 0) {
-    const focalLow = breathingFreqHz - 0.015;
-    const focalHigh = breathingFreqHz + 0.015;
-
-    let focalPower = 0;
-    let totalLFPower = 0;
-
-    for (const point of spectrum) {
-      const f = point.frequency;
-      if (f >= FREQUENCY_BANDS.LF.low && f < FREQUENCY_BANDS.LF.high) {
-        totalLFPower += point.power;
-        if (f >= focalLow && f <= focalHigh) {
-          focalPower += point.power;
-        }
+      if (cycleCount >= 2) {
+        // The measurement does not retain absolute pacer phase. A full-cycle
+        // range is invariant to where the retained sample window starts,
+        // unlike assuming that its first 40% is always inhale.
+        amplitudeSum += cycleMax - cycleMin;
+        validCycles++;
       }
     }
 
-    waveformSmoothness = totalLFPower > 0 ? Math.min(1, focalPower / totalLFPower) : 0;
+    if (validCycles > 0) {
+      peakToTroughAmplitude = amplitudeSum / validCycles;
+    }
+  } else {
+    // Fallback: use overall range if no full cycles
+    let minHr = instantaneousHR[0];
+    let maxHr = instantaneousHR[0];
+    for (let i = 1; i < instantaneousHR.length; i++) {
+      if (instantaneousHR[i] < minHr) minHr = instantaneousHR[i];
+      if (instantaneousHR[i] > maxHr) maxHr = instantaneousHR[i];
+    }
+    peakToTroughAmplitude = maxHr - minHr;
   }
 
-  // --- Phase synchrony ---
-  // Absolute pacer phase is not retained. Fit both quadratures jointly so
-  // their covariance cannot make synchrony depend on timestamp origin.
-  let phaseSynchrony = 0;
-  if (instantaneousHR.length >= 2) {
-    const cosRef = timestampsSec.map((t) => Math.cos(2 * Math.PI * breathingFreqHz * t));
-    const sinRef = timestampsSec.map((t) => Math.sin(2 * Math.PI * breathingFreqHz * t));
-    phaseSynchrony = sinusoidalFitCorrelation(instantaneousHR, cosRef, sinRef);
-  }
-
-  // --- LF peak count ---
-  // Find local maxima in LF band above 10% of max peak amplitude
   const lfPoints = spectrum.filter(
     (p) => p.frequency >= FREQUENCY_BANDS.LF.low && p.frequency < FREQUENCY_BANDS.LF.high
   );
-
-  let lfPeakCount = 0;
+  // Power within ±0.015 Hz of breathing frequency / total LF power
+  const focalLow = breathingFreqHz - 0.015;
+  const focalHigh = breathingFreqHz + 0.015;
+  let focalPower = 0;
+  let totalLFPower = 0;
   let lfPeakAmplitude = 0;
+  for (const { frequency, power } of lfPoints) {
+    lfPeakAmplitude = Math.max(lfPeakAmplitude, power);
+    totalLFPower += power;
+    if (frequency >= focalLow && frequency <= focalHigh) focalPower += power;
+  }
+  const waveformSmoothness = totalLFPower > 0 ? Math.min(1, focalPower / totalLFPower) : 0;
 
+  // Absolute pacer phase is not retained. Fit both quadratures jointly so
+  // their covariance cannot make synchrony depend on timestamp origin.
+  const cosRef = timestampsSec.map((t) => Math.cos(2 * Math.PI * breathingFreqHz * t));
+  const sinRef = timestampsSec.map((t) => Math.sin(2 * Math.PI * breathingFreqHz * t));
+  const phaseSynchrony = sinusoidalFitCorrelation(instantaneousHR, cosRef, sinRef);
+
+  // Find local maxima in LF band above 10% of max peak amplitude
+  let lfPeakCount = 0;
   if (lfPoints.length >= 3) {
-    const maxLFPower = Math.max(...lfPoints.map((p) => p.power));
-    const threshold = maxLFPower * 0.1;
-    lfPeakAmplitude = maxLFPower;
-
+    const threshold = lfPeakAmplitude * 0.1;
     for (let i = 1; i < lfPoints.length - 1; i++) {
       const prev = lfPoints[i - 1].power;
       const curr = lfPoints[i].power;
@@ -181,23 +165,19 @@ export function computeResonanceMetrics(
       }
     }
 
-    // Check boundaries
-    if (lfPoints.length >= 2) {
-      if (lfPoints[0].power > lfPoints[1].power && lfPoints[0].power > threshold) {
-        lfPeakCount++;
-      }
-      const last = lfPoints.length - 1;
-      if (lfPoints[last].power > lfPoints[last - 1].power && lfPoints[last].power > threshold) {
-        lfPeakCount++;
-      }
+    if (lfPoints[0].power > lfPoints[1].power && lfPoints[0].power > threshold) {
+      lfPeakCount++;
     }
-  } else if (lfPoints.length > 0) {
+    const last = lfPoints.length - 1;
+    if (lfPoints[last].power > lfPoints[last - 1].power && lfPoints[last].power > threshold) {
+      lfPeakCount++;
+    }
+  } else if (lfPeakAmplitude > 0) {
     lfPeakCount = 1;
-    lfPeakAmplitude = Math.max(...lfPoints.map((p) => p.power));
   }
 
   return {
-    peakToTroughAmplitude: Math.max(0, peakToTroughAmplitude),
+    peakToTroughAmplitude,
     waveformSmoothness,
     phaseSynchrony,
     lfPeakCount,

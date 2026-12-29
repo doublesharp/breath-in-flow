@@ -8,12 +8,7 @@ import HoldTimeChart from '@/components/charts/HoldTimeChart.vue';
 import SessionsPerWeekChart from '@/components/charts/SessionsPerWeekChart.vue';
 import StressChart from '@/components/charts/StressChart.vue';
 import { resetStorageForTesting, useStorage } from '@/composables/useStorage';
-import type { SessionBiometrics } from '@/services/wearables/types';
-import { garminService } from '@/services/wearables/garmin';
-
-vi.mock('@/services/wearables/garmin', () => ({
-  garminService: { isConnected: vi.fn(), getSessionBiometrics: vi.fn() },
-}));
+import { waitForUpdate } from '../timing';
 
 enableAutoUnmount(afterEach);
 
@@ -51,17 +46,17 @@ const totals = (wrapper: Analytics) =>
 const ranges = (wrapper: Analytics) =>
   wrapper.findAll('.duration-strip button').map((button) => button.text());
 
-describe('AnalyticsDashboard.vue', () => {
-  beforeEach(() => {
-    vi.useFakeTimers({ now, toFake: ['Date'] });
-    localStorage.clear();
-    resetStorageForTesting();
-    vi.resetAllMocks();
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-  });
+beforeEach(() => {
+  vi.useFakeTimers({ now, toFake: ['Date'] });
+  localStorage.clear();
+  resetStorageForTesting();
+  vi.resetAllMocks();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
+describe('AnalyticsDashboard.vue', () => {
   it('limits charts and totals to completed sessions', () => {
     const completed = addSession('Completed routine', 'COMPLETED', [30, 90]);
     addSession('Cancelled routine', 'CANCELLED', [250]);
@@ -146,75 +141,75 @@ describe('AnalyticsDashboard.vue', () => {
     if (!expected.length) expect(wrapper.getComponent(SessionsPerWeekChart).props('weeks')).toBe(4);
   });
 
-  it('keeps wearables out of a normal build', () => {
+  it('keeps the same Monday-based upper bound for holds and weekly counts', () => {
+    const sunday = addSession('Sunday', 'COMPLETED', [20], new Date(2026, 6, 26, 23, 59));
+    addSession('Next Monday', 'COMPLETED', [40], new Date(2026, 6, 27));
+    const wrapper = mount(AnalyticsDashboard);
+    expect(wrapper.getComponent(HoldTimeChart).props('sessions')).toEqual([sunday]);
+    expect(wrapper.getComponent(SessionsPerWeekChart).text()).toContain('1 this week');
+  });
+
+  it('leaves wearables unmounted by default', async () => {
     addSession('Recent practice', 'COMPLETED');
-    const wrapper = mountAnalytics();
-    expect(wrapper.text()).not.toContain('Wearable');
-    expect(garminService.isConnected).not.toHaveBeenCalled();
+    const wrapper = mount(AnalyticsDashboard);
+    await flushPromises();
+    expect(wrapper.findComponent(WearableInsights).exists()).toBe(false);
+  });
+
+  it('loads the optional demo when wearables are enabled', async () => {
+    vi.stubEnv('VITE_WEARABLES', 'true');
+    try {
+      const wrapper = mount(AnalyticsDashboard);
+      await waitForUpdate(() =>
+        expect(wrapper.getComponent(WearableInsights).text()).toContain('Wearable demo')
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
 describe('WearableInsights.vue', () => {
-  const biometrics = (sessionStart: Date, sessionEnd: Date): SessionBiometrics => {
-    const empty = { stress: [], heartRate: [], hrv: [], spo2: [] };
-    return {
-      sessionId: 'session-biometrics',
-      sessionStart,
-      sessionEnd,
-      preSession: empty,
-      duringSession: {
-        ...empty,
-        stress: [{ timestamp: sessionStart, value: 25, source: 'garmin' }],
-      },
-      postSession: empty,
-      averages: {},
-    };
-  };
-
-  beforeEach(() => {
-    vi.useFakeTimers({ now, toFake: ['Date'] });
-    localStorage.clear();
-    resetStorageForTesting();
-    vi.resetAllMocks();
-    vi.mocked(garminService.getSessionBiometrics).mockImplementation(async (start, end) =>
-      biometrics(start, end)
-    );
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  const mountWearables = () =>
-    mount(WearableInsights, { global: { stubs: { StressChart: true } } });
-
-  it.each([
-    ['COMPLETED', completedAt],
-    ['IN_PROGRESS', new Date('2026-07-20T12:10:00Z')],
-  ] as const)('reads the stored start and expected end of a %s session', async (status, end) => {
-    addSession('Recent practice', status);
-    vi.mocked(garminService.isConnected).mockReturnValue(true);
-    const wrapper = mountWearables();
-    await flushPromises();
-
-    expect(garminService.getSessionBiometrics).toHaveBeenCalledExactlyOnceWith(startedAt, end);
-    expect(wrapper.getComponent(StressChart).props('duringData')).toHaveLength(1);
-  });
-
-  it('uses a sample window when there is no session, and clears it on disconnect', async () => {
-    const wrapper = mountWearables();
-    await flushPromises();
-    expect(garminService.getSessionBiometrics).not.toHaveBeenCalled();
-
-    await wrapper.get('li button').trigger('click');
-    await flushPromises();
-    expect(garminService.getSessionBiometrics).toHaveBeenCalledExactlyOnceWith(
-      new Date('2026-07-22T11:30:00Z'),
-      new Date('2026-07-22T11:50:00Z')
-    );
-    expect(wrapper.text()).toContain('Garmin Connect connected');
-
-    await wrapper.get('button').trigger('click');
+  it('offers only a labeled demo and never restores or saves a device connection', async () => {
+    const legacy = JSON.stringify({ connected: true, mockMode: true });
+    localStorage.setItem('garmin_connection', legacy);
+    const wrapper = mount(WearableInsights);
+    expect(wrapper.get('h3').text()).toBe('Wearable demo');
+    expect(wrapper.text()).toContain('simulated readings');
+    expect(wrapper.text()).not.toMatch(/connected|synced|Garmin|Apple Health|Fitbit/i);
     expect(wrapper.findComponent(StressChart).exists()).toBe(false);
-    expect(wrapper.findAll('li')).toHaveLength(3);
+    expect(wrapper.findAll('button')).toHaveLength(1);
+    const toggle = wrapper.get('button');
+    expect(toggle.text()).toBe('Show demo chart');
+    await toggle.trigger('click');
+    expect(toggle.attributes('aria-expanded')).toBe('true');
+    expect(toggle.text()).toBe('Hide demo chart');
+    expect(wrapper.getComponent(StressChart).text()).toContain('Simulated stress levels');
+    expect(wrapper.text()).not.toMatch(/connected|synced|last session/i);
+    expect(mount(WearableInsights).findComponent(StressChart).exists()).toBe(false);
+    await toggle.trigger('click');
+    expect(toggle.attributes('aria-expanded')).toBe('false');
+    expect(wrapper.findComponent(StressChart).exists()).toBe(false);
+    expect(localStorage.getItem('garmin_connection')).toBe(legacy);
+  });
+
+  it('uses the same bounded sample with or without a century-long practice in history', async () => {
+    const sample = async () => {
+      const wrapper = mount(WearableInsights);
+      await wrapper.get('button').trigger('click');
+      const chart = wrapper.getComponent(StressChart);
+      return [chart.props('preData'), chart.props('duringData'), chart.props('postData')];
+    };
+    const baseline = await sample();
+    expect(baseline.map((points) => points?.length)).toEqual([2, 4, 2]);
+    const session = addSession(
+      'Imported practice',
+      'COMPLETED',
+      [],
+      new Date('1901-01-01T00:00:00Z')
+    );
+    expect(session.startedAt).toEqual(new Date('1901-01-01T00:00:00Z'));
+    expect(await sample()).toEqual(baseline);
+    expect(localStorage.getItem('garmin_connection')).toBeNull();
   });
 });

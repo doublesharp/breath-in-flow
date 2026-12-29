@@ -393,7 +393,6 @@ summary:after {
 details[open] summary:after {
   content: '−';
 }
-details p,
 .copy details p,
 .faq details p {
   margin: -0.35em 0 1.4rem;
@@ -464,7 +463,6 @@ h3 {
   padding: 0.32em 1.4em;
 }
 .faux {
-  font-size: 1em;
   min-height: 42px;
   padding: 0.55em 1em;
   margin-bottom: 0.7em;
@@ -567,7 +565,6 @@ footer .brand {
   .split,
   .faq {
     grid-template-columns: minmax(0, 1fr);
-    gap: 2rem;
   }
   .hero {
     margin-top: -76px;
@@ -584,7 +581,6 @@ footer .brand {
     height: 32px;
   }
   .button.small {
-    min-height: 44px;
     padding: 0.53em 1em;
     font-size: 0.85rem;
   }
@@ -619,7 +615,6 @@ footer .brand {
   .demo {
     text-align: center;
     padding: 2rem 0 4rem;
-    scroll-margin: 0;
   }
   .demo .wrap {
     gap: 1rem;

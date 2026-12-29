@@ -6,7 +6,7 @@ import type {
   HRVAnalysis,
   PoincareUnavailableReason,
 } from '@breath-in-flow/shared';
-import { sampleAnalysis } from './fixtures';
+import { makeMeasurement, sampleAnalysis } from './fixtures';
 
 describe('HrvMetricsDashboard', () => {
   const show = (changes: Partial<HRVAnalysis> = {}) =>
@@ -33,6 +33,17 @@ describe('HrvMetricsDashboard', () => {
     expect(bands.get('[data-label="LF/HF ratio"] dd').text()).toBe('0.08');
     expect(bands.text()).not.toContain('ms²');
     expect(wrapper.find('[data-testid="poincare-section"] canvas').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="short-protocol-note"]').exists()).toBe(false);
+  });
+
+  it.each(['warning', 'metric'])('shows short SDNN from its eligibility %s alone', (flag) => {
+    const eligibility = makeMeasurement().eligibility!;
+    eligibility.warnings = flag === 'warning' ? ['short-recording-sdnn'] : [];
+    eligibility.availableMetrics = flag === 'metric' ? ['sdnn-short-recording'] : ['sdnn'];
+    const wrapper = mount(HrvMetricsDashboard, {
+      props: { analysis: sampleAnalysis, eligibility },
+    });
+    expect(wrapper.get('[data-label="SDNN"]').text()).toContain('Short recording');
     expect(wrapper.find('[data-testid="short-protocol-note"]').exists()).toBe(false);
   });
 

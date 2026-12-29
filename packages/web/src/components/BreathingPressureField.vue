@@ -31,10 +31,9 @@
       <clipPath :id="discId"><circle cx="50" cy="50" r="49" /></clipPath>
     </defs>
     <g :clip-path="`url(#${discId})`">
-      <circle data-pressure-layer cx="50" cy="50" r="49" :fill="`url(#${backdropId})`" />
-      <circle data-pressure-layer cx="42" cy="42" r="53" :fill="`url(#${tealId})`" :opacity="layerOpacity" />
+      <circle cx="50" cy="50" r="49" :fill="`url(#${backdropId})`" />
+      <circle cx="42" cy="42" r="53" :fill="`url(#${tealId})`" :opacity="layerOpacity" />
       <circle
-        data-pressure-layer
         data-testid="pressure-energy"
         cx="58"
         cy="58"
@@ -48,42 +47,19 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
+import { computed, useId } from 'vue';
 import type { BreathingPhase } from '@breath-in-flow/shared';
 
-const props = withDefaults(defineProps<{ scale: number; phase?: BreathingPhase }>(), { phase: 'IDLE' });
+const props = defineProps<{ scale: number; phase: BreathingPhase }>();
 const instanceId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
 const backdropId = `pressure-backdrop-${instanceId}`;
 const tealId = `pressure-teal-${instanceId}`;
 const warmId = `pressure-warm-${instanceId}`;
 const centerVeilId = `pressure-center-${instanceId}`;
 const discId = `pressure-disc-${instanceId}`;
-const motionQuery = typeof window === 'undefined' ? null : window.matchMedia?.('(prefers-reduced-motion: reduce)');
-const reduceMotion = ref(motionQuery?.matches ?? false);
-const renderedScale = ref(props.scale);
-const renderedPhase = ref(props.phase);
-
-const isHold = (phase: BreathingPhase) =>
-  phase === 'INHALE_HOLD' ||
-  phase === 'EXHALE_HOLD' ||
-  phase === 'EXTENDED_INHALE_HOLD' ||
-  phase === 'EXTENDED_EXHALE_HOLD';
-const updateRenderedState = () => {
-  if (reduceMotion.value || props.phase === 'PAUSED') return;
-  renderedScale.value = props.scale;
-  renderedPhase.value = props.phase;
-};
-const handleMotionPreference = (event: MediaQueryListEvent) => {
-  reduceMotion.value = event.matches;
-  if (!event.matches) updateRenderedState();
-};
-onMounted(() => motionQuery?.addEventListener('change', handleMotionPreference));
-onBeforeUnmount(() => motionQuery?.removeEventListener('change', handleMotionPreference));
-watch([() => props.scale, () => props.phase], updateRenderedState);
-
-const pressureState = computed(() => (isHold(renderedPhase.value) ? 'neutral' : 'active'));
+const pressureState = computed(() => (props.phase.endsWith('_HOLD') ? 'neutral' : 'active'));
 const pressure = computed(() =>
-  isHold(renderedPhase.value) ? 0.48 : Math.max(0, Math.min(1, (renderedScale.value - 0.6) / 0.4))
+  pressureState.value === 'neutral' ? 0.48 : Math.max(0, Math.min(1, (props.scale - 0.6) / 0.4))
 );
 const energyOpacity = computed(() => (0.2 + pressure.value * 0.5).toFixed(3));
 const layerOpacity = computed(() => (0.34 + pressure.value * 0.38).toFixed(3));
@@ -98,12 +74,5 @@ const energyRadius = computed(() => (49 - pressure.value * 6).toFixed(2));
   height: 100%;
   border-radius: 9999px;
   overflow: hidden;
-}
-@media (prefers-reduced-motion: reduce) {
-  .pressure-field,
-  .pressure-field * {
-    transition: none !important;
-    animation: none !important;
-  }
 }
 </style>

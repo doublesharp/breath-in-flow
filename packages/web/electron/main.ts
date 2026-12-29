@@ -1,4 +1,4 @@
-import { app, BrowserWindow, shell, screen } from 'electron';
+import { app, BrowserWindow, dialog, shell, screen } from 'electron';
 import { join } from 'path';
 import { pathToFileURL } from 'url';
 
@@ -6,30 +6,27 @@ import { pathToFileURL } from 'url';
 //
 // ├─┬ dist-electron
 // │ ├─┬ main
-// │ │ └── index.js    > Electron-Main
+// │ │ └── main.js       > Electron-Main
 // │ └─┬ preload
-// │   └── index.js    > Preload-Scripts
+// │   └── preload.js    > Preload-Scripts
 // ├─┬ dist
-// │ └── index.html    > Electron-Renderer
+// │ └── index.html      > Electron-Renderer
 //
+const devUrl = app.isPackaged ? undefined : process.env.VITE_DEV_SERVER_URL;
 process.env.DIST_ELECTRON = join(__dirname, '..');
 process.env.DIST = join(process.env.DIST_ELECTRON, '../dist');
-process.env.VITE_PUBLIC = process.env.VITE_DEV_SERVER_URL
-  ? join(process.env.DIST_ELECTRON, '../public')
-  : process.env.DIST;
+process.env.VITE_PUBLIC = devUrl ? join(process.env.DIST_ELECTRON, '../public') : process.env.DIST;
 
 let mainWindow: BrowserWindow | null = null;
 
-// Here, you can also use other preload
 const preload = join(__dirname, '../preload/preload.js');
-const url = process.env.VITE_DEV_SERVER_URL;
 const indexHtml = join(process.env.DIST, 'index.html');
 
 async function createWindow() {
   const primaryDisplay = screen.getPrimaryDisplay();
   const { height } = primaryDisplay.workAreaSize;
 
-  mainWindow = new BrowserWindow({
+  const win = new BrowserWindow({
     width: 450,
     height: Math.round(height * 0.67),
     minWidth: 400,
@@ -40,93 +37,106 @@ async function createWindow() {
       preload,
       nodeIntegration: false,
       contextIsolation: true,
-      // Enable Web Audio API for sound playback
       webSecurity: true,
       allowRunningInsecureContent: false,
     },
-    // Standard titlebar for dragging
     titleBarStyle: 'default',
     backgroundColor: '#103d35',
     show: false, // Show when ready to prevent flash
   });
 
-  // Show window when ready
-  mainWindow.once('ready-to-show', () => {
-    mainWindow?.show();
+  mainWindow = win;
+  win.once('ready-to-show', () => win.show());
+  win.on('closed', () => {
+    if (mainWindow === win) mainWindow = null;
   });
 
-  // Make all links open with the browser, not with the application
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+  win.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https:') || url.startsWith('http:')) {
-      shell.openExternal(url);
+      void shell.openExternal(url).catch((error) => {
+        console.error('Failed to open external URL:', error);
+      });
     }
     return { action: 'deny' };
   });
 
   // An outside link, or a file dropped on the window, must not replace the app and end a session.
   // The privacy page and reloads stay inside the app, and support email opens the mail app.
-  const appRoot = url ?? pathToFileURL(process.env.DIST!).href;
-  mainWindow.webContents.on('will-navigate', (event) => {
-    if (!event.url.startsWith(appRoot) && !event.url.startsWith('mailto:')) event.preventDefault();
+  const allowedOrigin = devUrl ? new URL(devUrl).origin : null;
+  const appRoot = allowedOrigin ? null : new URL('./', pathToFileURL(indexHtml)).href;
+  win.webContents.on('will-navigate', (event) => {
+    if (event.url.startsWith('mailto:')) return;
+    if (allowedOrigin) {
+      try {
+        if (new URL(event.url).origin === allowedOrigin) return;
+      } catch {
+        // Block malformed navigation URLs.
+      }
+      event.preventDefault();
+      return;
+    }
+    if (appRoot && !event.url.startsWith(appRoot)) event.preventDefault();
   });
 
-  if (process.env.VITE_DEV_SERVER_URL) {
-    // Load the URL of the dev server if in development mode
-    await mainWindow.loadURL(url!);
-    // Open DevTools in development
-    mainWindow.webContents.openDevTools();
-  } else {
-    // Load the index.html when not in development
-    await mainWindow.loadFile(indexHtml);
-    // Enable DevTools in production for debugging (can be removed later)
-    // Open with Cmd+Option+I on macOS
+  while (!win.isDestroyed()) {
+    try {
+      if (devUrl) await win.loadURL(devUrl);
+      else await win.loadFile(indexHtml);
+      break;
+    } catch (error) {
+      if (win.isDestroyed()) return;
+      console.error('Failed to load Breath in Flow:', error);
+      const { response } = await dialog.showMessageBox({
+        type: 'error',
+        message: 'Breath in Flow couldn’t open.',
+        buttons: ['Retry', 'Quit'],
+        defaultId: 0,
+        cancelId: 1,
+      });
+      if (response !== 0) {
+        app.quit();
+        return;
+      }
+    }
   }
 
-  if (process.env.VITE_DEV_SERVER_URL) {
-    mainWindow.webContents.on('before-input-event', (_event, input) => {
+  if (devUrl && !win.isDestroyed()) {
+    win.webContents.openDevTools();
+    win.webContents.on('before-input-event', (_event, input) => {
       if (input.meta && input.alt && input.key.toLowerCase() === 'i') {
-        mainWindow?.webContents.toggleDevTools();
+        win.webContents.toggleDevTools();
       }
     });
   }
 }
 
+function focusWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.focus();
+}
+
+function showWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) return focusWindow();
+  void createWindow().catch((error) => {
+    console.error('Failed to create the main window:', error);
+    dialog.showErrorBox('Breath in Flow', 'The app couldn’t start. Please reopen Breath in Flow.');
+    app.quit();
+  });
+}
+
 // A second instance would open the same profile without being able to save to it
 // reliably, so show the window that is already open instead.
 if (app.requestSingleInstanceLock()) {
-  app.on('second-instance', () => {
-    if (mainWindow?.isMinimized()) mainWindow.restore();
-    mainWindow?.focus();
+  app.on('second-instance', focusWindow);
+  app.whenReady().then(() => {
+    showWindow();
+    app.on('activate', showWindow);
   });
-  // This method will be called when Electron has finished
-  // initialization and is ready to create browser windows.
-  app.whenReady().then(createWindow);
 } else {
   app.quit();
 }
 
-// Quit when all windows are closed
 app.on('window-all-closed', () => {
   app.quit();
-  mainWindow = null;
-});
-
-// On macOS, re-create a window when dock icon is clicked
-app.on('activate', () => {
-  const allWindows = BrowserWindow.getAllWindows();
-  if (allWindows.length) {
-    allWindows[0].focus();
-  } else {
-    createWindow();
-  }
-});
-
-// Handle certificate errors in development
-app.on('certificate-error', (event, _webContents, _url, _error, _certificate, callback) => {
-  if (process.env.VITE_DEV_SERVER_URL) {
-    event.preventDefault();
-    callback(true);
-  } else {
-    callback(false);
-  }
 });

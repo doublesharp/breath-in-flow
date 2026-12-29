@@ -1,4 +1,3 @@
-import { ref } from 'vue';
 import { TextToSpeech } from '@capacitor-community/text-to-speech';
 import kokoroCues from '../data/kokoroCues.json';
 
@@ -28,31 +27,21 @@ class TtsService {
   private nativeStopPromise: Promise<void> | null = null;
   private selectedVoiceUri: string | null = null;
   private voicesCache: SpeechSynthesisVoice[] = [];
-  private nativeVoicesCache: SpeechSynthesisVoice[] = [];
-  private nativeVoiceIndexByUri = new Map<string, number>();
+  // The plugin indexes the full inventory, including duplicates hidden from the picker.
+  private nativeVoices: SpeechSynthesisVoice[] | null = null;
   private loadingPromise: Promise<SpeechSynthesisVoice[]> | null = null;
-  public voicesReady = ref(false);
-  private hasWebSpeech = false;
-  private hasNativeTts = false;
-  private detectionDone = false;
 
   private computeRate(text: string, targetDurationSeconds?: number): number {
     const comfortableRate = 0.95;
     if (!targetDurationSeconds || targetDurationSeconds <= 0) return comfortableRate;
 
-    const words = Math.max(text.trim().split(/\s+/).length, 1);
+    const words = text.trim().split(/\s+/).length;
     const baseWordsPerSecond = 2.4; // Typical pacing at rate 1.0
     const baseDuration = words / baseWordsPerSecond;
 
-    const desiredRate = baseDuration / targetDurationSeconds;
-    const clampedRate = Math.min(Math.max(desiredRate, 0.8), 1.35);
-
-    // When the phase is longer than the phrase, bias slightly slower for a calmer cue
-    if (targetDurationSeconds >= baseDuration * 1.5) {
-      return Math.max(0.85, clampedRate * 0.92);
-    }
-
-    return clampedRate;
+    // Keep longer phases calm without stretching out individual words.
+    if (targetDurationSeconds >= baseDuration * 1.5) return 0.85;
+    return Math.min(Math.max(baseDuration / targetDurationSeconds, 0.8), 1.35);
   }
 
   private getSynth(): SpeechSynthesis | null {
@@ -74,107 +63,48 @@ class TtsService {
     return result;
   }
 
-  private detectCapabilities() {
-    if (this.detectionDone) return;
-    const synth = this.getSynth();
-    this.hasWebSpeech = Boolean(synth) && typeof SpeechSynthesisUtterance !== 'undefined';
-    this.detectionDone = true;
-  }
-
   public async loadVoices(): Promise<SpeechSynthesisVoice[]> {
-    return [...kokoroVoices, ...(await this.loadDeviceVoices())];
+    this.loadingPromise ??= this.loadDeviceVoices().finally(() => {
+      this.loadingPromise = null;
+    });
+    return [...kokoroVoices, ...(await this.loadingPromise)];
   }
 
   private async loadDeviceVoices(): Promise<SpeechSynthesisVoice[]> {
-    this.detectCapabilities();
-
-    // Prefer Web Speech voices when available
-    if (!this.hasWebSpeech) {
+    const synth = this.getSynth();
+    if (!synth || typeof SpeechSynthesisUtterance === 'undefined') {
       try {
         const { voices } = await TextToSpeech.getSupportedVoices();
-        const nativeVoices = voices ?? [];
-        this.nativeVoiceIndexByUri.clear();
-        nativeVoices.forEach((voice, index) => {
-          if (voice.voiceURI && !this.nativeVoiceIndexByUri.has(voice.voiceURI)) {
-            this.nativeVoiceIndexByUri.set(voice.voiceURI, index);
-          }
-        });
-        this.nativeVoicesCache = this.dedupeVoices(nativeVoices);
-        this.hasNativeTts = true;
-        this.voicesReady.value = true;
-        return this.nativeVoicesCache;
+        this.nativeVoices = voices ?? [];
+        return this.dedupeVoices(this.nativeVoices);
       } catch (err) {
-        console.warn('Native TTS getSupportedVoices failed, falling back to Web Speech:', err);
-        // Don't set hasNativeTts = true — let speak() try Web Speech instead
-        this.hasNativeTts = false;
-        this.voicesReady.value = true;
+        this.nativeVoices = null;
+        console.warn('Native TTS voice discovery failed', err);
         return [];
       }
     }
 
-    const synth = this.getSynth();
-    if (!synth) return [];
-
-    // Already loaded
-    if (this.voicesCache.length > 0) {
-      this.voicesReady.value = true;
+    if (this.voicesCache.length) return this.voicesCache;
+    const voices = synth.getVoices();
+    if (voices.length) {
+      this.voicesCache = this.dedupeVoices(voices);
       return this.voicesCache;
     }
 
-    if (this.loadingPromise) return this.loadingPromise;
-
-    const immediateVoices = synth.getVoices();
-    if (immediateVoices && immediateVoices.length > 0) {
-      this.voicesCache = this.dedupeVoices(immediateVoices);
-      this.voicesReady.value = true;
-      return this.voicesCache;
-    }
-
-    this.loadingPromise = new Promise<SpeechSynthesisVoice[]>((resolve) => {
-      let fallbackTimeout: ReturnType<typeof setTimeout> | null = null;
-      const resolveWithVoices = () => {
+    return new Promise((resolve) => {
+      const finish = (voices: SpeechSynthesisVoice[]) => {
+        clearTimeout(timeout);
+        synth.removeEventListener('voiceschanged', onChange);
+        this.voicesCache = this.dedupeVoices(voices);
+        resolve(this.voicesCache);
+      };
+      const onChange = () => {
         const voices = synth.getVoices();
-        if (voices && voices.length > 0) {
-          this.voicesCache = this.dedupeVoices(voices);
-          this.voicesReady.value = true;
-          resolve(this.voicesCache);
-          return true;
-        }
-        return false;
+        if (voices.length) finish(voices);
       };
-
-      const cleanup = () => {
-        if (fallbackTimeout !== null) {
-          clearTimeout(fallbackTimeout);
-          fallbackTimeout = null;
-        }
-        this.loadingPromise = null;
-      };
-
-      const handler = () => {
-        if (resolveWithVoices()) {
-          synth.removeEventListener('voiceschanged', handler);
-          cleanup();
-        }
-      };
-
-      synth.addEventListener('voiceschanged', handler);
-
-      // Fallback timeout in case event never fires
-      fallbackTimeout = setTimeout(() => {
-        synth.removeEventListener('voiceschanged', handler);
-        if (!resolveWithVoices()) {
-          resolve([]);
-        }
-        cleanup();
-      }, 600);
+      const timeout = setTimeout(() => finish(synth.getVoices()), 600);
+      synth.addEventListener('voiceschanged', onChange);
     });
-
-    return this.loadingPromise;
-  }
-
-  public getVoices(): SpeechSynthesisVoice[] {
-    return [...kokoroVoices, ...(this.hasWebSpeech ? this.voicesCache : this.nativeVoicesCache)];
   }
 
   public setEnabled(enabled: boolean) {
@@ -187,12 +117,8 @@ class TtsService {
     this.selectedVoiceUri = uri ?? null;
   }
 
-  public getSelectedVoiceUri(): string | null {
-    return this.selectedVoiceUri;
-  }
-
   public hasNativeSupport(): boolean {
-    return this.hasNativeTts;
+    return this.nativeVoices !== null;
   }
 
   public stop(): void {
@@ -230,7 +156,7 @@ class TtsService {
         audio.pause();
         this.activeAudio = null;
         if (this.enabled && Date.now() < deadline) {
-          void this.speakDevice(text, options, requestId);
+          void this.speakDevice(text, duration, requestId, deadline);
         }
       };
       audio.onerror = fallback;
@@ -250,56 +176,41 @@ class TtsService {
       }
       return;
     }
-    await this.speakDevice(text, options, requestId);
+    await this.speakDevice(text, duration, requestId, deadline);
   }
 
-  private async speakDevice(text: string, options: SpeakOptions | undefined, requestId: number) {
-    if (!this.enabled || !text) return;
-
-    this.detectCapabilities();
-
-    const rate = this.computeRate(text, options?.targetDurationSeconds);
-
-    // Prefer Web Speech when present (desktop/web, some Android WebViews)
-    if (this.hasWebSpeech) {
-      const synth = this.getSynth();
-      if (!synth || typeof SpeechSynthesisUtterance === 'undefined') return;
-
+  private async speakDevice(
+    text: string,
+    duration: number | undefined,
+    requestId: number,
+    deadline: number
+  ) {
+    const rate = this.computeRate(text, duration);
+    const synth = this.getSynth();
+    if (synth && typeof SpeechSynthesisUtterance !== 'undefined') {
       const utterance = new SpeechSynthesisUtterance(text);
-
-      // Best effort voice selection
       const voices = this.voicesCache.length ? this.voicesCache : synth.getVoices();
-      let voice: SpeechSynthesisVoice | undefined;
-      if (this.selectedVoiceUri) {
-        voice = voices.find((v) => v.voiceURI === this.selectedVoiceUri);
-      }
-      if (!voice) {
-        voice = voices.find((v) => v.lang?.toLowerCase().startsWith('en')) ?? voices[0];
-      }
-      if (voice) {
-        utterance.voice = voice;
-      }
-
+      const voice =
+        voices.find((v) => v.voiceURI === this.selectedVoiceUri) ??
+        voices.find((v) => v.lang?.toLowerCase().startsWith('en')) ??
+        voices[0];
+      if (voice) utterance.voice = voice;
       utterance.rate = rate;
       utterance.pitch = 1;
       utterance.volume = 1;
-
       synth.speak(utterance);
       return;
     }
 
-    // Native fallback via Capacitor plugin (Android/iOS)
     try {
-      const voices = this.nativeVoicesCache;
-      const voiceIndex = this.selectedVoiceUri
-        ? (this.nativeVoiceIndexByUri.get(this.selectedVoiceUri) ?? -1)
-        : -1;
-      const selectedVoice = this.selectedVoiceUri
-        ? voices.find((voice) => voice.voiceURI === this.selectedVoiceUri)
-        : undefined;
-
       if (this.nativeStopPromise) await this.nativeStopPromise;
-      if (!this.enabled || this.requestId !== requestId) return;
+      if (!this.enabled || this.requestId !== requestId || Date.now() >= deadline) return;
+
+      const voices = this.nativeVoices ?? [];
+      const voiceIndex = this.selectedVoiceUri
+        ? voices.findIndex((voice) => voice.voiceURI === this.selectedVoiceUri)
+        : -1;
+      const selectedVoice = voices[voiceIndex];
       this.nativePlaybackActive = true;
       await TextToSpeech.speak({
         text,

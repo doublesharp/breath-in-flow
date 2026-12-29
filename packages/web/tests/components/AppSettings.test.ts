@@ -3,7 +3,7 @@ import { BACKUP_REMINDER_KEY } from '@/constants/storageKeys';
 import { clearBackupReminder } from '@/composables/useBackupReminder';
 import { clearUpdateSettings } from '@/composables/useReleaseUpdates';
 import { Capacitor } from '@capacitor/core';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { waitForUpdate } from '../timing';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import type { VueWrapper } from '@vue/test-utils';
@@ -29,6 +29,7 @@ const supportMocks = vi.hoisted(() => ({
   sendSupportMessage: vi.fn(),
   shareBackupFile: vi.fn(),
   createSupportMessage: vi.fn(),
+  clearCachedBackups: vi.fn(),
 }));
 const localNotificationsMock = vi.hoisted(() => ({
   schedule: vi.fn(),
@@ -50,6 +51,7 @@ vi.mock('@/services/supportService', () => ({
   sendSupportMessage: supportMocks.sendSupportMessage,
   shareBackupFile: supportMocks.shareBackupFile,
   createSupportMessage: supportMocks.createSupportMessage,
+  clearCachedBackups: supportMocks.clearCachedBackups,
 }));
 
 function parsedBackupFixture() {
@@ -113,6 +115,7 @@ describe('AppSettings.vue', () => {
     localNotificationsMock.cancel.mockResolvedValue(undefined);
     supportMocks.sendSupportMessage.mockResolvedValue({ method: 'share' });
     supportMocks.shareBackupFile.mockResolvedValue({ method: 'download' });
+    supportMocks.clearCachedBackups.mockResolvedValue(undefined);
     backupServiceMock.createBackup.mockResolvedValue(['{"formatVersion":1', '}']);
     backupServiceMock.restoreBackup.mockResolvedValue(undefined);
     backupServiceMock.parseBackupFile.mockResolvedValue(parsedBackupFixture());
@@ -171,11 +174,13 @@ describe('AppSettings.vue', () => {
     localStorage.setItem(storageKeys.LAST_CONFIG_STORAGE_KEY, JSON.stringify(config));
     // Every declared setting must go, including ones added after this test.
     for (const key of Object.values(storageKeys)) {
+      if (key === storageKeys.RESTART_SIGNAL_KEY) continue;
       if (localStorage.getItem(key) === null) localStorage.setItem(key, 'true');
     }
     localStorage.setItem('breath-in-flow-assessments', '[{"id":"old"}]');
     localStorage.setItem('breath-in-flow-assessments-migration-v1', 'complete');
     localStorage.setItem('unrelated', 'keep');
+    localStorage.setItem('garmin_connection', '{}');
     await withPulseStores('readwrite', (tx) => {
       tx.objectStore('measurements').put({ id: 'saved-measurement' });
       tx.objectStore('assessments').put({ id: 'saved-assessment' });
@@ -188,7 +193,7 @@ describe('AppSettings.vue', () => {
     await waitForUpdate(() =>
       expect(wrapper.get('[data-testid="erase-status"]').text()).toBe('All local data was erased.')
     );
-    expect(save, 'other windows start over').toHaveBeenCalledExactlyOnceWith(
+    expect(save, 'other windows start over').toHaveBeenLastCalledWith(
       storageKeys.RESTART_SIGNAL_KEY,
       expect.any(String)
     );
@@ -196,9 +201,10 @@ describe('AppSettings.vue', () => {
 
     expect(storage.getAllConfigs()).toEqual([]);
     expect(storage.getAllSessions()).toEqual([]);
+    expect(supportMocks.clearCachedBackups).toHaveBeenCalledOnce();
     expect(storage.soundTheme.value).toBe('wood');
     expect(usePreferences().selectedGoal.value).toBeNull();
-    expect(Object.keys(localStorage)).toEqual(['unrelated']);
+    expect(Object.keys(localStorage).sort()).toEqual([storageKeys.RESTART_SIGNAL_KEY, 'unrelated']);
     expect(localStorage.getItem('breath-in-flow-assessments')).toBeNull();
     expect(localStorage.getItem('breath-in-flow-assessments-migration-v1')).toBeNull();
     const counts: number[] = [];
@@ -212,6 +218,35 @@ describe('AppSettings.vue', () => {
     await wrapper.get('[data-testid="export-backup"]').trigger('click');
     await flushPromises();
     expect(wrapper.get('[data-testid="export-status"]').text()).toBe('Backup downloaded.');
+  });
+
+  it('can erase a full journal even when there is no space for the restart token', async () => {
+    const storage = useStorage();
+    storage.createSession(DEFAULT_BREATHING_CONFIG);
+    const wrapper = mount(AppSettings);
+    const write = localStorage.setItem.bind(localStorage);
+    const save = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (
+        key === storageKeys.RESTART_SIGNAL_KEY &&
+        localStorage.getItem(storageKeys.SESSIONS_STORAGE_KEY)
+      ) {
+        throw new DOMException('Full', 'QuotaExceededError');
+      }
+      write(key, value);
+    });
+    try {
+      await wrapper.get('[data-testid="erase-all-data"]').trigger('click');
+      await wrapper.get('[data-testid="confirm-erase"]').trigger('click');
+      await waitForUpdate(() =>
+        expect(wrapper.get('[data-testid="erase-status"]').text()).toBe(
+          'All local data was erased.'
+        )
+      );
+      expect(localStorage.getItem(storageKeys.SESSIONS_STORAGE_KEY)).toBeNull();
+      expect(localStorage.getItem(storageKeys.RESTART_SIGNAL_KEY)).toBeTruthy();
+    } finally {
+      save.mockRestore();
+    }
   });
 
   it('announces an erase failure and lets the user retry', async () => {
@@ -708,6 +743,31 @@ describe('AppSettings.vue', () => {
     );
   });
 
+  it('offers the exact draft to copy after an uncertain email handoff', async () => {
+    supportMocks.sendSupportMessage.mockResolvedValue({
+      method: 'email',
+      message: 'Device details',
+    });
+    const copy = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockRejectedValueOnce(new Error('no clipboard'))
+      .mockResolvedValue(undefined);
+    onTestFinished(() => copy.mockRestore());
+    const wrapper = mount(AppSettings);
+    await wrapper.get('[data-testid="send-feedback"]').trigger('click');
+    await flushPromises();
+    const button = () =>
+      wrapper.findAll('button').find((b) => b.text() === 'Copy feedback details');
+    expect(wrapper.text()).toContain('hello@breathinflow.app');
+    await button()!.trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('clipboard permissions');
+    await button()!.trigger('click');
+    await flushPromises();
+    expect(copy).toHaveBeenLastCalledWith('Device details');
+    expect(button()).toBeUndefined();
+  });
+
   it('shows no feedback status when the user cancels the share sheet', async () => {
     supportMocks.sendSupportMessage.mockResolvedValue({ method: 'cancel' });
     const wrapper = mount(AppSettings);
@@ -716,6 +776,77 @@ describe('AppSettings.vue', () => {
 
     expect(supportMocks.sendSupportMessage).toHaveBeenCalledTimes(1);
     expect(wrapper.find('[data-testid="feedback-status"]').exists()).toBe(false);
+  });
+
+  it('blocks restore while a previous export is waiting for the share sheet', async () => {
+    let finish!: () => void;
+    supportMocks.shareBackupFile.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ method: 'share' });
+        })
+    );
+    const wrapper = mount(AppSettings);
+    const input = attachFile(wrapper);
+    await wrapper.get('[data-testid="export-backup"]').trigger('click');
+    await flushPromises();
+    expect((input.element as HTMLInputElement).disabled).toBe(true);
+    await input.trigger('change');
+    expect(backupServiceMock.parseBackupFile).not.toHaveBeenCalled();
+    finish();
+    await flushPromises();
+    expect((input.element as HTMLInputElement).disabled).toBe(false);
+    await input.trigger('change');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="export-status"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="backup-preview"]').exists()).toBe(true);
+  });
+
+  it('waits until async erase steps finish before bumping practiceResetVersion', async () => {
+    let finishAsyncErase!: () => void;
+    supportMocks.clearCachedBackups.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishAsyncErase = resolve;
+      })
+    );
+    const storage = useStorage();
+    const versionBefore = storage.practiceResetVersion.value;
+    const practice = storage.createSession(DEFAULT_BREATHING_CONFIG);
+    const wrapper = mount(AppSettings);
+
+    await wrapper.get('[data-testid="erase-all-data"]').trigger('click');
+    await wrapper.get('[data-testid="confirm-erase"]').trigger('click');
+    await flushPromises();
+    // Active tabs must not remount while async erase steps (such as IndexedDB clear) are pending.
+    expect(storage.practiceResetVersion.value).toBe(versionBefore);
+
+    expect(() => storage.restoreSession(practice)).toThrow();
+    expect(storage.sessions.value).toEqual([]);
+    finishAsyncErase();
+    await waitForUpdate(() =>
+      expect(wrapper.get('[data-testid="erase-status"]').text()).toBe('All local data was erased.')
+    );
+    expect(storage.practiceResetVersion.value).toBe(versionBefore + 1);
+  });
+
+  it('keeps backup reminder settings synchronized across windows before writing', async () => {
+    const wrapper = mount(AppSettings);
+    // Simulate another tab enabling the weekly reminder while this window was open.
+    const otherDue = Date.now() + 7 * 86_400_000;
+    localStorage.setItem(BACKUP_REMINDER_KEY, JSON.stringify({ last: 0, due: otherDue }));
+
+    // Exporting in this window must preserve the other tab's enabled reminder instead of turning it off.
+    await wrapper.get('[data-testid="export-backup"]').trigger('click');
+    await flushPromises();
+    const saved = JSON.parse(localStorage.getItem(BACKUP_REMINDER_KEY)!);
+    expect(saved.last).toBeGreaterThan(0);
+    expect(saved.due).toBeGreaterThan(saved.last);
+
+    // Storage event from another window clearing the reminder updates the switch immediately.
+    localStorage.removeItem(BACKUP_REMINDER_KEY);
+    window.dispatchEvent(new StorageEvent('storage', { key: BACKUP_REMINDER_KEY }));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.get('[role="switch"]').attributes('aria-checked')).toBe('false');
   });
 
   it('surfaces an error when every feedback channel fails', async () => {

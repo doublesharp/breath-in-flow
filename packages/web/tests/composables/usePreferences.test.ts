@@ -71,6 +71,30 @@ describe('usePreferences', () => {
     expect(usePreferences().needsOnboarding.value).toBe(true);
   });
 
+  it('refuses to replace pins or guide choices when the previous goal cannot be read', () => {
+    const prefs = usePreferences();
+    prefs.setGoal('RELAX');
+    prefs.togglePin('box-breathing');
+    prefs.updatePractice({ horizon: true });
+    const saved = localStorage.getItem(PREFERENCES_STORAGE_KEY);
+    const read = localStorage.getItem.bind(localStorage);
+    const spy = vi.spyOn(localStorage, 'getItem').mockImplementation((key) => {
+      if (key === PREFERENCES_STORAGE_KEY) throw new Error('denied');
+      return read(key);
+    });
+    expect(prefs.updatePractice({ horizon: false })).toBe(false);
+    expect(prefs.saveError.value).toBeNull();
+    expect(prefs.setGoal('TRAIN_DIAPHRAGM')).toBe(false);
+    expect(prefs.saveError.value).toMatch(/try again/i);
+    spy.mockRestore();
+    expect(localStorage.getItem(PREFERENCES_STORAGE_KEY)).toBe(saved);
+    expect(prefs.setGoal('TRAIN_DIAPHRAGM')).toBe(true);
+    expect(prefs.exportPreferences()).toMatchObject({
+      pinnedRoutineIds: ['box-breathing'],
+      horizon: true,
+    });
+  });
+
   it('picks up a change from another tab, so the next save here keeps it', () => {
     const state = usePreferences();
     state.setGoal('RELAX');
@@ -214,5 +238,35 @@ describe('Practice preferences', () => {
     prefs.togglePin('box-breathing');
     expect(prefs.pinnedIds.value.size).toBe(0);
     prefs.clearGoal();
+  });
+
+  it('merges into fresh localStorage state on writes and reads localStorage on export', () => {
+    const prefs = usePreferences();
+    prefs.setGoal('RELAX');
+    prefs.togglePin('box-breathing');
+
+    // Simulate another tab pinning a second routine before the storage event fires here.
+    localStorage.setItem(
+      PREFERENCES_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        goal: 'RELAX',
+        pinnedRoutineIds: ['box-breathing', 'coherent-breathing'],
+      })
+    );
+
+    prefs.updatePractice({ soundscape: 'rain' });
+    expect(prefs.preferences.value?.pinnedRoutineIds).toEqual([
+      'box-breathing',
+      'coherent-breathing',
+    ]);
+    expect(prefs.preferences.value?.soundscape).toBe('rain');
+
+    // Simulate another tab changing goal before backup export/verify reads it.
+    localStorage.setItem(
+      PREFERENCES_STORAGE_KEY,
+      JSON.stringify({ version: 1, goal: 'BUILD_CONSISTENCY' })
+    );
+    expect(prefs.exportPreferences()).toEqual({ version: 1, goal: 'BUILD_CONSISTENCY' });
   });
 });

@@ -18,11 +18,13 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import FlowIcon from './FlowIcon.vue';
+import { useLocalDay } from '../composables/useLocalDay';
 import type { HrvMeasurement } from '../composables/useHrvStorage';
 import { formatLocalDate } from '../utils/localDate';
 import { buildWithinPersonInsights } from '../utils/measurementTrends';
 
 const props = defineProps<{ measurements: HrvMeasurement[] }>();
+const localDay = useLocalDay();
 
 // Neither direction is good or bad on its own, so all three look the same apart from the arrow.
 const directionIcons = { higher: 'arrow-up-right', lower: 'arrow-down-right', similar: 'arrow-right' };
@@ -38,7 +40,8 @@ const insights = computed(() => {
     cards.push({
       id: 'getting-started',
       title: 'Getting started',
-      message: 'After three comparable readings, your latest one is compared with the earlier ones here.',
+      message:
+        'After three comparable readings, you’ll see how your latest eligible RMSSD compares with your earlier average.',
       icon: 'activity',
     });
   }
@@ -58,7 +61,7 @@ const insights = computed(() => {
 /** Days in a row with a reading. The streak lasts until a day is missed, so today may still be open. */
 function measurementStreak(): number {
   const days = new Set(props.measurements.map((measurement) => formatLocalDate(measurement.completedAt)));
-  const day = new Date();
+  const day = new Date(localDay.value.getTime());
   if (!days.has(formatLocalDate(day))) day.setDate(day.getDate() - 1);
   let streak = 0;
   while (days.has(formatLocalDate(day))) {

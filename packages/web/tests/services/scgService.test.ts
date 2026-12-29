@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { resolveMotionInterval, scgService } from '@/services/scgService';
+import { scgService } from '@/services/scgService';
+import { MeasurementSession } from '@/services/measurementSession';
+import { startPulseSensorCapture } from '@/services/pulseSensorCapture';
+import { estimateHeartRateByAutocorrelation } from '@/services/sensorTypes';
 import type { SCGStatus } from '@/services/scgService';
 import type { HeartRateEstimate, IBISample } from '@breath-in-flow/shared';
 import { analyzeHRV, finalizeMeasurement } from '@breath-in-flow/shared';
-
-// ─── Helpers ──────────────────────────────────────────────────────────────────
 
 // Synchronous dispatches in the test runner need the clock of the simulated sensor.
 let sensorTime = 10_000;
@@ -34,6 +35,13 @@ function makeMotionEvent(
   Object.defineProperty(event, 'acceleration', { value: acceleration });
   Object.defineProperty(event, 'interval', { value: interval });
   return event;
+}
+
+async function startWithMotion() {
+  const pending = scgService.start();
+  await Promise.resolve();
+  window.dispatchEvent(makeMotionEvent({ x: 0, y: 0, z: 9.81 }, 10, sensorTime));
+  return pending;
 }
 
 type TestSCGService = {
@@ -83,17 +91,7 @@ function generateSineWave(
   );
 }
 
-/**
- * Generate an array of SCG-like samples: a sharp positive spike at fixed
- * intervals (simulating the aortic valve opening) on top of small, seeded noise.
- *
- * @param heartRateBPM   Target heart rate in BPM (default 60)
- * @param durationSeconds  Total sequence length in seconds
- * @param sampleRateHz   Samples per second
- * @param noiseSeed      Seed for reproducible background noise
- * @returns Array of { x, y, z } acceleration objects plus corresponding
- *          timestamps (ms), and the exact beat indices.
- */
+// A sharp periodic spike and seeded background noise.
 function generateSCGSequence(
   heartRateBPM: number,
   durationSeconds: number,
@@ -101,26 +99,21 @@ function generateSCGSequence(
   noiseSeed = 1
 ): {
   samples: { x: number; y: number; z: number }[];
-  beatIndices: number[];
 } {
   const totalSamples = Math.round(durationSeconds * sampleRateHz);
   const samplesPerBeat = Math.round((60 / heartRateBPM) * sampleRateHz);
   const samples: { x: number; y: number; z: number }[] = [];
-  const beatIndices: number[] = [];
   let noiseState = noiseSeed;
 
   for (let i = 0; i < totalSamples; i++) {
-    // Small background noise
     noiseState = (Math.imul(1664525, noiseState) + 1013904223) >>> 0;
     const noise = (noiseState / 2 ** 32 - 0.5) * 0.02;
-    // Sharp spike at each beat position
     const isBeat = i % samplesPerBeat === 0;
     const z = isBeat ? 1.5 + noise : noise;
-    if (isBeat) beatIndices.push(i);
     samples.push({ x: 0, y: 0, z });
   }
 
-  return { samples, beatIndices };
+  return { samples };
 }
 
 function bypassMotionGateForSignalProcessingTests(): void {
@@ -128,8 +121,6 @@ function bypassMotionGateForSignalProcessingTests(): void {
     addSample: () => ({ accepted: true }),
   };
 }
-
-// ─── Tests ────────────────────────────────────────────────────────────────────
 
 describe('scgService', () => {
   const statusChanges: SCGStatus[] = [];
@@ -141,7 +132,6 @@ describe('scgService', () => {
   beforeEach(() => {
     sensorTime = 10_000;
     vi.spyOn(performance, 'now').mockImplementation(() => sensorTime);
-    // Ensure service is idle before every test
     scgService.stop();
 
     statusChanges.length = 0;
@@ -162,11 +152,8 @@ describe('scgService', () => {
   afterEach(() => {
     scgService.stop();
     vi.restoreAllMocks();
-    // Remove any leftover requestPermission mock
     delete (DeviceMotionEvent as unknown as Record<string, unknown>)['requestPermission'];
   });
-
-  // ─── 1. Status transitions ────────────────────────────────────────────────
 
   describe('status transitions', () => {
     it('starts in idle state', () => {
@@ -174,30 +161,54 @@ describe('scgService', () => {
     });
 
     it('transitions idle → initializing → capturing on start()', async () => {
-      const result = await scgService.start();
-      // 'initializing' is set synchronously then 'capturing' follows
-      expect(statusChanges).toContain('initializing');
-      expect(statusChanges).toContain('capturing');
+      const result = await startWithMotion();
+      expect(statusChanges).toEqual(['initializing', 'capturing']);
       expect(scgService.getStatus()).toBe('capturing');
       expect(result).toEqual({ ok: true });
     });
 
     it('transitions capturing → idle on stop()', async () => {
-      await scgService.start();
+      await startWithMotion();
       scgService.stop();
       expect(scgService.getStatus()).toBe('idle');
-      expect(statusChanges.at(-1)).toBe('idle');
+      expect(statusChanges).toEqual(['initializing', 'capturing', 'idle']);
+    });
+
+    it('cancels while waiting for the first event without borrowing a later capture’s signal', async () => {
+      const pending = scgService.start();
+      scgService.stop();
+      const replacement = startWithMotion();
+      await expect(pending).resolves.toMatchObject({ ok: false, reason: 'start-failed' });
+      await expect(replacement).resolves.toEqual({ ok: true });
+      expect(statusChanges).toEqual(['initializing', 'idle', 'initializing', 'capturing']);
+      expect(errors).toHaveLength(0);
+    });
+
+    it('keeps a replacement capture running when an interrupted session finishes starting', async () => {
+      const session = new MeasurementSession({ protocol: 'quick-check' });
+      const pending = startPulseSensorCapture(session, 'accelerometer', {
+        onBeat: vi.fn(),
+        onHeartRateEstimate: vi.fn(),
+        onQualityChange: vi.fn(),
+        onError: vi.fn(),
+      });
+      dispatchMotionEvent({ x: 0, y: 0, z: 9.81 });
+      await Promise.resolve();
+      expect(scgService.getStatus()).toBe('capturing');
+      session.interrupt('Backgrounded before the startup promise settled');
+      const replacement = startWithMotion();
+      await expect(pending).resolves.toMatchObject({ ok: false });
+      await expect(replacement).resolves.toEqual({ ok: true });
+      expect(scgService.getStatus()).toBe('capturing');
     });
 
     it('does not emit a status change when already capturing and start() is called again', async () => {
-      await scgService.start();
+      await startWithMotion();
       statusChanges.length = 0;
       await scgService.start(); // no-op
       expect(statusChanges).toHaveLength(0);
     });
   });
-
-  // ─── 2. Permission handling (iOS) ─────────────────────────────────────────
 
   describe('iOS permission handling', () => {
     it.each(['granted', 'denied', 'rejected'])(
@@ -231,7 +242,7 @@ describe('scgService', () => {
       (DeviceMotionEvent as unknown as Record<string, unknown>)['requestPermission'] =
         requestPermission;
 
-      await scgService.start();
+      await startWithMotion();
 
       expect(requestPermission).toHaveBeenCalledOnce();
       expect(scgService.getStatus()).toBe('capturing');
@@ -264,11 +275,37 @@ describe('scgService', () => {
     });
   });
 
-  // ─── 3. DeviceMotionEvent unavailable ─────────────────────────────────────
-
   describe('DeviceMotionEvent unavailable', () => {
+    it('releases a listener that never supplies usable motion', async () => {
+      vi.useFakeTimers();
+      try {
+        const remove = vi.spyOn(window, 'removeEventListener');
+        const pending = scgService.start();
+        window.dispatchEvent(new Event('devicemotion'));
+        expect(scgService.getStatus()).toBe('initializing');
+        await vi.advanceTimersByTimeAsync(2000);
+        await expect(pending).resolves.toMatchObject({ ok: false, reason: 'unavailable' });
+        expect(remove).toHaveBeenCalledWith('devicemotion', expect.any(Function));
+        expect(errors).toHaveLength(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('returns a startup failure when event registration throws', async () => {
+      vi.spyOn(window, 'addEventListener').mockImplementationOnce(() => {
+        throw new Error('motion registration failed');
+      });
+      await expect(scgService.start()).resolves.toMatchObject({
+        ok: false,
+        reason: 'start-failed',
+        message: 'motion registration failed',
+      });
+      expect(errors).toHaveLength(1);
+      expect(scgService.getStatus()).toBe('error');
+    });
+
     it('emits error when DeviceMotionEvent is missing', async () => {
-      // Temporarily remove DeviceMotionEvent from window
       const original = (window as unknown as Record<string, unknown>)['DeviceMotionEvent'];
       delete (window as unknown as Record<string, unknown>)['DeviceMotionEvent'];
 
@@ -278,16 +315,13 @@ describe('scgService', () => {
       expect(errors).toHaveLength(1);
       expect(errors[0].message).toMatch(/not available/i);
 
-      // Restore
       (window as unknown as Record<string, unknown>)['DeviceMotionEvent'] = original;
     });
   });
 
-  // ─── 4. Signal processing: IBI detection ──────────────────────────────────
-
   describe('signal processing', () => {
     it('fills a single rejected event from the last accepted sample', async () => {
-      await scgService.start();
+      await startWithMotion();
       const internal = scgService as unknown as TestSCGService;
       const acceleration = { x: 0, y: 0, z: 9.81 };
       dispatchMotionEvent(acceleration);
@@ -300,7 +334,7 @@ describe('scgService', () => {
     });
 
     it('does not reset the filters while learning a slower motion clock', async () => {
-      await scgService.start();
+      await startWithMotion();
       const internal = scgService as unknown as TestSCGService;
       const rebuild = vi.spyOn(internal, 'rebuildFiltersAndDetector');
       for (let i = 0; i < 15; i++) {
@@ -316,7 +350,7 @@ describe('scgService', () => {
         onRawSignal: (_, time) => rawTimes.push(time),
         onIBI: (sample) => ibiSamples.push(sample),
       });
-      await scgService.start();
+      await startWithMotion();
       const started = performance.now();
       for (let i = 0; i < 1_500; i++) {
         if (i >= 790 && i < 810) continue;
@@ -339,7 +373,7 @@ describe('scgService', () => {
       [100, 10],
       [60, 120],
     ])('preserves 60 BPM at %i Hz when every %ith event is lost', async (hz, skip) => {
-      await scgService.start();
+      await startWithMotion();
       const start = performance.now();
       for (let index = 0; index < hz * 132; index++) {
         if (index % skip === skip - 1) continue;
@@ -357,8 +391,31 @@ describe('scgService', () => {
       expect(metrics.rmssd).toBeLessThan(1);
     });
 
+    it('recalibrates after positioning the phone without bridging the axis switch', async () => {
+      await startWithMotion();
+      for (let i = 0; i < 30; i++) dispatchMotionEvent({ x: 9.81, y: 0, z: 0 });
+      expect(scgService['bestAxis']).toBe('x');
+      for (let i = 0; i < 600; i++) {
+        dispatchMotionEvent({ x: 9.81 + (i % 100 ? 0 : 0.05), y: 0, z: 0 });
+      }
+      expect(scgService.getQuality()).toBeGreaterThan(0);
+      const repositionedAt = sensorTime;
+      for (let i = 0; i < 30; i++) dispatchMotionEvent({ x: 0, y: 0, z: 9.81 });
+      expect(scgService['bestAxis']).toBe('z');
+      expect(scgService.getQuality()).toBe(0);
+      expect(scgService['recentIBIs']).toEqual([]);
+      ibiSamples.length = 0;
+      for (let i = 0; i < 1000; i++) {
+        dispatchMotionEvent({ x: 0, y: 0, z: 9.81 + (i % 100 ? 0 : 0.05) });
+      }
+      expect(ibiSamples.length).toBeGreaterThanOrEqual(8);
+      expect(ibiSamples.every((s) => s.timestamp - s.interval > repositionedAt)).toBe(true);
+      expect(ibiSamples.at(-1)?.interval).toBeCloseTo(1000);
+      expect(scgService['detectedPeakSampleIndices']).toHaveLength(5);
+    });
+
     it('detects heartbeat peaks and emits IBI samples for synthetic 60 BPM signal', async () => {
-      await scgService.start();
+      await startWithMotion();
       bypassMotionGateForSignalProcessingTests();
 
       const SAMPLE_RATE = 100; // Hz
@@ -376,7 +433,6 @@ describe('scgService', () => {
       // Allow some tolerance for filter start-up latency.
       expect(ibiSamples.length).toBeGreaterThanOrEqual(5);
 
-      // Every detected IBI should be in the right ballpark for 60 BPM (1000 ms).
       // Allow ±30% tolerance for filter start-up latency and peak detection jitter.
       for (const sample of ibiSamples) {
         expect(sample.interval).toBeGreaterThanOrEqual(700);
@@ -385,7 +441,7 @@ describe('scgService', () => {
     });
 
     it('detects heartbeats at 80 BPM (IBI ≈ 750 ms)', async () => {
-      await scgService.start();
+      await startWithMotion();
       bypassMotionGateForSignalProcessingTests();
 
       const SAMPLE_RATE = 100;
@@ -413,18 +469,18 @@ describe('scgService', () => {
         onRawSignal: (v) => rawValues.push(v),
       });
 
-      await scgService.start();
+      await startWithMotion();
 
       const EVENT_COUNT = 50;
       for (let i = 0; i < EVENT_COUNT; i++) {
         dispatchMotionEvent({ x: 0, y: 0, z: 0.1 }, 10);
       }
 
-      expect(rawValues).toHaveLength(EVENT_COUNT);
+      expect(rawValues).toEqual(Array(EVENT_COUNT).fill(0.1));
     });
 
     it('each IBI sample carries a quality value between 0 and 1', async () => {
-      await scgService.start();
+      await startWithMotion();
 
       const SAMPLE_RATE = 100;
       const { samples } = generateSCGSequence(60, 10, SAMPLE_RATE);
@@ -433,6 +489,7 @@ describe('scgService', () => {
         dispatchMotionEvent(s, 1000 / SAMPLE_RATE);
       }
 
+      expect(ibiSamples.length).toBeGreaterThan(0);
       for (const sample of ibiSamples) {
         expect(sample.quality).toBeGreaterThanOrEqual(0);
         expect(sample.quality).toBeLessThanOrEqual(1);
@@ -527,6 +584,17 @@ describe('scgService', () => {
       expect(peakDetector.addSample).toHaveBeenCalledTimes(2);
     });
 
+    it('selects a valid nearby lag when the strongest rounded lag is shorter than 400 ms', () => {
+      const result = estimateHeartRateByAutocorrelation(generateSineWave(52.6, 5, 2.5), {
+        sampleRateHz: 52.6,
+        minBpm: 40,
+        maxBpm: 150,
+        minCorrelation: 0.15,
+      });
+      expect(result?.lag).toBe(22);
+      expect(result?.intervalMs).toBeGreaterThanOrEqual(400);
+    });
+
     it('reports autocorrelation as a heart-rate estimate without fabricating IBIs', () => {
       const service = scgService as unknown as TestSCGService;
 
@@ -547,43 +615,23 @@ describe('scgService', () => {
     });
 
     it('uses the high-pass cutoff so low-frequency drift does not prevent IBI detection', async () => {
-      // Feed a signal where a 0.3 Hz respiratory drift is added to the cardiac spikes.
-      // With the HP filter the respiratory component should be attenuated enough
-      // that heartbeats are still detected.
-      await scgService.start();
+      await startWithMotion();
       bypassMotionGateForSignalProcessingTests();
 
       const SAMPLE_RATE = 100;
       const INTERVAL_MS = 1000 / SAMPLE_RATE;
       const HEART_RATE = 60;
       const DURATION = 10;
-      const samplesPerBeat = Math.round((60 / HEART_RATE) * SAMPLE_RATE);
-      const totalSamples = Math.round(DURATION * SAMPLE_RATE);
-
-      const samples: { x: number; y: number; z: number }[] = [];
-      for (let i = 0; i < totalSamples; i++) {
-        const t = i / SAMPLE_RATE;
-        // 0.3 Hz respiratory drift (below the 2 Hz HP cutoff → filtered out)
-        const drift = 0.3 * Math.sin(2 * Math.PI * 0.3 * t);
-        const isBeat = i % samplesPerBeat === 0;
-        const cardiac = isBeat ? 1.5 : 0;
-        const noise = (Math.random() - 0.5) * 0.02;
-        samples.push({ x: 0, y: 0, z: cardiac + drift + noise });
+      const { samples } = generateSCGSequence(HEART_RATE, DURATION, SAMPLE_RATE);
+      for (const [i, sample] of samples.entries()) {
+        const drift = 0.3 * Math.sin((2 * Math.PI * 0.3 * i) / SAMPLE_RATE);
+        dispatchMotionEvent({ ...sample, z: sample.z + drift }, INTERVAL_MS);
       }
 
-      for (const s of samples) {
-        dispatchMotionEvent(s, INTERVAL_MS);
-      }
-
-      expect(ibiSamples.length).toBeGreaterThanOrEqual(3);
-      for (const sample of ibiSamples) {
-        expect(sample.interval).toBeGreaterThanOrEqual(400);
-        expect(sample.interval).toBeLessThanOrEqual(1500);
-      }
+      expect(ibiSamples.length).toBeGreaterThanOrEqual(5);
+      expect(ibiSamples.at(-1)!.interval).toBeCloseTo(1000, -2);
     });
   });
-
-  // ─── 5. Template matching ──────────────────────────────────────────────────
 
   describe('template matching', () => {
     it.each([0, 50])(
@@ -626,9 +674,7 @@ describe('scgService', () => {
     it.each(Array.from({ length: 16 }, (_, index) => index + 1))(
       'does not discard legitimate peaks after template is built, seed %s',
       async (noiseSeed) => {
-        // Run enough beats to trigger template construction (needs ≥5 peaks),
-        // then continue; the IBI count should keep growing.
-        await scgService.start();
+        await startWithMotion();
         bypassMotionGateForSignalProcessingTests();
 
         const SAMPLE_RATE = 100;
@@ -654,13 +700,13 @@ describe('scgService', () => {
           dispatchMotionEvent(s, INTERVAL_MS);
         }
 
-        // More peaks should have been detected in phase 2
-        expect(ibiSamples.length).toBeGreaterThan(countAfterPhase1);
+        expect(scgService['template']).not.toBeNull();
+        expect(ibiSamples.length - countAfterPhase1).toBeGreaterThanOrEqual(4);
       }
     );
 
     it('IBI detection remains accurate after template construction', async () => {
-      await scgService.start();
+      await startWithMotion();
       bypassMotionGateForSignalProcessingTests();
 
       const SAMPLE_RATE = 100;
@@ -674,7 +720,6 @@ describe('scgService', () => {
       }
 
       expect(ibiSamples.length).toBeGreaterThanOrEqual(5);
-      // All detected IBIs should still be physiologically plausible
       for (const sample of ibiSamples) {
         expect(sample.interval).toBeGreaterThanOrEqual(700);
         expect(sample.interval).toBeLessThanOrEqual(1300);
@@ -768,11 +813,9 @@ describe('scgService', () => {
     });
   });
 
-  // ─── 6. Motion detection & quality ────────────────────────────────────────
-
   describe('motion detection', () => {
     it('drops quality to 0 when a stable resting signal is interrupted by motion', async () => {
-      await scgService.start();
+      await startWithMotion();
 
       // The adaptive gate needs 12 samples to learn a baseline. After 20
       // accepted samples the service reports a moderate acquisition quality.
@@ -789,13 +832,12 @@ describe('scgService', () => {
     });
   });
 
-  // ─── 7. Cleanup / stop() ─────────────────────────────────────────────────
-
   describe('stop()', () => {
     it('removes the devicemotion event listener so no further IBI events fire', async () => {
-      await scgService.start();
-
-      // Feed a few events to prove it was working
+      const add = vi.spyOn(window, 'addEventListener');
+      const remove = vi.spyOn(window, 'removeEventListener');
+      await startWithMotion();
+      const callback = add.mock.calls.find(([type]) => type === 'devicemotion')![1];
       const SAMPLE_RATE = 100;
       const { samples: preSamples } = generateSCGSequence(60, 4, SAMPLE_RATE);
       for (const s of preSamples) {
@@ -804,9 +846,11 @@ describe('scgService', () => {
 
       const countBeforeStop = ibiSamples.length;
 
+      expect(scgService.getQuality()).toBeGreaterThan(0);
       scgService.stop();
+      expect(remove).toHaveBeenCalledWith('devicemotion', callback);
+      expect(scgService.getQuality()).toBe(0);
 
-      // Events dispatched after stop() must not produce new IBI samples
       const { samples: postSamples } = generateSCGSequence(60, 4, SAMPLE_RATE);
       for (const s of postSamples) {
         dispatchMotionEvent(s, 1000 / SAMPLE_RATE);
@@ -814,21 +858,7 @@ describe('scgService', () => {
 
       expect(ibiSamples.length).toBe(countBeforeStop);
     });
-
-    it('resets status to idle after stop()', async () => {
-      await scgService.start();
-      scgService.stop();
-      expect(scgService.getStatus()).toBe('idle');
-    });
-
-    it('resets quality to 0 after stop()', async () => {
-      await scgService.start();
-      scgService.stop();
-      expect(scgService.getQuality()).toBe(0);
-    });
   });
-
-  // ─── 8. Sample rate handling ──────────────────────────────────────────────
 
   describe('sample rate detection', () => {
     it.each([0, Number.NaN, -1, Number.POSITIVE_INFINITY])(
@@ -840,7 +870,7 @@ describe('scgService', () => {
           scgService.setCallbacks({
             onRawSignal: (_value, timestamp) => timestamps.push(timestamp),
           });
-          await scgService.start();
+          await startWithMotion();
           for (let index = 1; index <= 20; index++) {
             now.mockReturnValue(1_000 + index * 20);
             dispatchMotionEvent({ x: 0, y: 0, z: 9.81 }, interval);
@@ -858,23 +888,16 @@ describe('scgService', () => {
       }
     );
 
-    it('uses a valid native event interval instead of a hard-coded frame rate', () => {
-      expect(resolveMotionInterval(25, 10)).toBe(25);
-      expect(resolveMotionInterval(0, 10)).toBe(10);
-      expect(resolveMotionInterval(undefined, 10)).toBe(10);
-    });
-
     it('uses the event.interval field to detect sample rate', async () => {
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-      await scgService.start();
+      await startWithMotion();
 
-      // Send a handful of events at 200 Hz (5 ms interval)
       for (let i = 0; i < 15; i++) {
         dispatchMotionEvent({ x: 0, y: 0, z: 0 }, 5);
       }
 
-      // No warnings about low sample rate at 200 Hz
+      expect(scgService['sampleRateHz']).toBe(200);
       expect(warnSpy).not.toHaveBeenCalled();
       warnSpy.mockRestore();
     });
@@ -882,7 +905,7 @@ describe('scgService', () => {
     it('warns when sample rate is below 50 Hz', async () => {
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-      await scgService.start();
+      await startWithMotion();
 
       // 40 Hz → interval = 25 ms
       for (let i = 0; i < 15; i++) {
@@ -891,6 +914,64 @@ describe('scgService', () => {
 
       expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('low sample rate'));
       warnSpy.mockRestore();
+    });
+
+    it('learns 50 Hz accurately from wall-clock median despite a startup stall and stays bounded below 10 Hz', async () => {
+      await startWithMotion();
+      const internal = scgService as unknown as TestSCGService;
+      // 1-second stall between first two samples, then steady 20 ms (50 Hz)
+      const times = [
+        10_000, 11_000, 11_020, 11_040, 11_060, 11_080, 11_100, 11_120, 11_140, 11_160,
+      ];
+      for (const t of times) {
+        window.dispatchEvent(makeMotionEvent({ x: 0, y: 0, z: 9.81 }, 0, t));
+      }
+      expect(internal.rateEstimated).toBe(true);
+      expect(internal.sampleRateHz).toBeCloseTo(50, 1);
+
+      scgService.stop();
+      await startWithMotion();
+      // Sub-10 Hz stream must keep rateEstimationTimestamps bounded
+      for (let i = 1; i <= 40; i++) {
+        window.dispatchEvent(makeMotionEvent({ x: 0, y: 0, z: 9.81 }, 0, 20_000 + i * 250));
+      }
+      expect(internal.rateEstimated).toBe(false);
+      expect(internal.rateEstimationTimestamps.length).toBeLessThanOrEqual(10);
+    });
+
+    it('drops quality to zero after NO_PEAK_TIMEOUT_MS without peaks and keeps it at zero', async () => {
+      await startWithMotion();
+      bypassMotionGateForSignalProcessingTests();
+      const { samples } = generateSCGSequence(60, 6, 100);
+      for (const s of samples) dispatchMotionEvent(s, 10);
+      expect(scgService.getQuality()).toBeGreaterThan(0);
+
+      // Phone placed still on a surface for 4 seconds: no peaks, quality drops and stays 0.
+      for (let i = 0; i < 400; i++) {
+        dispatchMotionEvent({ x: 0, y: 0, z: 9.81 }, 10);
+      }
+      expect(scgService.getQuality()).toBe(0);
+    });
+
+    it('aligns template extraction with the Hilbert + envelope group delay and settles gravity on startup', async () => {
+      await startWithMotion();
+      const internal = scgService as unknown as TestSCGService;
+      // Starting at 9.81 m/s² gravity should settle immediately with no huge transient.
+      dispatchMotionEvent({ x: 0, y: 0, z: 9.81 }, 10);
+      expect(Math.abs(internal.filteredHistory[0])).toBeLessThan(0.1);
+
+      // Run 8 seconds of 60 BPM beats on top of 9.81 m/s² gravity so template is built.
+      for (let i = 1; i < 800; i++) {
+        const z = 9.81 + (i % 100 === 0 ? 0.08 : 0);
+        dispatchMotionEvent({ x: 0, y: 0, z }, 10);
+      }
+      expect(internal.template).not.toBeNull();
+      // The learned template should capture the peak energy near its center (AO complex),
+      // not flat noise far after the beat.
+      const template = internal.template!;
+      const peakEnergy = Math.max(...template.map(Math.abs));
+      const peakPos = template.findIndex((v) => Math.abs(v) === peakEnergy);
+      expect(Math.abs(peakPos - Math.floor(template.length / 2))).toBeLessThanOrEqual(6);
     });
   });
 });

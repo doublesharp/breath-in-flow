@@ -25,12 +25,19 @@ function sensor(
   };
 }
 
-describe('MeasurementSession', () => {
-  let nowMs = 0;
+function pendingSensor() {
+  let resolve!: (result: { ok: true }) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<{ ok: true }>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { start: () => promise, stop: vi.fn(), resolve, reject };
+}
 
+describe('MeasurementSession', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    nowMs = 0;
   });
 
   afterEach(() => {
@@ -74,8 +81,6 @@ describe('MeasurementSession', () => {
     const onElapsed = vi.fn();
     const session = new MeasurementSession({
       protocol: 'quick-check',
-      noDataTimeoutMs: 5_000,
-      now: () => nowMs,
       onElapsed,
     });
 
@@ -90,7 +95,7 @@ describe('MeasurementSession', () => {
 
   it('rejects a second start and supplies a fallback when no sensors are requested', async () => {
     const camera = sensor({ ok: true });
-    const started = new MeasurementSession({ protocol: 'quick-check', now: () => nowMs });
+    const started = new MeasurementSession({ protocol: 'quick-check' });
     await started.start({ ppg: camera });
 
     await expect(started.start({ ppg: camera })).resolves.toEqual({
@@ -98,7 +103,7 @@ describe('MeasurementSession', () => {
       message: 'Measurement session has already started.',
     });
 
-    const empty = new MeasurementSession({ protocol: 'quick-check', now: () => nowMs });
+    const empty = new MeasurementSession({ protocol: 'quick-check' });
     await expect(empty.start({})).resolves.toEqual({
       ok: false,
       message: 'No sensor could be started.',
@@ -142,19 +147,42 @@ describe('MeasurementSession', () => {
     }
   );
 
+  it('drops a lost camera before reporting dual startup success', async () => {
+    const camera = sensor({ ok: true });
+    const motion = pendingSensor();
+    const session = new MeasurementSession({ protocol: 'quick-check' });
+    const started = session.start({ ppg: camera, scg: motion });
+    await Promise.resolve();
+    expect(session.getResult().activeSources).toEqual(['ppg']);
+    session.reportSensorError(new Error('Camera ended.'), 'camera');
+    motion.resolve({ ok: true });
+    await expect(started).resolves.toEqual({ ok: true, degradedSources: ['ppg'] });
+    expect(session.getResult().activeSources).toEqual(['scg']);
+    expect(camera.stop).toHaveBeenCalledOnce();
+    expect(motion.stop).not.toHaveBeenCalled();
+    session.stop();
+    expect(camera.stop).toHaveBeenCalledOnce();
+  });
+
+  it('rejects an adapter lost before its success promise settles', async () => {
+    const session = new MeasurementSession({ protocol: 'freeform' });
+    const camera = sensor({ ok: true });
+    const started = session.start({ ppg: camera });
+    session.reportSensorError(new Error('Camera ended.'));
+    await expect(started).resolves.toEqual({ ok: false, message: 'Camera ended.' });
+    expect(camera.stop).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('continues with a healthy peer when a pending adapter rejects', async () => {
-    let rejectCamera!: (error: Error) => void;
-    const camera = {
-      start: vi.fn(() => new Promise<{ ok: true }>((_resolve, reject) => (rejectCamera = reject))),
-      stop: vi.fn(),
-    };
+    const camera = pendingSensor();
     const motion = sensor({ ok: true });
     const session = new MeasurementSession({ protocol: 'quick-check' });
     const pending = session.start({ ppg: camera, scg: motion });
     await Promise.resolve();
     expect(session.getResult().activeSources).toEqual(['scg']);
 
-    rejectCamera(new Error('Camera startup crashed.'));
+    camera.reject(new Error('Camera startup crashed.'));
 
     await expect(pending).resolves.toEqual({ ok: true, degradedSources: ['ppg'] });
     expect(camera.stop).toHaveBeenCalledOnce();
@@ -168,15 +196,11 @@ describe('MeasurementSession', () => {
   });
 
   it('cleans up a rejected pending start without changing an interrupted session', async () => {
-    let rejectCamera!: (error: unknown) => void;
-    const camera = {
-      start: vi.fn(() => new Promise<{ ok: true }>((_resolve, reject) => (rejectCamera = reject))),
-      stop: vi.fn(),
-    };
+    const camera = pendingSensor();
     const session = new MeasurementSession({ protocol: 'quick-check' });
     const pending = session.start({ ppg: camera });
     session.interrupt('App backgrounded.');
-    rejectCamera('Camera registration cancelled.');
+    camera.reject('Camera registration cancelled.');
 
     await expect(pending).resolves.toEqual({ ok: false, message: 'App backgrounded.' });
     expect(session.getResult().state).toBe('interrupted');
@@ -189,7 +213,7 @@ describe('MeasurementSession', () => {
 
   it('gives the first beat a settling period plus five seconds before it reports no data', async () => {
     const camera = sensor({ ok: true });
-    const session = new MeasurementSession({ protocol: 'quick-check', now: () => nowMs });
+    const session = new MeasurementSession({ protocol: 'quick-check' });
 
     await session.start({ ppg: camera });
 
@@ -211,7 +235,6 @@ describe('MeasurementSession', () => {
     const motion = sensor({ ok: false, reason: 'start-failed', message: 'Motion failed' });
     const session = new MeasurementSession({
       protocol: 'morning-readiness',
-      now: () => nowMs,
     });
 
     const result = await session.start({ ppg: camera, scg: motion });
@@ -226,15 +249,16 @@ describe('MeasurementSession', () => {
     const motion = sensor({ ok: true });
     const session = new MeasurementSession({
       protocol: 'quick-check',
-      now: () => nowMs,
     });
     await session.start({ ppg: camera, scg: motion });
 
-    for (let index = 0; index < 70; index++) {
-      session.addDetectedSample(detectedSample(index * 1_000, 'ppg'));
-    }
-    const result = session.stop();
-
+    const samples = Array.from({ length: 70 }, (_, i) =>
+      detectedSample(i * 1_000, i < 5 ? 'scg' : 'ppg')
+    );
+    for (const sample of samples) session.addDetectedSample(sample);
+    const finalized = finalizeMeasurement(samples, 'quick-check', { settlingSeconds: 5 });
+    const result = session.stop(finalized);
+    expect(result.eligibility).toBe(finalized.eligibility);
     expect(result.activeSources).toEqual(['ppg']);
   });
 
@@ -244,7 +268,6 @@ describe('MeasurementSession', () => {
     const onStateChange = vi.fn();
     const session = new MeasurementSession({
       protocol: 'quick-check',
-      now: () => nowMs,
       onStateChange,
     });
     // An error while starting is reported by the start itself.
@@ -265,7 +288,7 @@ describe('MeasurementSession', () => {
 
   it('keeps autocorrelation estimates out of the detected sample array', async () => {
     const camera = sensor({ ok: true });
-    const session = new MeasurementSession({ protocol: 'quick-check', now: () => nowMs });
+    const session = new MeasurementSession({ protocol: 'quick-check' });
     await session.start({ ppg: camera });
 
     session.addHeartRateEstimate({
@@ -284,7 +307,7 @@ describe('MeasurementSession', () => {
 
   it('ignores samples and estimates outside acquisition plus invalid detected samples', async () => {
     const camera = sensor({ ok: true });
-    const session = new MeasurementSession({ protocol: 'quick-check', now: () => nowMs });
+    const session = new MeasurementSession({ protocol: 'quick-check' });
     const estimate = {
       timestamp: 500,
       bpm: 60,
@@ -314,7 +337,7 @@ describe('MeasurementSession', () => {
 
   it('completes an empty capture with zero observed duration', async () => {
     const camera = sensor({ ok: true });
-    const session = new MeasurementSession({ protocol: 'quick-check', now: () => nowMs });
+    const session = new MeasurementSession({ protocol: 'quick-check' });
     await session.start({ ppg: camera });
 
     const result = session.stop();
@@ -329,8 +352,6 @@ describe('MeasurementSession', () => {
     const camera = sensor({ ok: true });
     const session = new MeasurementSession({
       protocol: 'quick-check',
-      noDataTimeoutMs: 5_000,
-      now: () => nowMs,
     });
     await session.start({ ppg: camera });
 
@@ -351,14 +372,12 @@ describe('MeasurementSession', () => {
     const camera = sensor({ ok: true });
     const session = new MeasurementSession({
       protocol: 'quick-check',
-      now: () => nowMs,
     });
     await session.start({ ppg: camera });
 
     for (let index = 0; index < 70; index++) {
       session.addDetectedSample(detectedSample(index * 1_000));
     }
-    nowMs = 70_000;
 
     const first = session.stop();
     const second = session.stop();
@@ -374,7 +393,7 @@ describe('MeasurementSession', () => {
 
   it('uses finalized stop samples as the exact returned and eligibility series', async () => {
     const camera = sensor({ ok: true });
-    const session = new MeasurementSession({ protocol: 'full-analysis', now: () => nowMs });
+    const session = new MeasurementSession({ protocol: 'full-analysis' });
     await session.start({ ppg: camera });
 
     const captured = Array.from({ length: 309 }, (_, index) => detectedSample(index * 1_000));
@@ -397,8 +416,6 @@ describe('MeasurementSession', () => {
     const onElapsed = vi.fn();
     const session = new MeasurementSession({
       protocol: 'quick-check',
-      noDataTimeoutMs: 5_000,
-      now: () => nowMs,
       onElapsed,
     });
     await session.start({ ppg: camera });
@@ -424,17 +441,8 @@ describe('MeasurementSession', () => {
   it.each(['interrupt', 'stop'] as const)(
     'stops a pending sensor immediately on %s and cleans up a late successful start',
     async (action) => {
-      let finishStarting!: (result: { ok: true }) => void;
-      const camera = {
-        start: vi.fn(
-          () =>
-            new Promise<{ ok: true }>((resolve) => {
-              finishStarting = resolve;
-            })
-        ),
-        stop: vi.fn(),
-      };
-      const session = new MeasurementSession({ protocol: 'quick-check', now: () => nowMs });
+      const camera = pendingSensor();
+      const session = new MeasurementSession({ protocol: 'quick-check' });
 
       const startOutcome = session.start({ ppg: camera });
       const ended =
@@ -443,7 +451,7 @@ describe('MeasurementSession', () => {
           : session.stop();
       expect(camera.stop).toHaveBeenCalledOnce();
       expect(ended.activeSources).toEqual([]);
-      finishStarting({ ok: true });
+      camera.resolve({ ok: true });
 
       expect(await startOutcome).toMatchObject({ ok: false });
       expect(session.getResult().state).toBe(action === 'interrupt' ? 'interrupted' : 'complete');
@@ -454,17 +462,8 @@ describe('MeasurementSession', () => {
 
   it('stops an already-started adapter immediately while a sibling is still pending', async () => {
     const camera = sensor({ ok: true });
-    let finishMotionStart!: (result: { ok: true }) => void;
-    const motion = {
-      start: vi.fn(
-        () =>
-          new Promise<{ ok: true }>((resolve) => {
-            finishMotionStart = resolve;
-          })
-      ),
-      stop: vi.fn(),
-    };
-    const session = new MeasurementSession({ protocol: 'morning-readiness', now: () => nowMs });
+    const motion = pendingSensor();
+    const session = new MeasurementSession({ protocol: 'morning-readiness' });
 
     const startOutcome = session.start({ ppg: camera, scg: motion });
     await Promise.resolve();
@@ -476,7 +475,7 @@ describe('MeasurementSession', () => {
     expect(motion.stop).toHaveBeenCalledOnce();
     expect(interrupted.activeSources).toEqual(['ppg']);
 
-    finishMotionStart({ ok: true });
+    motion.resolve({ ok: true });
 
     expect(await startOutcome).toEqual({
       ok: false,

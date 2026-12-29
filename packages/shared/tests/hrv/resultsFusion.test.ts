@@ -107,85 +107,56 @@ describe('fuseTrialResults', () => {
     expect(result.rate).toBe(6.0);
   });
 
-  it('fuses dual sources with equal quality as simple average', () => {
-    const ppg = makeAnalysis({
-      lfPowerNorm: 60,
-      amplitude: 10,
-      smoothness: 0.6,
-      synchrony: 0.5,
-      signalQuality: 0.8,
+  it.each([
+    [0.8, 0.8, 60, 15, 0.6, 0.5],
+    [0.9, 0.1, 44, 11, 0.44, 0.74],
+  ])(
+    'weights all four metrics with qualities %s and %s',
+    (a, b, lf, swing, smoothness, synchrony) => {
+      const ppg = makeAnalysis({
+        lfPowerNorm: 40,
+        amplitude: 10,
+        smoothness: 0.4,
+        synchrony: 0.8,
+        signalQuality: a,
+      });
+      const scg = makeAnalysis({
+        lfPowerNorm: 80,
+        amplitude: 20,
+        smoothness: 0.8,
+        synchrony: 0.2,
+        signalQuality: b,
+      });
+      const result = fuseTrialResults(ppg, scg, 5.5);
+      expect(result.source).toBe('fused');
+      expect(result.fusedMetrics.lfPowerNorm).toBeCloseTo(lf, 10);
+      expect(result.fusedMetrics.peakToTroughAmplitude).toBeCloseTo(swing, 10);
+      expect(result.fusedMetrics.waveformSmoothness).toBeCloseTo(smoothness, 10);
+      expect(result.fusedMetrics.phaseSynchrony).toBeCloseTo(synchrony, 10);
+    }
+  );
+
+  it.each(['lfPowerNorm', 'amplitude', 'smoothness', 'synchrony'])(
+    'boosts confidence at 25% disagreement in %s and penalizes larger differences',
+    (key) => {
+      const ppg = makeAnalysis({ [key]: 1 });
+      const atLimit = makeAnalysis({ [key]: 0.75 });
+      const outside = makeAnalysis({ [key]: 0.74, signalQuality: 0.7 });
+      expect(fuseTrialResults(ppg, atLimit, 5.5).fusedMetrics.confidence).toBeCloseTo(0.96);
+      expect(fuseTrialResults(ppg, outside, 5.5).fusedMetrics.confidence).toBeCloseTo(0.56);
+    }
+  );
+
+  it('keeps complementary metrics without treating missing pairs as agreement', () => {
+    const ppg = makeAnalysis({ resonanceAvailable: false, lfPowerNorm: 55 });
+    const scg = makeAnalysis({ frequencyAvailable: false, amplitude: 14 });
+    expect(fuseTrialResults(ppg, scg, 6).fusedMetrics).toEqual({
+      lfPowerNorm: 55,
+      peakToTroughAmplitude: 14,
+      waveformSmoothness: 0.5,
+      phaseSynchrony: 0.6,
+      confidence: expect.closeTo(0.56),
     });
-    const scg = makeAnalysis({
-      lfPowerNorm: 60,
-      amplitude: 10,
-      smoothness: 0.6,
-      synchrony: 0.5,
-      signalQuality: 0.8,
-    });
-    const result = fuseTrialResults(ppg, scg, 5.5);
-
-    expect(result.source).toBe('fused');
-    expect(result.fusedMetrics.lfPowerNorm).toBeCloseTo(60);
-    expect(result.fusedMetrics.peakToTroughAmplitude).toBeCloseTo(10);
-    expect(result.fusedMetrics.waveformSmoothness).toBeCloseTo(0.6);
-    expect(result.fusedMetrics.phaseSynchrony).toBeCloseTo(0.5);
-  });
-
-  it('weights by quality when unequal — higher quality dominates', () => {
-    const ppg = makeAnalysis({ lfPowerNorm: 40, signalQuality: 0.9 });
-    const scg = makeAnalysis({ lfPowerNorm: 80, signalQuality: 0.1 });
-
-    const result = fuseTrialResults(ppg, scg, 5.0);
-
-    // With weights 0.9 and 0.1: fused = (40*0.9 + 80*0.1) / 1.0 = 44
-    expect(result.fusedMetrics.lfPowerNorm).toBeCloseTo(44);
-    expect(result.source).toBe('fused');
-  });
-
-  it('boosts confidence when metrics agree within 25%', () => {
-    // Same metrics, high quality
-    const ppg = makeAnalysis({
-      lfPowerNorm: 60,
-      amplitude: 10,
-      smoothness: 0.6,
-      synchrony: 0.5,
-      signalQuality: 0.8,
-    });
-    const scg = makeAnalysis({
-      lfPowerNorm: 66,
-      amplitude: 11,
-      smoothness: 0.65,
-      synchrony: 0.55,
-      signalQuality: 0.8,
-    });
-
-    const result = fuseTrialResults(ppg, scg, 5.5);
-
-    // Metrics agree: confidence = avg(0.8, 0.8) * 1.2 = 0.96
-    expect(result.fusedMetrics.confidence).toBeCloseTo(0.96);
-  });
-
-  it('penalizes confidence when metrics disagree', () => {
-    // Widely different metrics
-    const ppg = makeAnalysis({
-      lfPowerNorm: 30,
-      amplitude: 5,
-      smoothness: 0.3,
-      synchrony: 0.2,
-      signalQuality: 0.8,
-    });
-    const scg = makeAnalysis({
-      lfPowerNorm: 90,
-      amplitude: 20,
-      smoothness: 0.9,
-      synchrony: 0.9,
-      signalQuality: 0.7,
-    });
-
-    const result = fuseTrialResults(ppg, scg, 5.5);
-
-    // Metrics disagree: confidence = max(0.8, 0.7) * 0.7 = 0.56
-    expect(result.fusedMetrics.confidence).toBeCloseTo(0.56);
   });
 
   it('caps confidence at 1.0 even with high quality agreeing metrics', () => {
@@ -197,29 +168,28 @@ describe('fuseTrialResults', () => {
     expect(result.fusedMetrics.confidence).toBe(1);
   });
 
-  it('returns unavailable fused metrics when both zero-quality sources are unavailable', () => {
-    const ppg = makeAnalysis({
-      signalQuality: 0,
-      frequencyAvailable: false,
-      resonanceAvailable: false,
-    });
-    const scg = makeAnalysis({
-      signalQuality: 0,
-      frequencyAvailable: false,
-      resonanceAvailable: false,
-    });
+  it.each([true, false])(
+    'withholds metrics at zero combined quality even when available is %s',
+    (available) => {
+      const options = {
+        signalQuality: 0,
+        frequencyAvailable: available,
+        resonanceAvailable: available,
+      };
+      const ppg = makeAnalysis(options);
+      const scg = makeAnalysis(options);
+      const result = fuseTrialResults(ppg, scg, 5.5);
 
-    const result = fuseTrialResults(ppg, scg, 5.5);
-
-    expect(result.source).toBe('fused');
-    expect(result.fusedMetrics).toEqual({
-      lfPowerNorm: null,
-      peakToTroughAmplitude: null,
-      waveformSmoothness: null,
-      phaseSynchrony: null,
-      confidence: 0,
-    });
-  });
+      expect(result.source).toBe('fused');
+      expect(result.fusedMetrics).toEqual({
+        lfPowerNorm: null,
+        peakToTroughAmplitude: null,
+        waveformSmoothness: null,
+        phaseSynchrony: null,
+        confidence: 0,
+      });
+    }
+  );
 
   it('keeps a metric that is available from only one fused source', () => {
     const ppg = makeAnalysis({ frequencyAvailable: false, resonanceAvailable: false });
@@ -231,13 +201,8 @@ describe('fuseTrialResults', () => {
     expect(result.fusedMetrics.peakToTroughAmplitude).toBe(13);
   });
 
-  it('returns unavailable metric values when neither source is provided', () => {
-    const result = fuseTrialResults(undefined, undefined, 5.5);
-
-    expect(result.fusedMetrics.lfPowerNorm).toBeNull();
-    expect(result.fusedMetrics.peakToTroughAmplitude).toBeNull();
-    expect(result.fusedMetrics.confidence).toBe(0);
-    expect(result.rate).toBe(5.5);
+  it('rejects a trial with neither source instead of assigning it to PPG', () => {
+    expect(() => fuseTrialResults(undefined, undefined, 5.5)).toThrow(RangeError);
   });
 
   it('preserves available resonance values when frequency metrics are unavailable', () => {
@@ -278,7 +243,10 @@ describe('fuseAssessmentRuns', () => {
 
     const results = fuseAssessmentRuns(ppgTrials, scgTrials);
 
-    // Should have 3 unique rates: 6.5, 5.5, 5.0 (descending)
+    expect(results[0].ppgAnalysis).toBe(ppgTrials[0].analysis);
+    expect(results[0].scgAnalysis).toBe(scgTrials[0].analysis);
+    expect(results[1].ppgAnalysis).toBe(ppgTrials[1].analysis);
+    expect(results[2].scgAnalysis).toBe(scgTrials[1].analysis);
     expect(results).toHaveLength(3);
     expect(results[0].rate).toBe(6.5);
     expect(results[0].source).toBe('fused'); // both have 6.5

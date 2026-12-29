@@ -1,82 +1,15 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { enableAutoUnmount, mount } from '@vue/test-utils';
 import LabInsights from '../../src/components/LabInsights.vue';
 import type { HrvMeasurement } from '../../src/composables/useHrvStorage';
 
-// ─── Helpers ──────────────────────────────────────────────────────────────────
+import { makeMeasurement } from './hrv/fixtures';
 
-function makeMeasurement(
-  overrides: Partial<HrvMeasurement> & { daysAgo?: number; hoursAgo?: number; rmssd?: number } = {}
-): HrvMeasurement {
-  const { daysAgo = 0, hoursAgo = 0, rmssd = 35, ...rest } = overrides;
-  const completedAt = new Date(Date.now() - daysAgo * 86400000 - hoursAgo * 3600000);
-  return {
-    id: `m-${Math.random().toString(36).slice(2)}`,
-    type: 'quick-check',
-    startedAt: new Date(completedAt.getTime() - 300000),
-    completedAt,
-    durationSeconds: 300,
-    sensorMode: 'none',
-    eligibility: {
-      eligible: true,
-      reasons: [],
-      warnings: [],
-      availableMetrics: ['average-pulse', 'rmssd', 'pnn50', 'sdnn-short-recording'],
-      artifactPercentage: 1,
-      meanQuality: 0.95,
-      detectedBeatCount: 200,
-      observedDurationSeconds: 300,
-    },
-    analysis: {
-      timeDomain: {
-        meanRR: 900,
-        sdnn: 45,
-        rmssd,
-        pnn50: 20,
-        meanHR: 67,
-        minHR: 55,
-        maxHR: 80,
-        hrRange: 25,
-      },
-      frequencyDomain: {
-        available: true,
-        value: {
-          lfPowerNorm: 60,
-          hfPowerNorm: 40,
-          lfHfRatio: 1.5,
-          lfPeak: 0.1,
-          hfPeak: 0.25,
-          spectrum: [],
-        },
-      },
-      poincare: { available: true, value: { points: [] } },
-      resonance: {
-        available: true,
-        value: {
-          peakToTroughAmplitude: 12,
-          waveformSmoothness: 0.8,
-          phaseSynchrony: 0.75,
-          lfPeakCount: 1,
-          lfPeakAmplitude: 60,
-        },
-      },
-      quality: {
-        totalSamples: 200,
-        artifactsDetected: 2,
-        artifactPercentage: 1,
-        meanSignalQuality: 0.95,
-      },
-      raw: { rrIntervals: [], timestamps: [], instantaneousHR: [] },
-    },
-    ...rest,
-  };
-}
+enableAutoUnmount(afterEach);
 
 const show = (measurements: HrvMeasurement[]) => mount(LabInsights, { props: { measurements } });
 const card = (wrapper: ReturnType<typeof show>, id: string) =>
   wrapper.find(`[data-testid="insight-card-${id}"]`);
-
-// ─── Tests ────────────────────────────────────────────────────────────────────
 
 describe('LabInsights', () => {
   afterEach(() => {
@@ -106,7 +39,7 @@ describe('LabInsights', () => {
 
       const insight = card(wrapper, 'rmssd-comparison');
       expect(insight.text()).toContain(
-        `Your latest RMSSD was ${comparison} your recent comparable readings.`
+        `Your latest eligible Quick Check measured ${latest.toFixed(1)} ms, ${comparison} the average of your 2 earlier comparable readings.`
       );
       // The same color each time: neither direction is good or bad on its own.
       expect(insight.get('svg').classes()).toContain('text-muted');
@@ -114,6 +47,20 @@ describe('LabInsights', () => {
       expect(card(wrapper, 'getting-started').exists()).toBe(false);
     }
   );
+
+  it('identifies the eligible result when a newer reading is excluded', () => {
+    const excluded = makeMeasurement({ rmssd: 110 });
+    excluded.eligibility!.warnings = ['elevated-artifacts'];
+    const wrapper = show([
+      excluded,
+      makeMeasurement({ daysAgo: 1, rmssd: 60 }),
+      makeMeasurement({ daysAgo: 45, rmssd: 80 }),
+      makeMeasurement({ daysAgo: 90, rmssd: 80 }),
+    ]);
+    expect(card(wrapper, 'rmssd-comparison').text()).toContain(
+      'Your latest eligible Quick Check measured 60.0 ms, lower than the average of your 2 earlier comparable readings.'
+    );
+  });
 
   it('counts consecutive days with a reading', () => {
     const wrapper = show(Array.from({ length: 5 }, (_, i) => makeMeasurement({ daysAgo: i })));
@@ -165,7 +112,23 @@ describe('LabInsights', () => {
     ]);
 
     expect(card(wrapper, 'rmssd-comparison').text()).toContain(
-      'close to your recent comparable readings'
+      'close to the average of your 2 earlier comparable readings'
     );
+  });
+
+  it('recomputes the streak when the local day advances on visibilitychange', async () => {
+    vi.useFakeTimers({ now: new Date(2026, 6, 20, 23, 0), toFake: ['Date'] });
+    try {
+      const wrapper = show([makeMeasurement({ daysAgo: 1 }), makeMeasurement({ daysAgo: 0 })]);
+      expect(card(wrapper, 'measurement-streak').exists()).toBe(true);
+
+      // Advance two days so the streak is now broken.
+      vi.setSystemTime(new Date(2026, 6, 22, 9, 0));
+      document.dispatchEvent(new Event('visibilitychange'));
+      await wrapper.vm.$nextTick();
+      expect(card(wrapper, 'measurement-streak').exists()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

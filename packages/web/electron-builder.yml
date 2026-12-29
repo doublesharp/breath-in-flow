@@ -6,16 +6,13 @@ directories:
   output: release/${version}
   buildResources: build
 
-# Bundle everything into asar
 asar: true
 
-# Since we bundle with Vite, we don't need node_modules
 files:
   - dist/**/*
   - dist-electron/**/*
   - package.json
 
-# Don't try to collect node_modules (everything is bundled by Vite)
 nodeGypRebuild: false
 npmRebuild: false
 
@@ -84,10 +81,6 @@ linux:
 deb:
   packageName: breath-in-flow
 
-appImage:
-  artifactName: breath-in-flow-${version}-${arch}.${ext}
-
-# Auto-updater configuration
 publish:
   provider: github
   owner: doublesharp

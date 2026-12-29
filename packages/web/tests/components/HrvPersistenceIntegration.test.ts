@@ -7,21 +7,13 @@ import LabTab from '@/components/LabTab.vue';
 import ResonanceAssessment from '@/components/ResonanceAssessment.vue';
 import { useHrvStorage } from '@/composables/useHrvStorage';
 import { resetStorageForTesting, useStorage } from '@/composables/useStorage';
+import { deleteHrvDatabase } from '../utils/hrvStorage';
 
 enableAutoUnmount(afterEach);
 
 vi.mock('@/composables/useAppLifecycle', () => ({
   useAppLifecycle: () => ({ dispose: vi.fn().mockResolvedValue(undefined) }),
 }));
-
-function deleteHrvDatabase(): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.deleteDatabase('breath-in-flow-hrv');
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject(request.error);
-    request.onblocked = () => reject(new Error('Pulse variability database deletion was blocked.'));
-  });
-}
 
 function analysisFixture(): HRVAnalysis {
   return {
@@ -65,21 +57,8 @@ describe('pulse variability component persistence integration', () => {
     resetStorageForTesting();
   });
 
-  it('persists LabTab nested reactive analysis, eligibility, and provenance through real IndexedDB', async () => {
-    const wrapper = shallowMount(LabTab, {
-      global: {
-        stubs: {
-          FrequencySpectrum: true,
-          HrTachogram: true,
-          HrvMetricsDashboard: true,
-          HrvTrends: true,
-          LabInsights: true,
-          PoincarePlot: true,
-          ResonanceAssessment: true,
-          SignalQualityIndicator: true,
-        },
-      },
-    });
+  it('persists Lab analysis, eligibility, and sensor provenance in IndexedDB', async () => {
+    const wrapper = shallowMount(LabTab);
     await flushPromises();
 
     const eligibility: MeasurementEligibility = {
@@ -119,7 +98,7 @@ describe('pulse variability component persistence integration', () => {
     });
   });
 
-  it('persists reactive assessment trials and links the practice routine through real IndexedDB', async () => {
+  it('persists reactive assessment trials and links the practice routine in IndexedDB', async () => {
     const wrapper = mount(ResonanceAssessment, {
       global: {
         stubs: {
@@ -136,15 +115,23 @@ describe('pulse variability component persistence integration', () => {
     vm.phase = 'SCORING';
     await wrapper.vm.$nextTick();
     vm.trials.forEach((trial, index) => {
-      trial.comfortRating = 4;
+      trial.comfortRating = index + 1;
       trial.notes = index === 0 ? 'Comfortable and steady.' : undefined;
     });
     await wrapper.vm.$nextTick();
 
+    const startedSaving = Date.now();
     await wrapper
       .findAll('button')
       .find((button) => button.text() === 'See your result')!
       .trigger('click');
+    const result = await vi.waitFor(async () => {
+      const assessments = await useHrvStorage().getAssessments();
+      expect(assessments).toHaveLength(1);
+      return assessments[0];
+    });
+    expect(+result.completedAt).toBeGreaterThanOrEqual(startedSaving);
+    expect(+result.completedAt).toBeLessThanOrEqual(Date.now());
     await wrapper
       .findAll('button')
       .find((button) => button.text() === 'Save as routine')!
@@ -155,11 +142,17 @@ describe('pulse variability component persistence integration', () => {
 
     const stored = await useHrvStorage().getAssessments();
     expect(stored).toHaveLength(1);
-    expect(stored[0].trials).toHaveLength(5);
-    expect(stored[0].trials[0]).toMatchObject({
-      rate: 6.5,
-      comfortRating: 4,
-      notes: 'Comfortable and steady.',
+    expect(stored[0]).toMatchObject({
+      id: result.id,
+      completedAt: result.completedAt,
+      selectedRate: 4.5,
+      trials: [
+        { rate: 6.5, comfortRating: 1, notes: 'Comfortable and steady.' },
+        { rate: 6, comfortRating: 2 },
+        { rate: 5.5, comfortRating: 3 },
+        { rate: 5, comfortRating: 4 },
+        { rate: 4.5, comfortRating: 5 },
+      ],
     });
     const [preset] = useStorage().getAllConfigs();
     expect(preset.id).toBeDefined();

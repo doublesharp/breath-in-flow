@@ -32,40 +32,46 @@ describe('SCG native motion startup', () => {
   afterEach(() => {
     scgService.stop();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it('captures Capacitor motion events and removes the native listener on stop', async () => {
     const remove = vi.fn().mockResolvedValue(undefined);
-    let listener:
-      | ((event: {
-          acceleration: { x: number; y: number; z: number };
-          accelerationIncludingGravity: { x: number; y: number; z: number };
-          interval: number;
-        }) => void)
-      | undefined;
-    nativeMocks.addListener.mockImplementation(async (_eventName, callback) => {
-      listener = callback;
-      return { remove };
-    });
-
-    await expect(scgService.start()).resolves.toEqual({ ok: true });
-    listener?.({
-      acceleration: { x: 0, y: 0, z: 1 },
-      accelerationIncludingGravity: { x: 0, y: 0, z: 1 },
-      interval: 10,
-    });
+    const onRawSignal = vi.fn();
+    scgService.setCallbacks({ onRawSignal });
+    nativeMocks.addListener.mockResolvedValue({ remove });
+    const pending = scgService.start();
+    expect(nativeMocks.addListener).toHaveBeenCalledWith('accel', expect.any(Function));
+    const listener = nativeMocks.addListener.mock.calls[0][1];
+    listener(motionEvent);
+    await expect(pending).resolves.toEqual({ ok: true });
+    listener(motionEvent);
+    expect(onRawSignal).toHaveBeenCalledWith(9.81, expect.any(Number));
     expect(scgService.getStatus()).toBe('capturing');
 
     scgService.stop();
     expect(remove).toHaveBeenCalledOnce();
   });
 
+  it('rejects a missing event source before registering on the native bridge', async () => {
+    vi.stubGlobal('DeviceMotionEvent', undefined);
+    await expect(scgService.start()).resolves.toMatchObject({ ok: false, reason: 'unavailable' });
+    expect(nativeMocks.addListener).not.toHaveBeenCalled();
+  });
+
   it('falls back to the web motion API when native listener registration fails', async () => {
     nativeMocks.addListener.mockRejectedValue(new Error('native listener unavailable'));
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 
-    await expect(scgService.start()).resolves.toEqual({ ok: true });
-
+    const onRawSignal = vi.fn();
+    scgService.setCallbacks({ onRawSignal });
+    const pending = scgService.start();
+    await Promise.resolve();
+    const send = () => window.dispatchEvent(Object.assign(new Event('devicemotion'), motionEvent));
+    send();
+    await expect(pending).resolves.toEqual({ ok: true });
+    send();
+    expect(onRawSignal).toHaveBeenCalledWith(9.81, expect.any(Number));
     expect(scgService.getStatus()).toBe('capturing');
     expect(warn).toHaveBeenCalledWith(
       'SCG: Capacitor Motion failed, falling back to web API:',
@@ -82,7 +88,9 @@ describe('SCG native motion startup', () => {
       return { remove: vi.fn().mockResolvedValue(undefined) };
     });
     scgService.setCallbacks({ onRawSignal });
-    await scgService.start();
+    const pending = scgService.start();
+    listener(motionEvent);
+    await pending;
 
     for (let index = 1; index <= 20; index++) {
       now.mockReturnValue(1_000 + index * 20);
@@ -104,7 +112,9 @@ describe('SCG native motion startup', () => {
     const second = scgService.start();
     expect(nativeMocks.addListener).toHaveBeenCalledOnce();
 
+    expect(first).toBe(second);
     resolveRegistration({ remove });
+    nativeMocks.addListener.mock.calls[0][1](motionEvent);
     await expect(first).resolves.toEqual({ ok: true });
     await expect(second).resolves.toEqual({ ok: true });
     scgService.stop();
@@ -119,9 +129,9 @@ describe('SCG native motion startup', () => {
     );
     const pending = scgService.start();
     scgService.stop();
-    resolveRegistration({ remove });
-
     await expect(pending).resolves.toMatchObject({ ok: false, reason: 'start-failed' });
+    resolveRegistration({ remove });
+    await Promise.resolve();
     expect(remove).toHaveBeenCalledOnce();
     expect(scgService.getStatus()).toBe('idle');
   });
@@ -143,7 +153,9 @@ describe('SCG native motion startup', () => {
     scgService.setCallbacks({ onRawSignal });
     const oldStart = scgService.start();
     scgService.stop();
-    await scgService.start();
+    const current = scgService.start();
+    callbacks[1](motionEvent);
+    await current;
 
     callbacks[0](motionEvent);
     expect(onRawSignal).not.toHaveBeenCalled();

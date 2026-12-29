@@ -9,6 +9,7 @@ import {
 } from '@breath-in-flow/shared';
 import { LAST_CONFIG_STORAGE_KEY, SKIP_CHECK_INS_STORAGE_KEY } from '@/constants/storageKeys';
 import { soundService } from '@/services/soundService';
+import { goBackInModal } from '@/composables/useModalIsolation';
 import BreathingPractice from '@/components/BreathingPractice.vue';
 
 const { keepAwakeMock, allowSleepMock, addAppListener, removeAppListener, isNativePlatform } =
@@ -47,11 +48,9 @@ const timerPhase = ref('IDLE');
 const timerPausedPhase = ref<string | null>(null);
 const timerCurrentTime = ref(0);
 const timerTotalPhaseTime = ref(0);
-const timerCurrentSet = ref(1);
 
 const createSessionMock = vi.fn();
 const addSetMock = vi.fn();
-const addExtendedHoldMock = vi.fn();
 const completeSessionMock = vi.fn();
 const cancelSessionMock = vi.fn();
 const updateSessionMock = vi.fn();
@@ -69,12 +68,21 @@ const setSoundThemeMock = vi.fn((theme: SoundTheme) => {
   soundTheme.value = theme;
 });
 
-let speakMock: ReturnType<typeof vi.fn>;
-let stopTtsMock: ReturnType<typeof vi.fn>;
-let loadVoicesMock: ReturnType<typeof vi.fn>;
-let setVoiceMock: ReturnType<typeof vi.fn>;
-let setTtsEnabledMock: ReturnType<typeof vi.fn>;
-let hasNativeSupportMock: ReturnType<typeof vi.fn>;
+const tts = vi.hoisted(() => ({
+  stop: vi.fn(),
+  speak: vi.fn(),
+  loadVoices: vi.fn(),
+  setVoiceByUri: vi.fn(),
+  setEnabled: vi.fn(),
+  hasNativeSupport: vi.fn(),
+}));
+vi.mock('@/services/ttsService', () => ({ ttsService: tts }));
+
+beforeEach(() => {
+  for (const method of Object.values(tts)) method.mockReset();
+  tts.loadVoices.mockResolvedValue([]);
+  tts.hasNativeSupport.mockReturnValue(false);
+});
 
 let lastTimerOptions: Record<string, unknown> | undefined;
 let changeAppState: (state: { isActive: boolean }) => void;
@@ -84,11 +92,12 @@ vi.mock('@/composables/useStorage', () => ({
     sessions: ref([]),
     createSession: createSessionMock,
     restoreSession: vi.fn(),
+    releaseSession: vi.fn(),
     addSetToSession: addSetMock,
-    addExtendedHoldToSet: addExtendedHoldMock,
     completeSession: completeSessionMock,
     cancelSession: cancelSessionMock,
     updateSession: updateSessionMock,
+    withJournalWrite: (write: () => void) => write(),
     createConfig: createConfigMock,
     updateConfig: updateConfigMock,
     deleteConfig: deleteConfigMock,
@@ -107,9 +116,6 @@ const hasAnyMeasurementsMock = vi.fn().mockResolvedValue(false);
 vi.mock('@/composables/useHrvStorage', () => ({
   useHrvStorage: () => ({
     hasAnyMeasurements: hasAnyMeasurementsMock,
-    saveMeasurement: vi.fn(),
-    getMeasurements: vi.fn().mockResolvedValue([]),
-    getLatestAssessment: vi.fn().mockResolvedValue(null),
   }),
 }));
 
@@ -118,7 +124,6 @@ vi.mock('@/composables/useBreathingTimer', () => {
     useBreathingTimer: (_config: unknown, options: Record<string, unknown>) => {
       lastTimerOptions = options;
       return {
-        // component expects refs like `phase.value` etc.
         phase: timerPhase,
         pausedPhase: timerPausedPhase,
         currentTime: timerCurrentTime,
@@ -126,7 +131,7 @@ vi.mock('@/composables/useBreathingTimer', () => {
         isRunning,
         breathingScale: ref(1.0),
         currentRepetition: ref(1),
-        currentSet: timerCurrentSet,
+        currentSet: ref(1),
         extendedHoldElapsed: ref(0),
         isFirstExtendedHold: ref(true),
         start: startMock,
@@ -142,34 +147,15 @@ vi.mock('@/composables/useBreathingTimer', () => {
   };
 });
 
-vi.mock('@/services/ttsService', () => ({
-  ttsService: {
-    get stop() {
-      stopTtsMock = stopTtsMock ?? vi.fn();
-      return stopTtsMock;
+function mountPanel({ attach = false, selected = false } = {}) {
+  return mount(BreathingPractice, {
+    attachTo: attach ? document.body : undefined,
+    global: {
+      stubs: ['BreathingVisualizer'],
+      provide: { selectedConfig: ref(selected ? {} : null) },
     },
-    get speak() {
-      speakMock = speakMock ?? vi.fn();
-      return speakMock;
-    },
-    get loadVoices() {
-      loadVoicesMock = loadVoicesMock ?? vi.fn().mockResolvedValue([]);
-      return loadVoicesMock;
-    },
-    get setVoiceByUri() {
-      setVoiceMock = setVoiceMock ?? vi.fn();
-      return setVoiceMock;
-    },
-    get setEnabled() {
-      setTtsEnabledMock = setTtsEnabledMock ?? vi.fn();
-      return setTtsEnabledMock;
-    },
-    get hasNativeSupport() {
-      hasNativeSupportMock = hasNativeSupportMock ?? vi.fn().mockReturnValue(false);
-      return hasNativeSupportMock;
-    },
-  },
-}));
+  });
+}
 
 const page = new DOMWrapper(document.body);
 const settingsSelector = '[aria-labelledby="configure-practice-title"]';
@@ -191,16 +177,9 @@ function settingSwitch(name: string) {
 
 describe('BreathingPractice.vue', () => {
   beforeEach(() => {
-    window.alert = vi.fn();
     document.body.style.overflow = '';
     localStorage.clear();
     vi.clearAllMocks();
-    speakMock = vi.fn();
-    stopTtsMock = vi.fn();
-    loadVoicesMock = vi.fn().mockResolvedValue([]);
-    setVoiceMock = vi.fn();
-    setTtsEnabledMock = vi.fn();
-    hasNativeSupportMock = vi.fn().mockReturnValue(false);
     lastTimerOptions = undefined;
     isNativePlatform.mockReturnValue(true);
     removeAppListener.mockResolvedValue(undefined);
@@ -220,13 +199,16 @@ describe('BreathingPractice.vue', () => {
     timerPausedPhase.value = null;
     timerCurrentTime.value = 0;
     timerTotalPhaseTime.value = 0;
-    timerCurrentSet.value = 1;
     soundTheme.value = 'wood';
     setSoundThemeMock.mockImplementation((theme) => {
       soundTheme.value = theme;
     });
     getAllConfigsMock.mockReturnValue([]);
     getSessionMock.mockReturnValue({ id: 'test-session', sets: [] });
+    for (const save of [addSetMock, completeSessionMock, cancelSessionMock, updateSessionMock]) {
+      save.mockImplementation((id: string) => ({ id, sets: [] }));
+    }
+    deleteSessionMock.mockReturnValue(true);
     keepAwakeMock.mockResolvedValue(undefined);
     allowSleepMock.mockResolvedValue(undefined);
   });
@@ -272,7 +254,7 @@ describe('BreathingPractice.vue', () => {
       'herb_breathing_last_config',
       JSON.stringify({ ttsVoice: 'saved-device', ttsEnabled: true })
     );
-    loadVoicesMock.mockResolvedValue([
+    tts.loadVoices.mockResolvedValue([
       {
         voiceURI: 'kokoro:af_heart',
         name: 'Kokoro Heart',
@@ -283,7 +265,7 @@ describe('BreathingPractice.vue', () => {
     ]);
     mount(BreathingPractice);
     await flushPromises();
-    expect(setVoiceMock).toHaveBeenLastCalledWith('saved-device');
+    expect(tts.setVoiceByUri).toHaveBeenLastCalledWith('saved-device');
   });
 
   it('restores the last preset when its metadata dates have been serialized', async () => {
@@ -296,7 +278,7 @@ describe('BreathingPractice.vue', () => {
         updatedAt: '2026-10-02T10:00:00.000Z',
       })
     );
-    const wrapper = mount(BreathingPractice, { global: { stubs: ['BreathingVisualizer'] } });
+    const wrapper = mountPanel();
     const vm = wrapper.vm as unknown as {
       config: { name: string; inhaleTime: number; createdAt: Date; updatedAt: Date };
     };
@@ -311,7 +293,7 @@ describe('BreathingPractice.vue', () => {
       throw new Error('Storage unavailable');
     });
     try {
-      const wrapper = mount(BreathingPractice, { global: { stubs: ['BreathingVisualizer'] } });
+      const wrapper = mountPanel();
       expect(wrapper.get('[data-testid="practice-panel"]').text()).toContain('Quick Practice');
       expect(read).toHaveBeenCalledWith('herb_breathing_last_config');
     } finally {
@@ -320,7 +302,7 @@ describe('BreathingPractice.vue', () => {
   });
 
   it('flushes valid settings when leaving before the debounce fires', async () => {
-    const wrapper = mount(BreathingPractice, { global: { stubs: ['BreathingVisualizer'] } });
+    const wrapper = mountPanel();
     const vm = wrapper.vm as unknown as { config: { inhaleTime: number } };
     vm.config.inhaleTime = 9;
     await nextTick();
@@ -336,7 +318,7 @@ describe('BreathingPractice.vue', () => {
       'herb_breathing_last_config',
       JSON.stringify({ name: 'Saved', inhaleTime: 7 })
     );
-    const wrapper = mount(BreathingPractice, { global: { stubs: ['BreathingVisualizer'] } });
+    const wrapper = mountPanel();
     try {
       const vm = wrapper.vm as unknown as { config: { inhaleTime: number } };
       vm.config.inhaleTime = 0;
@@ -350,6 +332,67 @@ describe('BreathingPractice.vue', () => {
       wrapper.unmount();
       vi.useRealTimers();
     }
+  });
+
+  it('keeps settings open when an immediate save fails', async () => {
+    mount(BreathingPractice, { props: { openSettings: true } });
+    await flushPromises();
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('Storage full');
+    });
+    try {
+      await buttonWithText(page.get(settingsSelector), 'Use these settings').trigger('click');
+      expect(page.get('[data-testid="config-save-error"]').text()).toContain('could not be saved');
+    } finally {
+      write.mockRestore();
+    }
+    await buttonWithText(page.get(settingsSelector), 'Use these settings').trigger('click');
+    expect(page.find(settingsSelector).exists()).toBe(false);
+  });
+
+  it('restores the check-in checkbox after a rejected preference and allows retry', async () => {
+    const wrapper = mount(BreathingPractice);
+    await buttonWithText(wrapper, 'Start practice').trigger('click');
+    const box = page.get<HTMLInputElement>('[data-testid="checkin-skip-always"]');
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => {
+      throw new Error('Storage full');
+    });
+    try {
+      await box.setValue(true);
+      await nextTick();
+      expect(box.element.checked).toBe(false);
+      expect(page.get('[role="alert"]').text()).toContain('could not be saved');
+      await box.setValue(true);
+      expect(localStorage.getItem(SKIP_CHECK_INS_STORAGE_KEY)).toBe('true');
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it('releases audio and wake requests while a manual set break is backgrounded', async () => {
+    const stop = vi.fn();
+    const start = vi
+      .spyOn(soundService, 'startAmbience')
+      .mockReturnValue({ stop, setVolume: vi.fn() });
+    onTestFinished(() => {
+      start.mockRestore();
+    });
+    const wrapper = mount(BreathingPractice);
+    const vm = wrapper.vm as unknown as { ambience: string };
+    vm.ambience = 'rain';
+    isRunning.value = true;
+    timerPhase.value = 'SET_COMPLETE';
+    await flushPromises();
+    allowSleepMock.mockClear();
+    changeAppState({ isActive: false });
+    await flushPromises();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(allowSleepMock).toHaveBeenCalledOnce();
+    expect(pauseMock).not.toHaveBeenCalled();
+    changeAppState({ isActive: true });
+    await flushPromises();
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(keepAwakeMock).toHaveBeenCalledTimes(2);
   });
 
   it('reports a settings write failure and lets the user retry', async () => {
@@ -383,8 +426,24 @@ describe('BreathingPractice.vue', () => {
     }
   });
 
+  it('does not set a voice after leaving Practice during discovery', async () => {
+    localStorage.setItem(LAST_CONFIG_STORAGE_KEY, JSON.stringify({ ttsEnabled: true }));
+    let resolve!: (voices: unknown[]) => void;
+    tts.loadVoices.mockReturnValueOnce(
+      new Promise((done) => {
+        resolve = done;
+      })
+    );
+    const wrapper = mountPanel();
+    wrapper.unmount();
+    tts.setVoiceByUri.mockClear();
+    resolve([{ voiceURI: 'kokoro:af_bella', lang: 'en' }]);
+    await flushPromises();
+    expect(tts.setVoiceByUri).not.toHaveBeenCalled();
+  });
+
   it('lists Kokoro first even when another English default voice sorts earlier', async () => {
-    loadVoicesMock.mockResolvedValue([
+    tts.loadVoices.mockResolvedValue([
       {
         voiceURI: 'kokoro:af_heart',
         name: 'Kokoro Heart',
@@ -436,32 +495,16 @@ describe('BreathingPractice.vue', () => {
     picker.dispatchEvent(new Event('change', { bubbles: true }));
     await nextTick();
     await page.get('button[aria-label="Test voice"]').trigger('click');
-    expect(setVoiceMock).toHaveBeenLastCalledWith('kokoro:af_bella');
-    expect(speakMock).toHaveBeenLastCalledWith('Full Breath In');
+    expect(tts.setVoiceByUri).toHaveBeenLastCalledWith('kokoro:af_bella');
+    expect(tts.speak).toHaveBeenLastCalledWith('Full Breath In');
   });
 
   it('calls start when Start button clicked', async () => {
     isRunning.value = false;
     createSessionMock.mockReturnValue({ id: 'sess-start', sets: [] });
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: {
-          selectedConfig: ref({}),
-          clearSelectedConfig: vi.fn(),
-        },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
-    const buttons = wrapper.findAll('button');
-    const startBtn = buttons.find((b) => b.text().toLowerCase().includes('start'));
-    expect(startBtn).toBeTruthy();
-    await startBtn!.trigger('click');
-    // Resolve the optional pre-session check-in before the timer starts.
-    await nextTick();
-    const skipCheckIn = document.body.querySelector<HTMLElement>('[data-testid="checkin-skip"]');
-    expect(skipCheckIn).not.toBeNull();
-    skipCheckIn?.click();
-    await nextTick();
+    const wrapper = mountPanel({ selected: true });
+    await buttonWithText(wrapper, 'Start practice').trigger('click');
+    await page.get('[data-testid="checkin-skip"]').trigger('click');
     expect(startMock).toHaveBeenCalled();
   });
 
@@ -469,7 +512,7 @@ describe('BreathingPractice.vue', () => {
     mount(BreathingPractice, { props: { openSettings: true }, attachTo: document.body });
     await flushPromises();
 
-    for (const [name, initial] of [
+    const settings = [
       ['Hold after each set', false],
       ['Then a second hold', false],
       ['Beat', true],
@@ -477,79 +520,48 @@ describe('BreathingPractice.vue', () => {
       ['Hide countdown', false],
       ['Start with a 3-second countdown', false],
       ['Check-ins', true],
-    ] as const) {
+    ] as const;
+    for (const [name, initial] of settings) {
       const setting = settingSwitch(name);
       expect(setting.attributes('aria-checked')).toBe(String(initial));
       await setting.trigger('click');
       expect(setting.attributes('aria-checked')).toBe(String(!initial));
     }
+    for (const [name, initial] of [...settings].reverse()) {
+      await settingSwitch(name).trigger('click');
+      expect(settingSwitch(name).attributes('aria-checked')).toBe(String(initial));
+    }
   });
 
   it('calls pause when Pause button clicked', async () => {
     isRunning.value = true;
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: {
-          selectedConfig: ref({}),
-          clearSelectedConfig: vi.fn(),
-        },
-        stubs: ['BreathingVisualizer'],
-      },
-      attachTo: document.body,
-    });
+    mountPanel({ attach: true, selected: true });
     await nextTick();
 
-    // The pause button is in the fullscreen modal teleported to body
-    // Use a more specific selector to find the Pause button by its text content
-    const buttons = Array.from(
-      document.querySelectorAll<HTMLButtonElement>('[data-testid="session-dialog"] button')
-    );
-    const pauseBtn = buttons.find((btn) => btn.textContent?.trim() === 'Pause')!;
-
-    expect(pauseBtn).toBeTruthy();
-    stopTtsMock.mockClear();
-    pauseBtn.click();
-    await nextTick();
+    tts.stop.mockClear();
+    await buttonWithText(page.get('[data-testid="session-dialog"]'), 'Pause').trigger('click');
     expect(pauseMock).toHaveBeenCalledOnce();
-    expect(stopTtsMock).toHaveBeenCalledOnce();
-
-    wrapper.unmount();
+    expect(tts.stop).toHaveBeenCalledOnce();
   });
 
   it('pauses an active practice on backgrounding and preserves it for explicit resume', async () => {
     const setSoundEnabled = vi.spyOn(soundService, 'setEnabled');
     const activeSession = { id: 'session-mobile', sets: [] };
     createSessionMock.mockReturnValueOnce(activeSession);
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: {
-          selectedConfig: ref(null),
-          clearSelectedConfig: vi.fn(),
-        },
-        stubs: ['BreathingVisualizer'],
-      },
-      attachTo: document.body,
-    });
+    const wrapper = mountPanel({ attach: true });
 
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text().toLowerCase().includes('start'))!
-      .trigger('click');
-    await nextTick();
-    const skipCheckIn = document.body.querySelector<HTMLElement>('[data-testid="checkin-skip"]');
-    expect(skipCheckIn).not.toBeNull();
-    skipCheckIn?.click();
-    await nextTick();
+    await buttonWithText(wrapper, 'Start practice').trigger('click');
+    await page.get('[data-testid="checkin-skip"]').trigger('click');
     isRunning.value = true;
     await nextTick();
 
     expect(addAppListener).toHaveBeenCalledExactlyOnceWith('appStateChange', expect.any(Function));
-    stopTtsMock.mockClear();
+    tts.stop.mockClear();
     changeAppState({ isActive: false });
     await nextTick();
 
     expect(pauseMock).toHaveBeenCalledOnce();
-    expect(stopTtsMock).toHaveBeenCalled();
+    expect(tts.stop).toHaveBeenCalled();
     expect(setSoundEnabled).toHaveBeenLastCalledWith(false);
     setSoundEnabled.mockRestore();
     expect(timerIsPaused.value).toBe(true);
@@ -573,7 +585,7 @@ describe('BreathingPractice.vue', () => {
 
   it('does not bind native app state events or pause on browser visibility changes', async () => {
     isNativePlatform.mockReturnValue(false);
-    mount(BreathingPractice, { global: { stubs: ['BreathingVisualizer'] } });
+    mountPanel();
     isRunning.value = true;
     const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
     try {
@@ -589,23 +601,31 @@ describe('BreathingPractice.vue', () => {
 
   it('keeps the screen on during a session in a browser and lets it sleep while paused', async () => {
     isNativePlatform.mockReturnValue(false);
-    const wrapper = mount(BreathingPractice, { global: { stubs: ['BreathingVisualizer'] } });
+    const release = vi.fn().mockResolvedValue(undefined);
+    const request = vi.fn().mockResolvedValue({ released: false, release });
+    const original = Object.getOwnPropertyDescriptor(navigator, 'wakeLock');
+    Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request } });
+    onTestFinished(() => {
+      if (original) Object.defineProperty(navigator, 'wakeLock', original);
+      else Reflect.deleteProperty(navigator, 'wakeLock');
+    });
+    mountPanel();
     isRunning.value = true;
     await flushPromises();
-    expect(keepAwakeMock).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledExactlyOnceWith('screen');
+    expect(keepAwakeMock).not.toHaveBeenCalled();
 
     timerIsPaused.value = true;
     await flushPromises();
-    expect(allowSleepMock).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledOnce();
 
     // A browser may refuse, for example while saving battery. The session goes on.
-    keepAwakeMock.mockRejectedValueOnce(new Error('Screen Wake Lock refused'));
+    request.mockRejectedValueOnce(new Error('Screen Wake Lock refused'));
     timerIsPaused.value = false;
     await flushPromises();
-    expect(keepAwakeMock).toHaveBeenCalledTimes(2);
+    expect(request).toHaveBeenCalledTimes(2);
     expect(pauseMock).not.toHaveBeenCalled();
     isRunning.value = false;
-    wrapper.unmount();
   });
 
   it('reconciles to asleep when backgrounding occurs while keep-awake is still pending', async () => {
@@ -615,15 +635,7 @@ describe('BreathingPractice.vue', () => {
         resolveKeepAwake = resolve;
       })
     );
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: {
-          selectedConfig: ref(null),
-          clearSelectedConfig: vi.fn(),
-        },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
+    mountPanel();
 
     isRunning.value = true;
     await nextTick();
@@ -638,7 +650,6 @@ describe('BreathingPractice.vue', () => {
     await flushPromises();
 
     expect(allowSleepMock).toHaveBeenCalledOnce();
-    wrapper.unmount();
   });
 
   it('presents a focused modal session and hides background controls while running', async () => {
@@ -648,16 +659,7 @@ describe('BreathingPractice.vue', () => {
     trigger.focus();
 
     isRunning.value = false;
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: {
-          selectedConfig: ref({}),
-          clearSelectedConfig: vi.fn(),
-        },
-        stubs: ['BreathingVisualizer'],
-      },
-      attachTo: document.body,
-    });
+    const wrapper = mountPanel({ attach: true, selected: true });
 
     isRunning.value = true;
     await nextTick();
@@ -713,163 +715,79 @@ describe('BreathingPractice.vue', () => {
 
   it('labels the stop confirmation as an alert dialog and focuses the safe action', async () => {
     isRunning.value = true;
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: {
-          selectedConfig: ref({}),
-          clearSelectedConfig: vi.fn(),
-        },
-        stubs: ['BreathingVisualizer'],
-      },
-      attachTo: document.body,
-    });
+    mountPanel({ attach: true, selected: true });
     await nextTick();
 
-    (wrapper.vm as unknown as { confirmExit: () => void }).confirmExit();
+    const stop = page.get('[data-testid="session-header-exit"]');
+    expect(stop.text()).toBe('Stop');
+    await stop.trigger('click');
     await nextTick();
-    await nextTick();
-
     const cancel = document.activeElement as HTMLButtonElement;
     const confirmation = cancel.closest('[data-testid="stop-confirmation"]') as HTMLElement;
     expect(cancel.dataset.testid).toBe('cancel-stop');
     expect(confirmation.getAttribute('role')).toBe('alertdialog');
     expect(confirmation.getAttribute('aria-modal')).toBe('true');
     expect(confirmation.getAttribute('aria-labelledby')).toBe('stop-session-title');
-    expect(cancel).toBeTruthy();
-
-    wrapper.unmount();
   });
 
   it('keeps the completion view visible after the timer stops running', async () => {
     isRunning.value = false;
     timerPhase.value = 'SESSION_COMPLETE';
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: {
-          selectedConfig: ref({}),
-          clearSelectedConfig: vi.fn(),
-        },
-        stubs: ['BreathingVisualizer'],
-      },
-      attachTo: document.body,
-    });
+    mountPanel({ attach: true, selected: true });
     await nextTick();
 
     const sessionDialog = document.body.querySelector('[data-testid="session-dialog"]');
     expect(sessionDialog).toBeTruthy();
     expect(sessionDialog?.textContent).toContain('Practice complete');
-
-    wrapper.unmount();
   });
 
-  it('opens the safe stop confirmation when Escape is pressed during a session', async () => {
-    isRunning.value = true;
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: {
-          selectedConfig: ref({}),
-          clearSelectedConfig: vi.fn(),
-        },
-        stubs: ['BreathingVisualizer'],
-      },
-      attachTo: document.body,
-    });
-    await nextTick();
+  it.each(['Escape', 'Back'])(
+    'routes %s through the topmost dialog during a session',
+    async (action) => {
+      isRunning.value = true;
+      mount(BreathingPractice, { attachTo: document.body });
+      await flushPromises();
 
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-    await nextTick();
-    await nextTick();
-
-    const confirmation = document.body.querySelector(
-      '[data-testid="stop-confirmation"]'
-    ) as HTMLElement;
-    expect(confirmation.style.display).not.toBe('none');
-    expect((document.activeElement as HTMLElement).dataset.testid).toBe('cancel-stop');
-
-    wrapper.unmount();
-  });
-
-  it('routes system Back through the visible practice layer before closing the session', async () => {
-    isRunning.value = true;
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: {
-          selectedConfig: ref({}),
-          clearSelectedConfig: vi.fn(),
-        },
-        stubs: ['BreathingVisualizer'],
-      },
-      attachTo: document.body,
-    });
-    await nextTick();
-
-    const vm = wrapper.vm as unknown as {
-      handleSystemBack: () => boolean;
-      showStopConfirmation: boolean;
-    };
-    expect(vm.handleSystemBack()).toBe(true);
-    await nextTick();
-    expect(vm.showStopConfirmation).toBe(true);
-
-    expect(vm.handleSystemBack()).toBe(true);
-    await nextTick();
-    expect(vm.showStopConfirmation).toBe(false);
-
-    wrapper.unmount();
-  });
+      async function dismiss() {
+        if (action === 'Escape')
+          await new DOMWrapper(document.activeElement!).trigger('keydown', { key: 'Escape' });
+        else expect(goBackInModal()).toBe(true);
+        await flushPromises();
+      }
+      await dismiss();
+      expect(page.get('[data-testid="cancel-stop"]').element).toBe(document.activeElement);
+      await dismiss();
+      expect(page.find('[data-testid="stop-confirmation"]').exists()).toBe(false);
+      expect(page.get('[data-testid="session-dialog"]').element).toBe(document.activeElement);
+    }
+  );
 
   it('applies safe-area padding to the full-screen practice dialog', async () => {
     isRunning.value = true;
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-      attachTo: document.body,
-    });
+    mountPanel({ attach: true });
     await nextTick();
 
     const dialog = document.body.querySelector('[data-testid="session-dialog"]');
     expect(dialog?.classList.contains('safe-area-top')).toBe(true);
     expect(dialog?.classList.contains('safe-area-bottom')).toBe(true);
     expect(dialog?.classList.contains('safe-area-x')).toBe(true);
-
-    wrapper.unmount();
   });
 
   it('resets session notes when starting a new session', async () => {
     isRunning.value = false;
     createSessionMock.mockReturnValue({ id: 'sess-notes', sets: [] });
 
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: {
-          selectedConfig: ref({}),
-          clearSelectedConfig: vi.fn(),
-        },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
+    const wrapper = mountPanel({ selected: true });
 
-    const vm = wrapper.vm as unknown as Record<string, unknown>;
-    (vm as { sessionNotes?: string }).sessionNotes = 'Old notes';
-    await nextTick();
-
-    (vm as { startExercise?: () => void }).startExercise?.();
-    (vm as { continueSessionStart?: () => void }).continueSessionStart?.();
-    await nextTick();
-
-    expect((vm as { sessionNotes?: string }).sessionNotes).toBe('');
-    wrapper.unmount();
+    const vm = wrapper.vm as unknown as { sessionNotes: string };
+    vm.sessionNotes = 'Old notes';
+    await buttonWithText(wrapper, 'Start practice').trigger('click');
+    await page.get('[data-testid="checkin-skip"]').trigger('click');
+    expect(vm.sessionNotes).toBe('');
   });
 
   it('blocks session creation when the current breathing settings are invalid', async () => {
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
+    const wrapper = mountPanel();
     const vm = wrapper.vm as unknown as {
       config: { inhaleTime: number };
       configValidationError: string;
@@ -888,12 +806,7 @@ describe('BreathingPractice.vue', () => {
   it('records repetitions, timed holds, completed sets, and session completion', async () => {
     const session = { id: 'session-recording', sets: [] };
     createSessionMock.mockReturnValue(session);
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
+    const wrapper = mountPanel();
     const vm = wrapper.vm as unknown as {
       config: { extendedHoldMode: string; extendedHoldDuration: number };
       currentSetData: {
@@ -940,12 +853,7 @@ describe('BreathingPractice.vue', () => {
   it('persists a partial set before marking an interrupted session cancelled', () => {
     createSessionMock.mockReturnValue({ id: 'session-partial', sets: [] });
     getSessionMock.mockReturnValue({ id: 'session-partial', sets: [] });
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
+    const wrapper = mountPanel();
     const vm = wrapper.vm as unknown as {
       currentSetData: { completedRepetitions: number };
       startExercise: () => void;
@@ -963,17 +871,13 @@ describe('BreathingPractice.vue', () => {
       expect.objectContaining({ setNumber: 1, completedRepetitions: 2 })
     );
     expect(cancelSessionMock).toHaveBeenCalledWith('session-partial');
+    expect(addSetMock).toHaveBeenCalledBefore(cancelSessionMock);
     expect(stopMock).toHaveBeenCalled();
   });
 
   it('discards the session record when the user exits without saving', () => {
     createSessionMock.mockReturnValue({ id: 'session-discarded', sets: [] });
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
+    const wrapper = mountPanel();
     const vm = wrapper.vm as unknown as {
       startExercise: () => void;
       continueSessionStart: () => void;
@@ -991,12 +895,7 @@ describe('BreathingPractice.vue', () => {
 
   it('requires confirmation before replacing a preset with the same name', async () => {
     getAllConfigsMock.mockReturnValue([{ id: 'preset-old', name: 'Evening Reset' }]);
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
+    const wrapper = mountPanel();
     const vm = wrapper.vm as unknown as {
       config: { id?: string; createdAt?: Date; updatedAt?: Date };
       configName: string;
@@ -1030,10 +929,7 @@ describe('BreathingPractice.vue', () => {
   it('keeps practice active when the stop confirmation is cancelled', async () => {
     isRunning.value = true;
     timerPhase.value = 'INHALE';
-    mount(BreathingPractice, {
-      attachTo: document.body,
-      global: { stubs: ['BreathingVisualizer'] },
-    });
+    mountPanel({ attach: true });
     await nextTick();
 
     const session = page.get('[data-testid="session-dialog"]');
@@ -1048,16 +944,13 @@ describe('BreathingPractice.vue', () => {
   });
 
   it('starts the next set by hand between sets', async () => {
-    const wrapper = mount(BreathingPractice, { global: { stubs: ['BreathingVisualizer'] } });
+    const wrapper = mountPanel();
     timerPhase.value = 'SET_COMPLETE';
     isRunning.value = true;
     await nextTick();
-    const button = Array.from(document.body.querySelectorAll('button')).find((element) =>
-      element.textContent?.includes('Start set 2')
+    await buttonWithText(page.get('[data-testid="session-dialog"]'), 'Start set 2').trigger(
+      'click'
     );
-    expect(button).toBeDefined();
-    button!.click();
-    await nextTick();
     expect(nextSetMock).toHaveBeenCalledOnce();
     expect(
       (wrapper.vm as unknown as { currentSetData: { setNumber: number } }).currentSetData
@@ -1065,7 +958,7 @@ describe('BreathingPractice.vue', () => {
   });
 
   it('counts down the rest once and lets the next set start early', async () => {
-    const wrapper = mount(BreathingPractice, { attachTo: document.body });
+    mount(BreathingPractice, { attachTo: document.body });
     timerPhase.value = 'SET_REST';
     timerCurrentTime.value = 42;
     timerTotalPhaseTime.value = 60;
@@ -1080,7 +973,6 @@ describe('BreathingPractice.vue', () => {
     await buttonWithText(session, 'Start set 2').trigger('click');
     expect(nextSetMock).toHaveBeenCalledOnce();
     isRunning.value = false;
-    wrapper.unmount();
   });
 
   it('exposes a bounded rest-between-sets configuration field', async () => {
@@ -1094,8 +986,6 @@ describe('BreathingPractice.vue', () => {
     expect(page.get(`#${input.attributes('aria-describedby')}`).text()).toBe(
       '0 waits for you to start the next set.'
     );
-
-    wrapper.unmount();
   });
 
   it('warns accessibly when the preset name is empty', async () => {
@@ -1108,6 +998,12 @@ describe('BreathingPractice.vue', () => {
     expect(alert.text()).toContain('Give your routine a name first.');
     expect(alert.get('svg').classes()).toContain('text-clay');
     expect(createConfigMock).not.toHaveBeenCalled();
+    await buttonWithText(alert, 'OK').trigger('click');
+    await page.get('#routine-name').setValue('Morning');
+    await buttonWithText(page.get(settingsSelector), 'Save routine').trigger('click');
+    expect(createConfigMock).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ name: 'Morning' })
+    );
   });
 
   it.each(['create', 'overwrite'])(
@@ -1265,7 +1161,7 @@ describe('BreathingPractice.vue', () => {
     expect(error()).toBe('Breaths per set: Enter a whole number');
     await settings.get('#practice-repetitions').setValue('4');
     await settings.get('#extended-hold-duration').setValue('0');
-    expect(error()).toBe('Hold time: A timed hold needs at least 1 second');
+    expect(error()).toBe('Hold time: Enter a hold time greater than zero');
   });
 
   it.each([
@@ -1451,19 +1347,9 @@ describe('BreathingPractice.vue', () => {
   });
 
   describe('BreathingPractice TIMED extended hold and stopExercise', () => {
-    beforeEach(() => {
-      createSessionMock.mockReset();
-      addSetMock.mockReset();
-      addExtendedHoldMock.mockReset();
-      completeSessionMock.mockReset();
-      cancelSessionMock.mockReset();
-      updateSessionMock.mockReset();
-      createConfigMock.mockReset();
-    });
-
     it('records both timed hold targets and actual durations in the saved set', async () => {
       createSessionMock.mockReturnValue({ id: 'sess-100', sets: [] });
-      const wrapper = mount(BreathingPractice, { global: { stubs: ['BreathingVisualizer'] } });
+      const wrapper = mountPanel();
       const vm = wrapper.vm as unknown as {
         config: {
           extendedHoldEnabled: boolean;
@@ -1518,7 +1404,7 @@ describe('BreathingPractice.vue', () => {
 
     it('stopExercise stops the timer and clears active session data', async () => {
       createSessionMock.mockReturnValue({ id: 'sess-101', sets: [] });
-      const wrapper = mount(BreathingPractice, { global: { stubs: ['BreathingVisualizer'] } });
+      const wrapper = mountPanel();
       const vm = wrapper.vm as unknown as {
         startExercise: () => void;
         continueSessionStart: () => void;
@@ -1556,7 +1442,7 @@ describe('BreathingPractice.vue', () => {
       const panel = wrapper.get('[data-testid="practice-panel"]');
       expect(panel.get('h2').text()).toBe('Preset A');
       expect(panel.findAll('dl > div')[0].text()).toBe('Inhale3s');
-      expect(setVoiceMock).toHaveBeenLastCalledWith('kokoro:bf_emma');
+      expect(tts.setVoiceByUri).toHaveBeenLastCalledWith('kokoro:bf_emma');
       expect(clearMock).toHaveBeenCalled();
     });
 
@@ -1664,19 +1550,14 @@ describe('BreathingPractice.vue', () => {
       await nextTick();
       expect(dialog.find('[role="alert"]').exists()).toBe(false);
       expect(updateSessionMock.mock.calls).toEqual([
-        ['with-notes', { notes: 'The second set' }],
-        ['with-notes', { notes: 'The second set felt more comfortable.' }],
+        ['with-notes', { notes: 'The second set' }, ''],
+        ['with-notes', { notes: 'The second set felt more comfortable.' }, ''],
       ]);
     });
 
     it('announces phases when TTS enabled', async () => {
       isRunning.value = false;
-      const wrapper = mount(BreathingPractice, {
-        global: {
-          provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-          stubs: ['BreathingVisualizer'],
-        },
-      });
+      const wrapper = mountPanel();
 
       const vm = wrapper.vm as unknown as Record<string, unknown>;
       (vm as { config: { ttsEnabled: boolean } }).config.ttsEnabled = true;
@@ -1686,44 +1567,22 @@ describe('BreathingPractice.vue', () => {
         ((phase: string, state: unknown) => void) | undefined;
       expect(onPhaseChange).toBeDefined();
       onPhaseChange?.('INHALE', { currentTime: 2, totalPhaseTime: 4 });
-      expect(speakMock).toHaveBeenCalledWith('Full Breath In', { targetDurationSeconds: 2 });
-
-      wrapper.unmount();
+      expect(tts.speak).toHaveBeenCalledWith('Full Breath In', { targetDurationSeconds: 2 });
     });
   });
 
   it('shows Lab CTA when no HRV data exists', async () => {
-    localStorage.removeItem('lab-cta-dismissed');
     hasAnyMeasurementsMock.mockResolvedValue(false);
 
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: {
-          selectedConfig: ref(null),
-          clearSelectedConfig: vi.fn(),
-        },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
+    const wrapper = mountPanel();
 
-    // Wait for async onMounted to resolve
-    await nextTick();
-    await nextTick();
-    await new Promise((r) => setTimeout(r, 10));
-    await nextTick();
-
+    await flushPromises();
     expect(wrapper.text()).toContain('Explore Pulse Variability');
-    wrapper.unmount();
   });
 
   it('persists Lab CTA dismissal so it stays out of the training flow', async () => {
     hasAnyMeasurementsMock.mockResolvedValue(false);
-    const wrapper = mount(BreathingPractice, {
-      global: {
-        provide: { selectedConfig: ref(null), clearSelectedConfig: vi.fn() },
-        stubs: ['BreathingVisualizer'],
-      },
-    });
+    const wrapper = mountPanel();
     await flushPromises();
     const vm = wrapper.vm as unknown as { dismissLabCta: () => void; showLabCta: boolean };
     expect(vm.showLabCta).toBe(true);

@@ -1,7 +1,13 @@
 /// <reference types="node" />
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { waitForUpdate } from '../timing';
-import { DOMWrapper, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
+import {
+  DOMWrapper,
+  enableAutoUnmount,
+  flushPromises,
+  mount,
+  type VueWrapper,
+} from '@vue/test-utils';
 import { defineComponent, inject, nextTick, type Ref } from 'vue';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -10,6 +16,7 @@ import { AppConfig, DEFAULT_BREATHING_CONFIG, type BreathingConfig } from '@brea
 import { usePreferences } from '../../src/composables';
 import { reloadPreferencesForTesting } from '../../src/composables/usePreferences';
 import { resetStorageForTesting, useStorage } from '@/composables/useStorage';
+import * as supportService from '@/services/supportService';
 import * as permissionService from '../../src/services/permissionService';
 import { ttsService } from '@/services/ttsService';
 import { LAST_CONFIG_STORAGE_KEY } from '@/constants/storageKeys';
@@ -18,7 +25,8 @@ const nativeAppMocks = vi.hoisted(() => ({
   addListener: vi.fn(),
   getLaunchUrl: vi.fn().mockResolvedValue(undefined),
   exitApp: vi.fn(),
-  remove: vi.fn(),
+  removeBack: vi.fn(),
+  removeShortcut: vi.fn(),
   backHandler: undefined as undefined | (() => void),
 }));
 
@@ -52,9 +60,17 @@ function tab(wrapper: VueWrapper, name: string, layout = 'mobile') {
     .find((button) => button.text() === name)!;
 }
 
+enableAutoUnmount(afterEach);
+
 describe('App.vue', () => {
   // Vue can still be resolving a lazy tab after its wrapper has been unmounted.
-  afterEach(() => vi.dynamicImportSettled());
+  afterEach(async () => {
+    await vi.dynamicImportSettled();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    document.documentElement.removeAttribute('data-held');
+    document.body.replaceChildren();
+  });
 
   beforeEach(() => {
     localStorage.clear();
@@ -63,8 +79,12 @@ describe('App.vue', () => {
     vi.clearAllMocks();
     nativeAppMocks.backHandler = undefined;
     nativeAppMocks.addListener.mockImplementation(async (event: string, handler: () => void) => {
-      if (event === 'backButton') nativeAppMocks.backHandler = handler;
-      return { remove: nativeAppMocks.remove };
+      if (event === 'backButton') {
+        nativeAppMocks.backHandler = handler;
+        return { remove: nativeAppMocks.removeBack };
+      }
+      if (event === 'appUrlOpen') return { remove: nativeAppMocks.removeShortcut };
+      return { remove: vi.fn() };
     });
   });
 
@@ -89,7 +109,21 @@ describe('App.vue', () => {
 
     wrapper.unmount();
     await nextTick();
-    expect(nativeAppMocks.remove).toHaveBeenCalledTimes(2);
+    expect(nativeAppMocks.removeBack).toHaveBeenCalledOnce();
+    expect(nativeAppMocks.removeShortcut).toHaveBeenCalledOnce();
+  });
+
+  it('prunes stale backups at launch and removes both listeners even if unmounted immediately', async () => {
+    const prune = vi.spyOn(supportService, 'pruneCachedBackups').mockResolvedValue(undefined);
+    const clear = vi.spyOn(supportService, 'clearCachedBackups');
+    const wrapper = mount(App, { global: { stubs: childStubs } });
+    wrapper.unmount();
+    await flushPromises();
+    expect(prune).toHaveBeenCalledOnce();
+    expect(clear).not.toHaveBeenCalled();
+    expect(nativeAppMocks.removeBack).toHaveBeenCalledOnce();
+    expect(nativeAppMocks.removeShortcut).toHaveBeenCalledOnce();
+    expect(nativeAppMocks.getLaunchUrl).not.toHaveBeenCalled();
   });
 
   it('accepts a cold shortcut and leaves the same paused session open on a warm shortcut', async () => {
@@ -221,12 +255,16 @@ describe('App.vue', () => {
   it('starts each tab at the top of the page, with its header', async () => {
     usePreferences().setGoal('RELAX');
     const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    const app = document.body.appendChild(document.createElement('div'));
+    app.id = 'app';
+    app.scrollTop = 300;
+    const appScroll = vi.spyOn(app, 'scrollTo');
     const wrapper = mount(App, {
-      attachTo: document.body,
+      attachTo: app,
       global: { stubs: { ...childStubs, transition: false } },
     });
     await flushPromises();
-    Object.defineProperty(window, 'scrollY', { value: 300, configurable: true });
+    vi.spyOn(window, 'scrollY', 'get').mockReturnValue(300);
     window.dispatchEvent(new Event('scroll'));
     await nextTick();
     expect(wrapper.get('header').classes()).toContain('-translate-y-full');
@@ -236,11 +274,9 @@ describe('App.vue', () => {
     await tab(wrapper, 'Journal').trigger('click');
     await waitForUpdate(() => expect(wrapper.find('session-history-stub').exists()).toBe(true));
     expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0);
+    expect(appScroll).toHaveBeenCalledExactlyOnceWith(0, 0);
+    expect(app.scrollTop).toBe(0);
     expect(wrapper.get('header').classes()).toContain('translate-y-0');
-    document.documentElement.toggleAttribute('data-held', false);
-    Object.defineProperty(window, 'scrollY', { value: 0, configurable: true });
-    scrollTo.mockRestore();
-    wrapper.unmount();
   });
 
   it('gives the daylight tabs a light surface and the measurement tab a dark one', async () => {
@@ -277,7 +313,11 @@ describe('App.vue', () => {
       await waitForUpdate(() =>
         expect(wrapper.get('main [role="alert"]').text()).toContain('could not be loaded')
       );
-      expect(wrapper.get('main [role="alert"] button').text()).toBe('Reload');
+      const button = wrapper.get('main [role="alert"] button');
+      expect(button.text()).toBe('Reload');
+      const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {});
+      await button.trigger('click');
+      expect(reload).toHaveBeenCalledOnce();
     } finally {
       wrapper.unmount();
       consoleError.mockRestore();
@@ -286,21 +326,26 @@ describe('App.vue', () => {
     }
   });
 
-  it('shows first-run goal onboarding without touching camera, motion, or permission services', () => {
+  it('starts Practice behind onboarding without requesting camera or motion access', async () => {
     const getUserMedia = vi.fn();
-    Object.defineProperty(navigator, 'mediaDevices', {
-      value: { getUserMedia },
-      configurable: true,
-    });
+    const requestPermission = vi.fn();
+    vi.stubGlobal('navigator', { language: navigator.language, mediaDevices: { getUserMedia } });
+    vi.stubGlobal('DeviceMotionEvent', { requestPermission });
     const permissionSpy = vi.spyOn(permissionService, 'requestSensorPermissions');
-
-    const wrapper = mount(App, { global: { stubs: childStubs } });
-
+    const listen = vi.spyOn(window, 'addEventListener');
+    vi.spyOn(ttsService, 'loadVoices').mockResolvedValue([]);
+    const wrapper = mount(App, {
+      global: { stubs: { ...childStubs, BreathingPractice: false, BreathingVisualizer: true } },
+    });
+    await flushPromises();
+    expect(wrapper.find('#practice-title').exists()).toBe(true);
     expect(wrapper.get('[role="dialog"]').attributes('aria-labelledby')).toBe(
       'goal-onboarding-title'
     );
     expect(wrapper.findAll('input[name="wellness-goal"]')).toHaveLength(4);
     expect(getUserMedia).not.toHaveBeenCalled();
+    expect(requestPermission).not.toHaveBeenCalled();
+    expect(listen.mock.calls.some(([type]) => type === 'devicemotion')).toBe(false);
     expect(permissionSpy).not.toHaveBeenCalled();
   });
 
@@ -312,6 +357,8 @@ describe('App.vue', () => {
     expect(usePreferences().selectedGoal.value).toBe('RELAX');
     wrapper.unmount();
 
+    reloadPreferencesForTesting();
+    expect(usePreferences().selectedGoal.value).toBe('RELAX');
     const remounted = mount(App, { global: { stubs: childStubs } });
     expect(remounted.find('[role="dialog"]').exists()).toBe(false);
   });
@@ -324,8 +371,10 @@ describe('App.vue', () => {
     });
     try {
       await wrapper.get('[data-testid="save-goal"]').trigger('click');
-      expect(wrapper.get('[role="dialog"]').text()).toMatch(/try again/i);
-      expect(wrapper.get('[role="alert"]').text()).toMatch(/storage|space/i);
+      expect(wrapper.get('[role="alert"]').text()).toMatch(
+        /preferences could not be saved.*try again/i
+      );
+      expect(wrapper.get('[data-testid="goal-relax"]').element).toHaveProperty('checked', true);
       expect(usePreferences().selectedGoal.value).toBeNull();
       expect(wrapper.get('[data-testid="save-goal"]').attributes('disabled')).toBeUndefined();
 
@@ -337,32 +386,6 @@ describe('App.vue', () => {
       setItem.mockRestore();
       wrapper.unmount();
     }
-  });
-
-  it('renders header and navigation buttons', () => {
-    const wrapper = mount(App, {
-      global: {
-        stubs: {
-          BreathingPractice: true,
-          SessionHistory: true,
-          PracticePresets: true,
-          AnalyticsDashboard: true,
-          LabTab: true,
-          HelpSystem: true,
-        },
-      },
-    });
-
-    expect(wrapper.text()).toContain(AppConfig.appName);
-
-    // Desktop nav buttons (rendered in header)
-    expect(wrapper.findAll('button').some((b) => b.text().includes('Practice'))).toBeTruthy();
-    expect(
-      wrapper.findAll('button').some((b) => b.text().includes('Pulse Variability'))
-    ).toBeTruthy();
-    expect(wrapper.findAll('button').some((b) => b.text().includes('Journal'))).toBeTruthy();
-    expect(wrapper.findAll('button').some((b) => b.text().includes('Routines'))).toBeTruthy();
-    expect(wrapper.get('[data-testid="mobile-navigation"]').findAll('button')).toHaveLength(4);
   });
 
   it('uses the approved responsive header spacing', () => {
@@ -387,6 +410,7 @@ describe('App.vue', () => {
   it('names the tabs by their visible text, with a shorter pulse tab on narrow phones', () => {
     const wrapper = mount(App, { global: { stubs: childStubs } });
 
+    expect(wrapper.get('header h1').text()).toBe(AppConfig.appName);
     for (const layout of ['desktop', 'mobile']) {
       const tabs = wrapper.get(`[data-testid="${layout}-navigation"]`).findAll('button');
       expect(tabs.map((button) => button.text())).toEqual([
@@ -408,76 +432,47 @@ describe('App.vue', () => {
 
     expect(css).not.toMatch(/@import\s+url\(/i);
     expect(css).not.toContain('fonts.googleapis.com');
-    expect(css).toContain('@media (prefers-reduced-motion: reduce)');
-    expect(css).toMatch(/\.animated-bg::before[\s\S]*animation:\s*none/);
-    expect(css).toMatch(/\.animate-scale-in[\s\S]*animation:\s*none/);
+    const reduced = css.match(/@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/)?.[1];
+    expect(reduced).toMatch(/\.animate-scale-in\s*\{[^}]*animation:\s*none\b/);
   });
 
-  it('hides the header while scrolling down and restores it while scrolling up', async () => {
+  it('accumulates small scrolls in each direction and restores the header on focus', async () => {
+    usePreferences().setGoal('RELAX');
+    const addListener = vi.spyOn(window, 'addEventListener');
     const removeListener = vi.spyOn(window, 'removeEventListener');
-    const wrapper = mount(App, {
-      global: {
-        stubs: {
-          BreathingPractice: true,
-          SessionHistory: true,
-          PracticePresets: true,
-          AnalyticsDashboard: true,
-          LabTab: true,
-          HelpSystem: true,
-        },
-      },
-    });
-    const setScrollY = (value: number) => {
-      Object.defineProperty(window, 'scrollY', { value, configurable: true });
+    const scrollY = vi.spyOn(window, 'scrollY', 'get').mockReturnValue(0);
+    const wrapper = mount(App, { global: { stubs: childStubs } });
+    const listener = addListener.mock.calls.find(([name]) => name === 'scroll')!;
+    const scroll = async (value: number) => {
+      scrollY.mockReturnValue(value);
       window.dispatchEvent(new Event('scroll'));
+      await nextTick();
     };
-
-    setScrollY(100);
-    await nextTick();
-    expect(wrapper.find('header').classes()).toContain('-translate-y-full');
-
-    setScrollY(70);
-    await nextTick();
-    expect(wrapper.find('header').classes()).toContain('translate-y-0');
-
-    setScrollY(30);
-    await nextTick();
-    expect(wrapper.find('header').classes()).toContain('translate-y-0');
-
-    // Keyboard focus must not land on a control that is off screen.
-    setScrollY(100);
-    await nextTick();
-    expect(wrapper.find('header').classes()).toContain('-translate-y-full');
+    const header = wrapper.get('header');
+    await scroll(30);
+    expect(header.classes()).toContain('translate-y-0');
+    for (let y = 36; y <= 117; y += 9) await scroll(y);
+    expect(header.classes()).toContain('-translate-y-full');
+    await scroll(200);
+    await scroll(191);
+    expect(header.classes()).toContain('-translate-y-full');
+    for (let y = 182; y >= 56; y -= 9) await scroll(y);
+    expect(header.classes()).toContain('translate-y-0');
+    await scroll(100);
+    expect(header.classes()).toContain('-translate-y-full');
     await wrapper.get('header button').trigger('focusin');
-    expect(wrapper.find('header').classes()).toContain('translate-y-0');
-
+    expect(header.classes()).toContain('translate-y-0');
     wrapper.unmount();
-    expect(removeListener).toHaveBeenCalledWith('scroll', expect.any(Function));
-    removeListener.mockRestore();
+    expect(removeListener).toHaveBeenCalledWith('scroll', listener[1]);
   });
 
   it('uses the restored scroll position so the first upward gesture keeps navigation visible', async () => {
-    Object.defineProperty(window, 'scrollY', { value: 500, configurable: true });
-    const wrapper = mount(App, {
-      global: {
-        stubs: {
-          BreathingPractice: true,
-          SessionHistory: true,
-          PracticePresets: true,
-          AnalyticsDashboard: true,
-          LabTab: true,
-          HelpSystem: true,
-        },
-      },
-    });
-
-    Object.defineProperty(window, 'scrollY', { value: 470, configurable: true });
+    const scrollY = vi.spyOn(window, 'scrollY', 'get').mockReturnValue(500);
+    const wrapper = mount(App, { global: { stubs: childStubs } });
+    scrollY.mockReturnValue(470);
     window.dispatchEvent(new Event('scroll'));
     await nextTick();
-
-    expect(wrapper.find('header').classes()).toContain('translate-y-0');
-    wrapper.unmount();
-    Object.defineProperty(window, 'scrollY', { value: 0, configurable: true });
+    expect(wrapper.get('header').classes()).toContain('translate-y-0');
   });
 
   it.each(['desktop', 'mobile'])(
@@ -534,7 +529,16 @@ describe('App.vue', () => {
         <button @click="clearSelectedConfig()">Clear selection</button>
       </div>`,
     });
-    const preset = { ...DEFAULT_BREATHING_CONFIG, name: 'Evening Reset' };
+    const preset = {
+      ...DEFAULT_BREATHING_CONFIG,
+      id: crypto.randomUUID(),
+      name: 'Evening Reset',
+      inhaleTime: 7,
+      soundEnabled: false,
+      createdAt: new Date('2026-01-01'),
+      updatedAt: new Date('2026-02-01'),
+    };
+    const selection = () => wrapper.getComponent(practice).vm.selectedConfig;
     const wrapper = mount(App, {
       global: {
         stubs: {
@@ -553,7 +557,9 @@ describe('App.vue', () => {
     await tab(wrapper, 'Routines', 'desktop').trigger('click');
     await wrapper.get('[data-testid="load-test-preset"]').trigger('click');
     expect(wrapper.get('[data-testid="selection"]').text()).toBe('Evening Reset');
+    expect(selection()).toEqual(preset);
     await wrapper.get('main button').trigger('click');
+    expect(selection()).toBeNull();
     expect(wrapper.get('[data-testid="selection"]').text()).toBe('No preset selected');
   });
 
@@ -644,107 +650,5 @@ describe('App.vue', () => {
       wrapper.unmount();
       loadVoices.mockRestore();
     }
-  });
-
-  it('should call loadConfig to load a configuration and switch to practice tab', async () => {
-    const wrapper = mount(App, {
-      global: {
-        stubs: {
-          BreathingPractice: true,
-          LabTab: true,
-          SessionHistory: true,
-          PracticePresets: true,
-          AnalyticsDashboard: true,
-          HelpSystem: true,
-        },
-      },
-    });
-
-    const mockConfig: BreathingConfig = {
-      id: '1',
-      name: 'Test Config',
-      inhaleTime: 4,
-      inhaleHoldTime: 0,
-      exhaleTime: 6,
-      exhaleHoldTime: 0,
-      repetitions: 5,
-      extendedHoldEnabled: false,
-      extendedHoldType: 'EXHALE',
-      extendedHoldMode: 'TOLERANCE',
-      extendedHoldDuration: 10,
-      secondExtendedHoldEnabled: false,
-      secondExtendedHoldType: 'INHALE',
-      secondExtendedHoldMode: 'TIMED',
-      secondExtendedHoldDuration: 15,
-      targetSets: 0,
-      restBetweenSetsSeconds: 0,
-      soundEnabled: true,
-      ttsEnabled: false,
-      soundTheme: 'wood',
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    };
-
-    // Access the component instance to call loadConfig
-    const vm = wrapper.vm as unknown as Record<string, unknown>;
-    (vm.loadConfig as (config: BreathingConfig) => void)(mockConfig);
-
-    await nextTick();
-
-    // Should switch to practice tab
-    expect(vm.activeTab).toBe('practice');
-    expect(vm.selectedConfig).toEqual(mockConfig);
-  });
-
-  it('should call clearSelectedConfig to clear the selected config', async () => {
-    const wrapper = mount(App, {
-      global: {
-        stubs: {
-          BreathingPractice: true,
-          LabTab: true,
-          SessionHistory: true,
-          PracticePresets: true,
-          AnalyticsDashboard: true,
-          HelpSystem: true,
-        },
-      },
-    });
-
-    const mockConfig: BreathingConfig = {
-      id: '1',
-      name: 'Test Config',
-      inhaleTime: 4,
-      inhaleHoldTime: 0,
-      exhaleTime: 6,
-      exhaleHoldTime: 0,
-      repetitions: 5,
-      extendedHoldEnabled: false,
-      extendedHoldType: 'EXHALE',
-      extendedHoldMode: 'TOLERANCE',
-      extendedHoldDuration: 10,
-      secondExtendedHoldEnabled: false,
-      secondExtendedHoldType: 'INHALE',
-      secondExtendedHoldMode: 'TIMED',
-      secondExtendedHoldDuration: 15,
-      targetSets: 0,
-      restBetweenSetsSeconds: 0,
-      soundEnabled: false,
-      ttsEnabled: false,
-      soundTheme: 'wood',
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    };
-
-    const vm = wrapper.vm as unknown as Record<string, unknown>;
-    vm.selectedConfig = mockConfig;
-
-    await nextTick();
-
-    // Now clear the config
-    (vm.clearSelectedConfig as () => void)();
-    await nextTick();
-
-    // Should clear the selected config
-    expect(vm.selectedConfig).toBeNull();
   });
 });

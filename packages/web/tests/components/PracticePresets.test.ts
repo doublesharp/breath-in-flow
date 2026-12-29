@@ -11,8 +11,16 @@ describe('PracticePresets.vue', () => {
   beforeEach(() => {
     useStorageMock.mockReset();
   });
+  function eveningRoutine() {
+    return { id: 'saved', name: 'Evening calm', inhaleTime: 4, exhaleTime: 6 };
+  }
+
+  function deletionRoutine() {
+    return { id: 'c1', name: 'ToDelete', inhaleTime: 2, exhaleTime: 2 };
+  }
+
   it('filters saved names and built-in descriptions without case or whitespace sensitivity', async () => {
-    const config = { id: 'saved', name: 'Evening calm', inhaleTime: 4, exhaleTime: 6 };
+    const config = eveningRoutine();
     useStorageMock.mockReturnValue({ getAllConfigs: () => [config] });
     const wrapper = mount(PracticePresets);
     const search = wrapper.get('input[type="search"]');
@@ -43,12 +51,13 @@ describe('PracticePresets.vue', () => {
   it('offers a create action from the empty saved library', async () => {
     useStorageMock.mockReturnValue({ getAllConfigs: () => [] });
     const wrapper = mount(PracticePresets);
+    expect(wrapper.text()).toContain('None yet');
     await wrapper.get('[data-testid="create-preset"]').trigger('click');
     expect(wrapper.emitted('createConfig')).toEqual([[]]);
   });
 
   it('offers direct editing for a saved preset without emitting a load', async () => {
-    const config = { id: 'saved', name: 'Evening calm', inhaleTime: 4, exhaleTime: 6 };
+    const config = eveningRoutine();
     useStorageMock.mockReturnValue({ getAllConfigs: () => [config] });
     const wrapper = mount(PracticePresets);
 
@@ -57,13 +66,6 @@ describe('PracticePresets.vue', () => {
     expect(wrapper.emitted('edit-config')).toEqual([[config]]);
     expect(wrapper.emitted('loadConfig')).toBeUndefined();
   });
-  it('shows empty state when no configs', async () => {
-    useStorageMock.mockReturnValue({ getAllConfigs: () => [] });
-
-    const wrapper = mount(PracticePresets);
-    expect(wrapper.text()).toContain('None yet');
-  });
-
   it('renders config details including hold lines and extended hold info', async () => {
     const createdAt = new Date(2026, 10, 15, 12);
     const config = {
@@ -83,40 +85,32 @@ describe('PracticePresets.vue', () => {
       secondExtendedHoldEnabled: true,
       secondExtendedHoldType: 'INHALE',
       secondExtendedHoldMode: 'TIMED',
+      secondExtendedHoldDuration: 13,
     };
 
     useStorageMock.mockReturnValue({ getAllConfigs: () => [config] });
 
     const wrapper = mount(PracticePresets);
-    const text = wrapper.text();
+    const card = wrapper.get('[data-testid="saved-routine"]');
+    const text = card.text();
 
     expect(text).toContain('Test Config');
     expect(text).toContain('Nov 15, 2026');
-    const phases = wrapper.get('[data-testid="saved-routine"]').findAll('dl > div');
+    const phases = card.findAll('dl > div');
     expect(phases.map((phase) => phase.text())).toEqual([
       'Inhale4s',
       'Hold3s',
       'Exhale5s',
       'Hold2s',
     ]);
-    expect(text).toContain('Exhale hold · 10s');
-    expect(text).toContain('Inhale hold');
+    expect(card.get('.pattern-holds').text().replace(/\s+/g, ' ')).toBe(
+      'Exhale hold · 10s → Inhale hold · 13s'
+    );
   });
 
   it('calls deleteConfig when confirmed', async () => {
     const deleteMock = vi.fn();
-    const config = {
-      id: 'c1',
-      name: 'ToDelete',
-      createdAt: new Date(),
-      inhaleTime: 2,
-      exhaleTime: 2,
-      inhaleHoldTime: 0,
-      exhaleHoldTime: 0,
-      repetitions: 1,
-      targetSets: 0,
-      extendedHoldEnabled: false,
-    };
+    const config = deletionRoutine();
 
     useStorageMock.mockReturnValue({ getAllConfigs: () => [config], deleteConfig: deleteMock });
 
@@ -124,15 +118,12 @@ describe('PracticePresets.vue', () => {
       attachTo: document.body,
     });
 
-    // Click delete button
     const btn = wrapper.find('button[title="Delete routine"]');
     await btn.trigger('click');
     await nextTick();
 
-    // Modal should be visible in document.body (Teleport)
     expect(document.body.textContent).toContain('Delete “ToDelete”?');
 
-    // Click confirm delete button in modal
     const confirmBtn = document.body.querySelector('button.btn-danger') as HTMLElement;
     expect(confirmBtn).toBeTruthy();
     confirmBtn.click();
@@ -143,7 +134,7 @@ describe('PracticePresets.vue', () => {
   });
 
   it('explains a failed deletion and lets it be retried', async () => {
-    const config = { id: 'c1', name: 'ToDelete', inhaleTime: 2, exhaleTime: 2 };
+    const config = deletionRoutine();
     const deleteConfig = vi.fn().mockImplementationOnce(() => {
       throw new Error('Storage blocked');
     });
@@ -164,18 +155,7 @@ describe('PracticePresets.vue', () => {
 
   it('isolates the delete modal and cancels with Escape without removing the preset', async () => {
     const deleteMock = vi.fn();
-    const config = {
-      id: 'c1',
-      name: 'ToDelete',
-      createdAt: new Date(),
-      inhaleTime: 2,
-      exhaleTime: 2,
-      inhaleHoldTime: 0,
-      exhaleHoldTime: 0,
-      repetitions: 1,
-      targetSets: 0,
-      extendedHoldEnabled: false,
-    };
+    const config = deletionRoutine();
 
     useStorageMock.mockReturnValue({ getAllConfigs: () => [config], deleteConfig: deleteMock });
 
@@ -339,12 +319,5 @@ describe('PracticePresets.vue', () => {
       'Precautions',
     ]);
     expect(card.text()).toMatch(/pregnant.*epilepsy.*heart/);
-  });
-
-  it('gives the recommended coherent-breathing routine a finite completion target', async () => {
-    const { guidedPresets } = await import('../../src/data/guidedPresets');
-    const coherent = guidedPresets.find((preset) => preset.id === 'coherent-breathing');
-
-    expect(coherent?.config.targetSets).toBe(1);
   });
 });

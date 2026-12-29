@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { installCamera } from './cameraFixture';
 import { waitForUpdate } from '../timing';
 
 const nativeMocks = vi.hoisted(() => ({
@@ -29,20 +30,8 @@ type NativeTorchService = {
 describe('PPG native torch lifecycle', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    Object.assign(ppgService as unknown as Record<string, unknown>, {
-      status: 'idle',
-      stream: null,
-      video: null,
-      canvas: null,
-      ctx: null,
-      animFrameId: null,
-      callbacks: {},
-      torchEnabled: false,
-      startGeneration: 0,
-      pendingStartPromise: null,
-      pendingCandidate: null,
-      nativeTorchDesiredGeneration: null,
-    });
+    ppgService.setCallbacks({});
+    vi.spyOn(document.body, 'appendChild').mockImplementation((node) => node as Node);
     vi.stubGlobal('requestAnimationFrame', vi.fn().mockReturnValue(42));
     vi.stubGlobal('cancelAnimationFrame', vi.fn());
   });
@@ -87,43 +76,8 @@ describe('PPG native torch lifecycle', () => {
       })
     );
     nativeMocks.disable.mockResolvedValue(undefined);
-    const track = { stop: vi.fn() } as unknown as MediaStreamTrack;
-    const stream = {
-      getTracks: () => [track],
-      getVideoTracks: () => [track],
-    } as unknown as MediaStream;
-    Object.defineProperty(navigator, 'mediaDevices', {
-      configurable: true,
-      value: { getUserMedia: vi.fn().mockResolvedValue(stream) },
-    });
-    const removeChild = vi.fn();
+    const { track, removeChild } = installCamera();
     const ownerCallbacks = { onRawSignal: vi.fn() };
-    vi.spyOn(document.body, 'appendChild').mockImplementation((node) => node as Node);
-    vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
-      if (tag === 'video') {
-        return {
-          srcObject: null,
-          playsInline: false,
-          muted: false,
-          readyState: 4,
-          videoWidth: 320,
-          videoHeight: 240,
-          style: {} as CSSStyleDeclaration,
-          setAttribute: vi.fn(),
-          parentNode: { removeChild },
-          play: vi.fn().mockResolvedValue(undefined),
-        } as unknown as HTMLVideoElement;
-      }
-      if (tag === 'canvas') {
-        return {
-          width: 320,
-          height: 240,
-          getContext: vi.fn().mockReturnValue({}),
-        } as unknown as HTMLCanvasElement;
-      }
-      return document.createElement(tag);
-    });
-
     const pending = ppgService.start({ callbacks: ownerCallbacks });
     await waitForUpdate(() => expect(nativeMocks.enable).toHaveBeenCalledOnce());
     ppgService.stop();
@@ -136,10 +90,9 @@ describe('PPG native torch lifecycle', () => {
       ownerCallbacks
     );
 
-    resolveEnable();
-
     await expect(pending).resolves.toMatchObject({ ok: false, reason: 'start-failed' });
-    expect(nativeMocks.disable).toHaveBeenCalled();
+    resolveEnable();
+    await waitForUpdate(() => expect(nativeMocks.disable).toHaveBeenCalledTimes(2));
     expect(track.stop).toHaveBeenCalledOnce();
     expect(removeChild).toHaveBeenCalledOnce();
     expect(ppgService.getStatus()).toBe('idle');
@@ -156,46 +109,9 @@ describe('PPG native torch lifecycle', () => {
     nativeMocks.disable
       .mockImplementationOnce(() => new Promise<void>((resolve) => (resolveOldDisable = resolve)))
       .mockResolvedValue(undefined);
-    const oldTrack = { stop: vi.fn() } as unknown as MediaStreamTrack;
-    const newTrack = { stop: vi.fn() } as unknown as MediaStreamTrack;
-    const oldStream = {
-      getTracks: () => [oldTrack],
-      getVideoTracks: () => [oldTrack],
-    } as unknown as MediaStream;
-    const newStream = {
-      getTracks: () => [newTrack],
-      getVideoTracks: () => [newTrack],
-    } as unknown as MediaStream;
-    const getUserMedia = vi.fn().mockResolvedValueOnce(oldStream).mockResolvedValueOnce(newStream);
-    Object.defineProperty(navigator, 'mediaDevices', {
-      configurable: true,
-      value: { getUserMedia },
-    });
-    const makeVideo = () =>
-      ({
-        srcObject: null,
-        playsInline: false,
-        muted: false,
-        readyState: 4,
-        videoWidth: 320,
-        videoHeight: 240,
-        style: {} as CSSStyleDeclaration,
-        setAttribute: vi.fn(),
-        parentNode: { removeChild: vi.fn() },
-        play: vi.fn().mockResolvedValue(undefined),
-      }) as unknown as HTMLVideoElement;
-    vi.spyOn(document.body, 'appendChild').mockImplementation((node) => node as Node);
-    vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
-      if (tag === 'video') return makeVideo();
-      if (tag === 'canvas') {
-        return {
-          width: 320,
-          height: 240,
-          getContext: vi.fn().mockReturnValue({}),
-        } as unknown as HTMLCanvasElement;
-      }
-      return document.createElement(tag);
-    });
+    const {
+      captures: [{ track: oldTrack }, { track: newTrack }],
+    } = installCamera({ count: 2 });
     const oldCallbacks = { onRawSignal: vi.fn() };
     const newCallbacks = { onRawSignal: vi.fn() };
 
@@ -205,13 +121,7 @@ describe('PPG native torch lifecycle', () => {
     expect(nativeMocks.disable).toHaveBeenCalledOnce();
 
     const retry = ppgService.start({ callbacks: newCallbacks });
-    if (retry === oldPending) {
-      resolveOldEnable();
-      await oldPending;
-      expect(retry).not.toBe(oldPending);
-      return;
-    }
-
+    expect(retry).not.toBe(oldPending);
     await expect(retry).resolves.toEqual({ ok: true });
     expect(ppgService.getStatus()).toBe('capturing');
     expect((ppgService as unknown as { callbacks: typeof newCallbacks }).callbacks).toBe(
@@ -240,48 +150,9 @@ describe('PPG native torch lifecycle', () => {
     nativeMocks.disable
       .mockImplementationOnce(() => new Promise<void>((resolve) => (resolveOldDisable = resolve)))
       .mockResolvedValue(undefined);
-    const firstTrack = { stop: vi.fn() } as unknown as MediaStreamTrack;
-    const secondTrack = { stop: vi.fn() } as unknown as MediaStreamTrack;
-    const makeStream = (track: MediaStreamTrack) =>
-      ({
-        getTracks: () => [track],
-        getVideoTracks: () => [track],
-      }) as unknown as MediaStream;
-    Object.defineProperty(navigator, 'mediaDevices', {
-      configurable: true,
-      value: {
-        getUserMedia: vi
-          .fn()
-          .mockResolvedValueOnce(makeStream(firstTrack))
-          .mockResolvedValueOnce(makeStream(secondTrack)),
-      },
-    });
-    vi.spyOn(document.body, 'appendChild').mockImplementation((node) => node as Node);
-    vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
-      if (tag === 'video') {
-        return {
-          srcObject: null,
-          playsInline: false,
-          muted: false,
-          readyState: 4,
-          videoWidth: 320,
-          videoHeight: 240,
-          style: {} as CSSStyleDeclaration,
-          setAttribute: vi.fn(),
-          parentNode: { removeChild: vi.fn() },
-          play: vi.fn().mockResolvedValue(undefined),
-        } as unknown as HTMLVideoElement;
-      }
-      if (tag === 'canvas') {
-        return {
-          width: 320,
-          height: 240,
-          getContext: vi.fn().mockReturnValue({}),
-        } as unknown as HTMLCanvasElement;
-      }
-      return document.createElement(tag);
-    });
-
+    const {
+      captures: [{ track: firstTrack }, { track: secondTrack }],
+    } = installCamera({ count: 2 });
     await expect(ppgService.start()).resolves.toEqual({ ok: true });
     ppgService.stop();
     expect(nativeMocks.disable).toHaveBeenCalledOnce();

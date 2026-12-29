@@ -1,2 +1,2 @@
-export { prisma, PrismaClient } from './client';
-export * from './operations';
+export { prisma, PrismaClient } from './client.js';
+export * from './operations.js';

@@ -5,8 +5,6 @@ import { reviewScreenshot } from './visual';
 import { expect, test } from '@playwright/test';
 
 test.beforeEach(async ({ page }) => {
-  // Playwright isolates tests with a fresh context. Preserve this page's
-  // preferences across shortcut navigations and reloads.
   await page.clock.install();
 });
 
@@ -479,7 +477,11 @@ test('a small phone held sideways keeps every session control on screen', async 
   await page.addInitScript(() => {
     const id = 'aaaaaaaa-0000-4000-8000-000000000001';
     const routine = {
-      ...{ id, name: 'Two short sets', repetitions: 2, targetSets: 2, restBetweenSets: 20 },
+      id,
+      name: 'Two short sets',
+      repetitions: 2,
+      targetSets: 2,
+      restBetweenSetsSeconds: 20,
       ...{ inhaleTime: 4, inhaleHoldTime: 0, exhaleTime: 6, exhaleHoldTime: 0 },
       ...{ extendedHoldEnabled: true, extendedHoldType: 'EXHALE', extendedHoldMode: 'TOLERANCE' },
       ...{ createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
@@ -502,9 +504,21 @@ test('a small phone held sideways keeps every session control on screen', async 
   for (const view of ['Horizon view', 'circle'] as const) {
     if (view === 'circle') await session.getByRole('button', { name: 'Horizon view' }).click();
     await expect(session.getByRole('status')).toHaveText('Hold');
-    for (const name of ['Stop', 'Release hold', 'Beat', 'Pause', 'Voice guidance']) {
-      const control = session.getByRole('button', { name, exact: true });
-      await expect(control, `${name} in the ${view}`).toBeInViewport({ ratio: 1 });
+    for (const [width, right] of [
+      [667, 0],
+      [568, 48],
+    ]) {
+      await page.setViewportSize({ width, height: 320 });
+      await page.evaluate((inset) => {
+        document.documentElement.style.setProperty('--safe-area-inset-right', inset + 'px');
+      }, right);
+      for (const name of ['Stop', 'Release hold', 'Beat', 'Pause', 'Voice guidance']) {
+        const control = session.getByRole('button', { name, exact: true });
+        await expect(control, `${name} in the ${view}`).toBeInViewport({ ratio: 1 });
+        expect(
+          await control.evaluate((el) => el.getBoundingClientRect().right)
+        ).toBeLessThanOrEqual(width - right);
+      }
     }
   }
   await session.getByRole('button', { name: 'Release hold' }).click();
@@ -531,7 +545,11 @@ test('only a complete release replaces the download links and both labels', asyn
         route.fulfill({
           json: {
             tag_name: 'v1.2.3',
-            assets: (complete ? filenames : filenames.slice(-1)).map((name) => ({ name })),
+            assets: (complete ? filenames : filenames.slice(-1)).map((name) => ({
+              name,
+              state: 'uploaded',
+              size: 1,
+            })),
           },
         }),
       { times: 1 }
@@ -602,6 +620,34 @@ test('another window leaves a live practice running and recovers a closed one', 
   await other.reload();
   await other.getByRole('button', { name: 'Journal', exact: true }).click();
   await expect(other.getByTestId('session-card')).toContainText('Ended early');
+});
+
+test('erasing in another window prevents a late save before Practice reloads', async ({
+  page,
+  context,
+}) => {
+  // Delay storage events to reproduce saving from a suspended window.
+  await page.addInitScript(() => {
+    window.addEventListener('storage', (event) => event.stopImmediatePropagation());
+  });
+  await page.goto('/');
+  await page.getByTestId('goal-relax').check();
+  await page.getByTestId('save-goal').click();
+  await page.getByTestId('start-recommended').click();
+  await page.getByTestId('checkin-skip').click();
+  const session = page.getByTestId('session-dialog');
+  await expect(session).toBeVisible();
+  await page.clock.runFor(15_000);
+  const other = await context.newPage();
+  await other.goto('/');
+  await other.getByRole('button', { name: 'Open settings' }).click();
+  await other.getByTestId('erase-all-data').click();
+  await other.getByTestId('confirm-erase').click();
+  await expect(other.getByTestId('erase-status')).toHaveText('All local data was erased.');
+  await session.getByRole('button', { name: 'Stop', exact: true }).click();
+  await page.getByRole('button', { name: 'Save and finish' }).click();
+  await expect(session).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('breath-in-flow-sessions'))).toBeNull();
 });
 
 test('two Journal windows keep both notes when Done is clicked together', async ({

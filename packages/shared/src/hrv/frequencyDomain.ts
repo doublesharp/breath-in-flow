@@ -1,8 +1,6 @@
-import { mean } from '../dsp/statistics.js';
 import { FREQUENCY_BANDS } from './types.js';
 import type {
   FrequencyDomainAvailability,
-  FrequencyDomainMetrics,
   FrequencyDomainUnavailableReason,
   SpectralPoint,
 } from './types.js';
@@ -25,31 +23,41 @@ export function lombScargle(
   const N = timestamps.length;
   if (N < 2 || frequencies.length === 0) return frequencies.map(() => 0);
 
-  const result: number[] = [];
+  const result = new Array<number>(frequencies.length);
+  const cosWT = new Float64Array(N);
+  const sinWT = new Float64Array(N);
 
-  for (const f of frequencies) {
-    const omega = 2 * Math.PI * f;
+  for (let fi = 0; fi < frequencies.length; fi++) {
+    const omega = 2 * Math.PI * frequencies[fi];
 
-    // Compute time offset τ
+    // Compute time offset τ using sin(2ωt) = 2sc and cos(2ωt) = c² - s²
+    // so each (frequency, sample) evaluates trig once instead of twice.
     let sinSum = 0;
     let cosSum = 0;
     for (let i = 0; i < N; i++) {
-      const angle = 2 * omega * timestamps[i];
-      sinSum += Math.sin(angle);
-      cosSum += Math.cos(angle);
+      const wt = omega * timestamps[i];
+      const c = Math.cos(wt);
+      const s = Math.sin(wt);
+      cosWT[i] = c;
+      sinWT[i] = s;
+      sinSum += 2 * s * c;
+      cosSum += c * c - s * s;
     }
     const tau = Math.atan2(sinSum, cosSum) / (2 * omega);
+    const cosTau = Math.cos(omega * tau);
+    const sinTau = Math.sin(omega * tau);
 
-    // Compute numerator and denominator terms
+    // Compute numerator and denominator terms via angle-difference identities
     let cosNumer = 0;
     let sinNumer = 0;
     let cosDenom = 0;
     let sinDenom = 0;
 
     for (let i = 0; i < N; i++) {
-      const phase = omega * (timestamps[i] - tau);
-      const c = Math.cos(phase);
-      const s = Math.sin(phase);
+      const cw = cosWT[i];
+      const sw = sinWT[i];
+      const c = cw * cosTau + sw * sinTau;
+      const s = sw * cosTau - cw * sinTau;
       cosNumer += values[i] * c;
       sinNumer += values[i] * s;
       cosDenom += c * c;
@@ -63,7 +71,7 @@ export function lombScargle(
 
     // Preserve the existing per-sample power normalization, including at
     // frequencies where only one of the orthogonal bases is nondegenerate.
-    result.push(power / (N / 2));
+    result[fi] = power / (N / 2);
   }
 
   return result;
@@ -77,30 +85,32 @@ export function linearDetrend(values: number[], timestamps: number[]): number[] 
   const N = values.length;
   if (N < 2) return values.slice();
 
-  // Least-squares fit: minimise sum((y_i - a - b*t_i)^2)
+  // Center timestamps and values before computing least squares to avoid
+  // float64 cancellation when callers pass large epoch timestamps.
   let sumT = 0;
   let sumY = 0;
-  let sumTT = 0;
-  let sumTY = 0;
-
   for (let i = 0; i < N; i++) {
     sumT += timestamps[i];
     sumY += values[i];
-    sumTT += timestamps[i] * timestamps[i];
-    sumTY += timestamps[i] * values[i];
+  }
+  const meanT = sumT / N;
+  const meanY = sumY / N;
+
+  let sumDT2 = 0;
+  let sumDTDY = 0;
+  for (let i = 0; i < N; i++) {
+    const dt = timestamps[i] - meanT;
+    sumDT2 += dt * dt;
+    sumDTDY += dt * (values[i] - meanY);
   }
 
-  const denom = N * sumTT - sumT * sumT;
-  if (Math.abs(denom) < 1e-12) {
+  if (sumDT2 < 1e-12) {
     // Degenerate: all timestamps equal — just subtract mean
-    const m = sumY / N;
-    return values.map((v) => v - m);
+    return values.map((v) => v - meanY);
   }
 
-  const b = (N * sumTY - sumT * sumY) / denom;
-  const a = (sumY - b * sumT) / N;
-
-  return values.map((v, i) => v - (a + b * timestamps[i]));
+  const b = sumDTDY / sumDT2;
+  return values.map((v, i) => v - (meanY + b * (timestamps[i] - meanT)));
 }
 
 /**
@@ -124,6 +134,11 @@ function generateFrequencyGrid(start: number, end: number, step: number): number
   return freqs;
 }
 
+const FREQ_START = 0.003;
+const FREQ_END = 0.4;
+const FREQ_STEP = 0.001;
+const DEFAULT_FREQUENCY_GRID = generateFrequencyGrid(FREQ_START, FREQ_END, FREQ_STEP);
+
 /**
  * Integrate power within a frequency band.
  * bandPower = sum of psd values in band * frequency_resolution
@@ -136,36 +151,31 @@ export function integrateFrequencyBand(
   freqResolution: number,
   includeHigh: boolean
 ): number {
-  let power = 0;
-  for (let i = 0; i < frequencies.length; i++) {
-    if (frequencies[i] >= low && (includeHigh ? frequencies[i] <= high : frequencies[i] < high)) {
-      power += psd[i] * freqResolution;
-    }
-  }
-  return power;
+  return summarizeBand(frequencies, psd, low, high, freqResolution, includeHigh).power;
 }
 
-/**
- * Find the frequency with maximum PSD within a band.
- */
-function findPeakFrequency(
+function summarizeBand(
   frequencies: number[],
   psd: number[],
   low: number,
   high: number,
+  freqResolution: number,
   includeHigh: boolean
-): number {
+) {
+  let power = 0;
   let maxPower = -Infinity;
-  let peakFreq = (low + high) / 2;
+  let peak = (low + high) / 2;
   for (let i = 0; i < frequencies.length; i++) {
-    if (frequencies[i] >= low && (includeHigh ? frequencies[i] <= high : frequencies[i] < high)) {
+    const frequency = frequencies[i];
+    if (frequency >= low && (includeHigh ? frequency <= high : frequency < high)) {
+      power += psd[i] * freqResolution;
       if (psd[i] > maxPower) {
         maxPower = psd[i];
-        peakFreq = frequencies[i];
+        peak = frequency;
       }
     }
   }
-  return peakFreq;
+  return { power, peak };
 }
 
 function getFrequencySeriesIssue(
@@ -190,10 +200,6 @@ function unavailableFrequencyDomain(
   return { available: false, reason };
 }
 
-function availableFrequencyDomain(value: FrequencyDomainMetrics): FrequencyDomainAvailability {
-  return { available: true, value };
-}
-
 /**
  * Computes frequency-domain HRV metrics using the Lomb-Scargle periodogram.
  *
@@ -213,20 +219,15 @@ export function computeFrequencyDomainMetrics(
   const seriesIssue = getFrequencySeriesIssue(rrIntervals, timestamps);
   if (seriesIssue) return unavailableFrequencyDomain(seriesIssue);
 
-  // Convert timestamps to seconds
-  const timestampsSec = timestamps.map((t) => t / 1000);
+  // Convert timestamps to relative seconds so large epoch timestamps do not lose precision
+  const origin = timestamps[0];
+  const timestampsSec = timestamps.map((t) => (t - origin) / 1000);
 
-  // ── 1. Mean subtraction ──
-  const meanRR = mean(rrIntervals);
-  const centeredRR = rrIntervals.map((rr) => rr - meanRR);
+  // linearDetrend centers values around meanY before subtracting the least-squares fit.
+  const detrendedRR = linearDetrend(rrIntervals, timestampsSec);
 
-  // ── 2. Linear detrending ──
-  const detrendedRR = linearDetrend(centeredRR, timestampsSec);
-
-  // ── 3. Hanning windowing ──
   const windowedRR = hanningWindow(detrendedRR);
 
-  // ── 4. Variance correction ──
   // Preserve power estimate: scale windowed signal so its variance matches
   // the detrended signal's variance before windowing.
   const detrendedVar = detrendedRR.reduce((s, v) => s + v * v, 0) / detrendedRR.length;
@@ -237,17 +238,10 @@ export function computeFrequencyDomainMetrics(
   const correctionFactor = windowedVar > 1e-12 ? Math.sqrt(detrendedVar / windowedVar) : 1;
   const processedRR = windowedRR.map((v) => v * correctionFactor);
 
-  // Generate frequency grid: 0.003 to 0.4 Hz with 0.001 Hz step
-  const FREQ_START = 0.003;
-  const FREQ_END = 0.4;
-  const FREQ_STEP = 0.001;
-  const frequencies = generateFrequencyGrid(FREQ_START, FREQ_END, FREQ_STEP);
-
-  // Compute Lomb-Scargle PSD
+  const frequencies = DEFAULT_FREQUENCY_GRID;
   const psd = lombScargle(timestampsSec, processedRR, frequencies);
 
-  // Integrate band powers
-  const lfPower = integrateFrequencyBand(
+  const { power: lfPower, peak: lfPeak } = summarizeBand(
     frequencies,
     psd,
     FREQUENCY_BANDS.LF.low,
@@ -255,7 +249,7 @@ export function computeFrequencyDomainMetrics(
     FREQ_STEP,
     false
   );
-  const hfPower = integrateFrequencyBand(
+  const { power: hfPower, peak: hfPeak } = summarizeBand(
     frequencies,
     psd,
     FREQUENCY_BANDS.HF.low,
@@ -273,34 +267,13 @@ export function computeFrequencyDomainMetrics(
     power: (psd[index] / spectrumPower) * 100,
   }));
 
-  // Normalized powers
   const lfHfSum = lfPower + hfPower;
   const lfPowerNorm = lfHfSum > 0 ? (lfPower / lfHfSum) * 100 : 0;
   const hfPowerNorm = lfHfSum > 0 ? (hfPower / lfHfSum) * 100 : 0;
   const lfHfRatio = hfPower > 0 ? lfPower / hfPower : 0;
 
-  // Peak frequencies
-  const lfPeak = findPeakFrequency(
-    frequencies,
-    psd,
-    FREQUENCY_BANDS.LF.low,
-    FREQUENCY_BANDS.LF.high,
-    false
-  );
-  const hfPeak = findPeakFrequency(
-    frequencies,
-    psd,
-    FREQUENCY_BANDS.HF.low,
-    FREQUENCY_BANDS.HF.high,
-    true
-  );
-
-  return availableFrequencyDomain({
-    lfPowerNorm,
-    hfPowerNorm,
-    lfHfRatio,
-    lfPeak,
-    hfPeak,
-    spectrum,
-  });
+  return {
+    available: true,
+    value: { lfPowerNorm, hfPowerNorm, lfHfRatio, lfPeak, hfPeak, spectrum },
+  };
 }

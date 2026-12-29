@@ -55,8 +55,6 @@ function hasComparableContext(measurement: HrvMeasurement, anchor: HrvMeasuremen
     // best conservative comparison available only when both records are legacy.
     return false;
   }
-  if (measurement.breathingRateBPM === undefined && anchor.breathingRateBPM === undefined)
-    return true;
   return measurement.breathingRateBPM === anchor.breathingRateBPM;
 }
 
@@ -91,12 +89,10 @@ function getLatestEligibleAnchor(
   metric: ComparableMetric,
   type?: HrvMeasurement['type']
 ): HrvMeasurement | undefined {
-  return measurements
-    .filter(
-      (measurement) =>
-        (!type || measurement.type === type) && hasAvailableMetric(measurement, metric)
-    )
-    .sort((left, right) => right.completedAt.getTime() - left.completedAt.getTime())[0];
+  return measurements.reduce<HrvMeasurement | undefined>((latest, reading) => {
+    if ((type && reading.type !== type) || !hasAvailableMetric(reading, metric)) return latest;
+    return !latest || reading.completedAt > latest.completedAt ? reading : latest;
+  }, undefined);
 }
 
 export function getComparableMeasurements(
@@ -164,7 +160,7 @@ export function buildWithinPersonInsights(measurements: HrvMeasurement[]): Welln
       id: 'rmssd-comparison',
       title: 'RMSSD comparison',
       direction,
-      message: `Your latest RMSSD was ${comparison} your recent comparable readings.`,
+      message: `Your latest eligible ${measurementTypeNames[anchor.type]} measured ${latestRmssd.toFixed(1)} ms, ${comparison} the average of your ${prior.length} earlier comparable readings.`,
     },
   ];
 }

@@ -8,7 +8,7 @@ import type {
 
 // Exhaustive maps make additions to the shared unions a type-checking error
 // here until persisted-record validation supports them too.
-const ELIGIBILITY_REASONS = {
+export const ELIGIBILITY_REASONS = {
   'duration-too-short': true,
   'insufficient-beats': true,
   'invalid-sample': true,
@@ -38,20 +38,27 @@ const RESONANCE_REASONS = {
   ...FREQUENCY_REASONS,
   'missing-breathing-rate': true,
 } satisfies Record<ResonanceUnavailableReason, true>;
+const RELATIVE_FREQUENCY_KEYS = [
+  'lfPowerNorm',
+  'hfPowerNorm',
+  'lfHfRatio',
+  'lfPeak',
+  'hfPeak',
+] as const;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-function hasFiniteNumbers(record: Record<string, unknown>, keys: readonly string[]): boolean {
-  return keys.every((key) => typeof record[key] === 'number' && Number.isFinite(record[key]));
+export function hasFiniteNumbers(
+  record: Record<string, unknown>,
+  keys: readonly string[]
+): boolean {
+  return keys.every((key) => Number.isFinite(record[key]));
 }
 
 function isFiniteNumberArray(value: unknown): value is number[] {
-  return (
-    Array.isArray(value) &&
-    value.every((entry) => typeof entry === 'number' && Number.isFinite(entry))
-  );
+  return Array.isArray(value) && value.every(Number.isFinite);
 }
 
 function normalizeLegacySpectrum(value: unknown) {
@@ -104,15 +111,8 @@ export function normalizeLegacyHrvAnalysis(
   }
 
   const spectrum = normalizeLegacySpectrum(frequency.spectrum);
-  const relativeFrequencyKeys = [
-    'lfPowerNorm',
-    'hfPowerNorm',
-    'lfHfRatio',
-    'lfPeak',
-    'hfPeak',
-  ] as const;
   const normalizedFrequency =
-    frequency.available && spectrum && hasFiniteNumbers(frequency, relativeFrequencyKeys)
+    frequency.available && spectrum && hasFiniteNumbers(frequency, RELATIVE_FREQUENCY_KEYS)
       ? {
           available: true as const,
           value: {
@@ -150,18 +150,15 @@ export function normalizeLegacyHrvAnalysis(
         }
       : { available: false as const, reason: 'insufficient-data' as const };
 
-  const relativeLfPeakAmplitude = spectrum
-    ? Math.max(
-        0,
-        ...spectrum
-          .filter((point) => point.frequency >= 0.04 && point.frequency <= 0.15)
-          .map((point) => point.power)
-      )
-    : null;
+  const hasBreathingRate = Number.isFinite(context.breathingRateBPM);
+  const relativeLfPeakAmplitude = spectrum?.reduce(
+    (peak, point) =>
+      point.frequency >= 0.04 && point.frequency <= 0.15 ? Math.max(peak, point.power) : peak,
+    0
+  );
   const normalizedResonance =
-    typeof context.breathingRateBPM === 'number' &&
-    Number.isFinite(context.breathingRateBPM) &&
-    relativeLfPeakAmplitude !== null &&
+    hasBreathingRate &&
+    relativeLfPeakAmplitude !== undefined &&
     hasFiniteNumbers(resonance, [
       'peakToTroughAmplitude',
       'waveformSmoothness',
@@ -180,11 +177,9 @@ export function normalizeLegacyHrvAnalysis(
         }
       : {
           available: false as const,
-          reason:
-            typeof context.breathingRateBPM === 'number' &&
-            Number.isFinite(context.breathingRateBPM)
-              ? ('insufficient-data' as const)
-              : ('missing-breathing-rate' as const),
+          reason: hasBreathingRate
+            ? ('insufficient-data' as const)
+            : ('missing-breathing-rate' as const),
         };
 
   return {
@@ -212,13 +207,7 @@ function isFrequencyDomain(value: unknown): boolean {
     (availableValue) => {
       if (!isRecord(availableValue)) return false;
       if (
-        !hasFiniteNumbers(availableValue, [
-          'lfPowerNorm',
-          'hfPowerNorm',
-          'lfHfRatio',
-          'lfPeak',
-          'hfPeak',
-        ]) ||
+        !hasFiniteNumbers(availableValue, RELATIVE_FREQUENCY_KEYS) ||
         !Array.isArray(availableValue.spectrum)
       ) {
         return false;

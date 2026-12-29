@@ -1,16 +1,6 @@
 /**
- * Accelerometer SCG (seismocardiography) service.
- *
- * Detects heartbeats through chest-wall vibrations when the phone is placed
- * flat on the user's sternum (face-up).  The aortic valve opening (AO) event
- * produces the dominant peak in the Z-axis acceleration signal.
- *
- * Signal pipeline (per sample):
- *   raw Z-axis → high-pass 5 Hz → low-pass 25 Hz → Hilbert envelope → peak detector
- *
- * Research basis: Zheng et al. 2024 achieves 97.3% sensitivity using 7–30 Hz
- * bandpass; we use 5 Hz HP as a compromise to retain some lower cardiac content
- * while still rejecting respiratory artifacts (1–5 Hz).
+ * Chest motion sensing uses the gravity-aligned axis, 2–25 Hz filtering,
+ * a smoothed Hilbert envelope and waveform matching.
  *
  * Event timestamps track elapsed time. The nominal interval sets the filter
  * sample rate, but it cannot account for events missed by the WebView.
@@ -21,21 +11,25 @@ import {
   createLowpassFilter,
   StreamingPeakDetector,
   assessIBIQuality,
+  median,
   standardDeviation,
   type HeartRateEstimate,
   type IBISample,
+  type SOSFilter,
 } from '@breath-in-flow/shared';
-
-import type { SOSFilter } from '@breath-in-flow/shared';
 import { Capacitor } from '@capacitor/core';
 import { Motion } from '@capacitor/motion';
 import { AdaptiveMotionGate } from './adaptiveMotionGate';
-import { getPermissionDeniedMessage } from './permissionService';
-import { sensorStartFailure, type SensorStartResult } from './sensorTypes';
+import { getIosMotionPermissionRequester, getPermissionDeniedMessage } from './permissionService';
+import {
+  estimateHeartRateByAutocorrelation,
+  sensorStartFailure,
+  type SensorCallbacks,
+  type SensorStartResult,
+  type SensorStatus,
+} from './sensorTypes';
 
-// ─── Public types ─────────────────────────────────────────────────────────────
-
-export type SCGStatus = 'idle' | 'initializing' | 'capturing' | 'error';
+export type SCGStatus = SensorStatus;
 
 type MotionSample = Pick<
   DeviceMotionEvent,
@@ -44,16 +38,7 @@ type MotionSample = Pick<
   timeStamp?: number;
 };
 
-export interface SCGCallbacks {
-  onIBI?: (sample: IBISample) => void;
-  onHeartRateEstimate?: (estimate: HeartRateEstimate) => void;
-  onRawSignal?: (value: number, timestamp: number) => void;
-  onQualityChange?: (quality: number) => void;
-  onError?: (error: Error) => void;
-  onStatusChange?: (status: SCGStatus) => void;
-}
-
-// ─── Constants ────────────────────────────────────────────────────────────────
+export type SCGCallbacks = SensorCallbacks;
 
 /** Assumed sample rate used until the real rate is measured. */
 const DEFAULT_SAMPLE_RATE_HZ = 100;
@@ -75,14 +60,22 @@ const LP_CUTOFF_HZ = 25;
 
 /** Hilbert FIR half-length N (total taps = 2N+1 = 17). */
 const HILBERT_N = 8;
+const HILBERT_TAPS = 2 * HILBERT_N + 1;
 
 /**
- * Envelope smoothing window in seconds.
- * A 150 ms moving average merges ringing bumps caused by the bandpass filter
- * responding to a sharp cardiac transient, producing one clean envelope peak
- * per heartbeat.  The ringing frequency of a 5 Hz HP filter (~5 Hz, ~200 ms
- * period) requires a window of at least half a period (100 ms) to average out;
- * 150 ms provides comfortable margin.
+ * Precomputed 17-tap discrete Hilbert FIR coefficients with Hanning window:
+ * h[n] = 2/(π*(n-N)) for odd (n-N), 0 for even (n-N).
+ */
+const HILBERT_COEFFS = Float64Array.from({ length: HILBERT_TAPS }, (_, n) => {
+  const k = n - HILBERT_N;
+  if (k === 0 || k % 2 === 0) return 0;
+  const hanning = 0.5 * (1 - Math.cos((2 * Math.PI * n) / (2 * HILBERT_N)));
+  return (2 / (Math.PI * k)) * hanning;
+});
+
+/**
+ * A short moving average merges the ringing from one sharp transient
+ * into a single candidate peak.
  */
 const ENVELOPE_SMOOTH_SECONDS = 0.15;
 
@@ -103,33 +96,17 @@ const MIN_RECOMMENDED_SAMPLE_RATE_HZ = 50;
 
 const SCG_DEBUG = import.meta.env.DEV && import.meta.env.VITE_SCG_DEBUG === 'true';
 
-export function resolveMotionInterval(
-  eventIntervalMs: number | undefined,
-  fallbackIntervalMs: number
-): number {
-  if (
-    typeof eventIntervalMs === 'number' &&
-    Number.isFinite(eventIntervalMs) &&
-    eventIntervalMs > 0
-  ) {
-    return eventIntervalMs;
-  }
-  return fallbackIntervalMs;
-}
-
-// ─── Service implementation ───────────────────────────────────────────────────
+const MOTION_READY_TIMEOUT_MS = 2000;
+const AXIS_WINDOW = 30;
 
 class SCGService {
-  // --- Status & callbacks ---
   private status: SCGStatus = 'idle';
   private callbacks: SCGCallbacks = {};
 
-  // Signal processing objects (created/reset when capturing starts)
   private hpFilter: SOSFilter | null = null;
   private lpFilter: SOSFilter | null = null;
   private peakDetector: StreamingPeakDetector | null = null;
 
-  // Sample-rate estimation
   private sampleRateHz: number = DEFAULT_SAMPLE_RATE_HZ;
   private rateEstimationTimestamps: number[] = [];
   private rateEstimated = false;
@@ -139,51 +116,51 @@ class SCGService {
   private measurementStartMonotonicMs: number = 0;
   private lastSignal: { value: number; time: number } | null = null;
 
-  // Hilbert FIR coefficients (computed once per sample-rate change)
-  private hilbertCoeffs: number[] = [];
   // Circular buffer for Hilbert FIR delay line
-  private hilbertBuffer: number[] = [];
+  private readonly hilbertBuffer = new Float64Array(HILBERT_TAPS);
+  private hilbertHead = 0;
+  private hilbertCount = 0;
 
-  // Envelope smoothing (moving average post-Hilbert)
-  private envelopeBuffer: number[] = [];
+  // Envelope smoothing (O(1) ring buffer + running sum post-Hilbert)
   private envelopeSmoothSamples: number = Math.round(
     DEFAULT_SAMPLE_RATE_HZ * ENVELOPE_SMOOTH_SECONDS
   );
+  private envelopeBuffer = new Float64Array(
+    Math.round(DEFAULT_SAMPLE_RATE_HZ * ENVELOPE_SMOOTH_SECONDS)
+  );
+  private envelopeHead = 0;
+  private envelopeCount = 0;
+  private envelopeSum = 0;
 
-  // IBI tracking
   private lastPeakElapsedMs: number | null = null;
   private lastPeakDetectionElapsedMs: number | null = null;
+  private lastAutocorrElapsedMs: number | null = null;
   private recentIBIs: number[] = [];
   private sampleCount: number = 0;
 
-  // Template matching state
   private template: number[] | null = null;
-  private templateMatchCount = 0;
   private readonly TEMPLATE_UPDATE_INTERVAL = 20;
   private readonly TEMPLATE_NCC_THRESHOLD = 0.5;
   private TEMPLATE_WINDOW_SAMPLES: number = Math.round(DEFAULT_SAMPLE_RATE_HZ * 0.1); // ±100ms
 
-  // Circular buffer of recent filtered samples for template extraction
   private filteredHistory: number[] = [];
   // Must be large enough for autocorrelation (5+ seconds of data)
   private filteredHistoryMaxLen: number = Math.round(DEFAULT_SAMPLE_RATE_HZ * 6);
 
-  // Detected peak sample indices since start (for template extraction)
   private detectedPeakSampleIndices: number[] = [];
+  private peakCount = 0;
   private sampleIndex: number = 0;
   private peakDetectorStartSampleIndex = 0;
   private pendingPeaks: Array<{ index: number; timestamp: number }> = [];
 
-  // Quality
   private currentQuality = 0;
   private motionGate = new AdaptiveMotionGate();
 
-  // Bound event handler reference (needed for removeEventListener)
   private boundHandleMotion: ((event: DeviceMotionEvent) => void) | null = null;
   private capacitorListenerId: { remove: () => Promise<void> } | null = null;
   private startGeneration = 0;
   private pendingStartPromise: Promise<SensorStartResult> | null = null;
-  // ─── Public API ─────────────────────────────────────────────────────────────
+  private cancelStart: (() => void) | null = null;
 
   public setCallbacks(callbacks: SCGCallbacks): void {
     this.callbacks = callbacks;
@@ -204,11 +181,17 @@ class SCGService {
     const generation = ++this.startGeneration;
     this.setStatus('initializing');
     this.resetInternals();
-    const pending = this.startCapture(generation);
-    this.pendingStartPromise = pending;
-    void pending.finally(() => {
-      if (this.pendingStartPromise === pending) this.pendingStartPromise = null;
+    const cancelled = new Promise<SensorStartResult>((resolve) => {
+      this.cancelStart = () =>
+        resolve(sensorStartFailure('start-failed', 'Motion startup was cancelled.'));
     });
+    const pending = Promise.race([this.startCapture(generation), cancelled]).finally(() => {
+      if (this.pendingStartPromise === pending) {
+        this.pendingStartPromise = null;
+        this.cancelStart = null;
+      }
+    });
+    this.pendingStartPromise = pending;
     return pending;
   }
 
@@ -216,93 +199,112 @@ class SCGService {
     const cancelled = () => sensorStartFailure('start-failed', 'Motion startup was cancelled.');
     if (generation !== this.startGeneration) return cancelled();
 
-    // Strategy 1: Use Capacitor Motion plugin on native (more reliable than DeviceMotionEvent in WebView)
+    // Capacitor Motion also depends on WebView events. Registering a listener
+    // alone can succeed on devices with no usable motion stream.
+    if (typeof DeviceMotionEvent === 'undefined') {
+      const message = 'Motion sensor not available. This device may not have an accelerometer.';
+      this.emitError(new Error(message));
+      return sensorStartFailure('unavailable', message);
+    }
+
+    let confirm!: (available: boolean) => void;
+    const firstSample = new Promise<boolean>((resolve) => (confirm = resolve));
+    const onMotion = (event: MotionSample) => {
+      if (generation !== this.startGeneration) return;
+      if (this.status === 'capturing') {
+        this.handleMotion(event);
+      } else if (this.status === 'initializing') {
+        const acc = event.accelerationIncludingGravity ?? event.acceleration;
+        if (acc && [acc.x, acc.y, acc.z].some(Number.isFinite)) confirm(true);
+      }
+    };
+
     if (Capacitor.isNativePlatform()) {
       try {
-        this.debug('SCG: Using Capacitor Motion plugin (native)');
-        const listener = await Motion.addListener('accel', (event) => {
-          if (generation !== this.startGeneration || this.status !== 'capturing') return;
-          this.handleMotion(event);
-        });
+        const listener = await Motion.addListener('accel', onMotion);
         if (generation !== this.startGeneration) {
-          void listener.remove();
+          await listener.remove();
           return cancelled();
         }
         this.capacitorListenerId = listener;
-        this.setStatus('capturing');
-        this.debug('SCG: Capacitor Motion listener added, status: capturing');
-        return { ok: true };
       } catch (err) {
         if (generation !== this.startGeneration) return cancelled();
         console.warn('SCG: Capacitor Motion failed, falling back to web API:', err);
       }
     }
 
-    // Strategy 2: Web DeviceMotionEvent API (desktop browsers, some WebViews)
-    if (typeof window === 'undefined' || !('DeviceMotionEvent' in window)) {
-      const message = 'Motion sensor not available. This device may not have an accelerometer.';
-      this.emitError(new Error(message));
-      return sensorStartFailure('unavailable', message);
-    }
-
-    // iOS 13+ requires explicit permission
-    if (
-      typeof (DeviceMotionEvent as unknown as { requestPermission?: () => Promise<string> })
-        .requestPermission === 'function'
-    ) {
-      try {
-        const permission = await (
-          DeviceMotionEvent as unknown as { requestPermission: () => Promise<string> }
-        ).requestPermission();
-        if (generation !== this.startGeneration) return cancelled();
-        if (permission !== 'granted') {
-          const message = getPermissionDeniedMessage({ camera: 'unknown', motion: 'denied' })!;
+    if (!this.capacitorListenerId) {
+      // iOS 13+ requires explicit permission
+      const requestIosPermission = getIosMotionPermissionRequester();
+      if (requestIosPermission) {
+        try {
+          const permission = await requestIosPermission();
+          if (generation !== this.startGeneration) return cancelled();
+          if (permission !== 'granted') {
+            const message = getPermissionDeniedMessage({ camera: 'unknown', motion: 'denied' })!;
+            this.emitError(new Error(message));
+            return sensorStartFailure('permission-denied', message);
+          }
+        } catch (err) {
+          if (generation !== this.startGeneration) return cancelled();
+          const message = `Failed to request motion permission: ${
+            err instanceof Error ? err.message : String(err)
+          }`;
           this.emitError(new Error(message));
-          return sensorStartFailure('permission-denied', message);
+          return sensorStartFailure('start-failed', message);
         }
+      }
+
+      try {
+        window.addEventListener('devicemotion', onMotion);
+        this.boundHandleMotion = onMotion;
       } catch (err) {
-        if (generation !== this.startGeneration) return cancelled();
-        const message = `Failed to request motion permission: ${
-          err instanceof Error ? err.message : String(err)
-        }`;
+        const message = err instanceof Error ? err.message : String(err);
         this.emitError(new Error(message));
         return sensorStartFailure('start-failed', message);
       }
     }
 
-    this.debug('SCG: Using web DeviceMotionEvent API');
-    this.boundHandleMotion = (event) => {
-      if (generation !== this.startGeneration || this.status !== 'capturing') return;
-      this.handleMotion(event);
-    };
-    window.addEventListener('devicemotion', this.boundHandleMotion);
+    const timeout = setTimeout(() => confirm(false), MOTION_READY_TIMEOUT_MS);
+    this.cancelStart = () => confirm(false);
+    const available = await firstSample;
+    clearTimeout(timeout);
+    if (generation !== this.startGeneration) return cancelled();
+    if (!available) {
+      this.removeListeners();
+      const message = 'No motion samples received. Check sensor access or try the camera.';
+      this.emitError(new Error(message));
+      return sensorStartFailure('unavailable', message);
+    }
     this.setStatus('capturing');
-    this.debug('SCG: Status set to capturing');
     return { ok: true };
   }
 
   public stop(): void {
     this.startGeneration++;
+    this.cancelStart?.();
+    this.cancelStart = null;
     this.pendingStartPromise = null;
-    // Remove Capacitor Motion listener if used
-    if (this.capacitorListenerId) {
-      void this.capacitorListenerId.remove();
-      this.capacitorListenerId = null;
-    }
-    // Remove web API listener
-    if (typeof window !== 'undefined' && this.boundHandleMotion) {
-      window.removeEventListener('devicemotion', this.boundHandleMotion);
-      this.boundHandleMotion = null;
-    }
+    this.removeListeners();
     this.resetInternals();
     this.setStatus('idle');
   }
 
-  // ─── Motion event handler ────────────────────────────────────────────────────
+  private removeListeners(): void {
+    if (this.capacitorListenerId) {
+      void this.capacitorListenerId
+        .remove()
+        .catch((err) => console.warn('Motion listener cleanup failed', err));
+      this.capacitorListenerId = null;
+    }
+    if (typeof window !== 'undefined' && this.boundHandleMotion) {
+      window.removeEventListener('devicemotion', this.boundHandleMotion);
+      this.boundHandleMotion = null;
+    }
+  }
 
   /** Called for every DeviceMotionEvent from the accelerometer. */
   private handleMotion(event: MotionSample): void {
-    // Debug: log first few events to confirm accelerometer is working
     if (this.sampleCount < 3) {
       const acc = event.accelerationIncludingGravity || event.acceleration;
       const mag = acc ? Math.sqrt((acc.x ?? 0) ** 2 + (acc.y ?? 0) ** 2 + (acc.z ?? 0) ** 2) : 0;
@@ -328,27 +330,29 @@ class SCGService {
       return;
     }
 
-    // ── 2. Sample-rate estimation ──
-    if (!this.rateEstimated) {
-      this.rateEstimationTimestamps.push(timestamp);
-
-      const rateFromInterval = 1000 / resolveMotionInterval(event.interval, Number.NaN);
-      if (rateFromInterval >= 10 && rateFromInterval <= 1000) {
-        this.applySampleRate(rateFromInterval);
-      } else if (this.rateEstimationTimestamps.length >= RATE_ESTIMATION_EVENTS) {
-        this.estimateSampleRateFromWallClock();
-      }
-    }
-
-    // ── 3. Extract the signal from the gravity-aligned axis ──
     const z = this.extractSignal(event);
     if (z === null) return;
+
+    if (!this.rateEstimated) {
+      this.rateEstimationTimestamps.push(timestamp);
+      if (this.rateEstimationTimestamps.length > RATE_ESTIMATION_EVENTS) {
+        this.rateEstimationTimestamps.shift();
+      }
+
+      const rateFromInterval = 1000 / event.interval;
+      if (rateFromInterval >= 10 && rateFromInterval <= 1000) {
+        this.applySampleRate(rateFromInterval, z);
+      } else if (this.rateEstimationTimestamps.length >= RATE_ESTIMATION_EVENTS) {
+        this.estimateSampleRateFromWallClock(z);
+      }
+    }
 
     this.callbacks.onRawSignal?.(z, timestamp);
 
     // Ensure filters exist (lazy init in case rate wasn't known at start)
     if (!this.hpFilter || !this.lpFilter || !this.peakDetector) {
       this.rebuildFiltersAndDetector();
+      this.hpFilter!.settleAt(z);
     }
 
     // Hold the previous value across one missing sample to keep the filter delay
@@ -358,13 +362,7 @@ class SCGService {
     const gap = this.rateEstimated && this.lastSignal ? elapsed - this.lastSignal.time : 0;
     if (gap > 2.5 * period) {
       this.sampleCount = 1;
-      this.rebuildFiltersAndDetector();
-      this.hpFilter!.settleAt(z);
-      this.lastPeakElapsedMs = this.lastPeakDetectionElapsedMs = null;
-      this.template = null;
-      this.filteredHistory = [];
-      this.detectedPeakSampleIndices = [];
-      this.recentIBIs = [];
+      this.resetSignalPipeline(z);
       this.updateQuality(0);
     } else if (this.lastSignal && gap >= 1.5 * period) {
       this.processSignal(this.lastSignal.value, elapsed - gap / 2);
@@ -374,30 +372,30 @@ class SCGService {
   }
 
   private processSignal(z: number, sampleTime: number): void {
-    // ── 4. Filter ──
     const afterHP = this.hpFilter!.filter(z);
     const filtered = this.lpFilter!.filter(afterHP);
 
-    // Store filtered sample in history ring buffer for template extraction
     this.filteredHistory.push(filtered);
     if (this.filteredHistory.length > this.filteredHistoryMaxLen) {
       this.filteredHistory.shift();
     }
     this.sampleIndex++;
 
-    // ── 5. Hilbert envelope + smoothing ──
     const instantEnvelope = this.hilbertEnvelope(filtered);
 
-    // Moving-average smoothing merges ringing bumps caused by the bandpass
-    // filter responding to a sharp cardiac transient, yielding one clean
-    // envelope peak per heartbeat.
-    this.envelopeBuffer.push(instantEnvelope);
-    if (this.envelopeBuffer.length > this.envelopeSmoothSamples) {
-      this.envelopeBuffer.shift();
+    if (this.envelopeCount < this.envelopeSmoothSamples) {
+      const slot = (this.envelopeHead + this.envelopeCount) % this.envelopeSmoothSamples;
+      this.envelopeBuffer[slot] = instantEnvelope;
+      this.envelopeSum += instantEnvelope;
+      this.envelopeCount++;
+    } else {
+      this.envelopeSum += instantEnvelope - this.envelopeBuffer[this.envelopeHead];
+      this.envelopeBuffer[this.envelopeHead] = instantEnvelope;
+      this.envelopeHead++;
+      if (this.envelopeHead === this.envelopeSmoothSamples) this.envelopeHead = 0;
     }
-    const envelope = this.envelopeBuffer.reduce((s, v) => s + v, 0) / this.envelopeBuffer.length;
+    const envelope = Math.max(0, this.envelopeSum) / this.envelopeCount;
 
-    // ── 6. Peak detection ──
     const peak = this.peakDetector!.addSample(envelope, sampleTime);
 
     if (peak) {
@@ -409,13 +407,13 @@ class SCGService {
 
     // A streaming candidate refers to the previous sample. Wait until its
     // trailing template window has arrived before accepting or rejecting it.
+    const envelopeDelay = this.getEnvelopeDelaySamples();
     while (
       this.pendingPeaks.length > 0 &&
-      this.pendingPeaks[0].index + this.TEMPLATE_WINDOW_SAMPLES < this.sampleIndex
+      this.pendingPeaks[0].index - envelopeDelay + this.TEMPLATE_WINDOW_SAMPLES < this.sampleIndex
     ) {
       const { index: peakSampleIndex, timestamp: peakElapsedMs } = this.pendingPeaks.shift()!;
 
-      // Template validation: only apply after we have a template
       const accepted = this.validatePeakWithTemplate(peakSampleIndex);
 
       if (accepted) {
@@ -423,6 +421,8 @@ class SCGService {
           continue;
         this.lastPeakDetectionElapsedMs = peakElapsedMs;
         this.detectedPeakSampleIndices.push(peakSampleIndex);
+        if (this.detectedPeakSampleIndices.length > 5) this.detectedPeakSampleIndices.shift();
+        this.peakCount++;
 
         if (this.lastPeakElapsedMs !== null) {
           const ibi = peakElapsedMs - this.lastPeakElapsedMs;
@@ -448,13 +448,7 @@ class SCGService {
 
         this.lastPeakElapsedMs = peakElapsedMs;
 
-        // Build/update template after enough initial peaks
-        const totalPeaks = this.detectedPeakSampleIndices.length;
-        if (totalPeaks === 5) {
-          // Build initial template from the first 5 peaks
-          this.rebuildTemplate();
-        } else if (totalPeaks > 5 && totalPeaks % this.TEMPLATE_UPDATE_INTERVAL === 0) {
-          // Periodically update template with recent good matches
+        if (this.peakCount === 5 || this.peakCount % this.TEMPLATE_UPDATE_INTERVAL === 0) {
           this.rebuildTemplate();
         }
       }
@@ -463,7 +457,6 @@ class SCGService {
     // The periodic checks below run once per received event.
     if (sampleTime !== this.elapsedMs) return;
 
-    // ── 6b. Autocorrelation fallback — every 3 seconds if no peaks found ──
     // The quantized 0.1 m/s² accelerometer data may not produce detectable peaks
     // but still contains periodic heartbeat information in the timing of the 0.1 jumps.
     const autocorrInterval = Math.max(1, Math.round(this.sampleRateHz * 3)); // Every 3 seconds
@@ -474,7 +467,17 @@ class SCGService {
       this.estimateHRFromAutocorrelation();
     }
 
-    // Debug: log every ~2 seconds with more detail
+    const lastCardiacActivityMs = Math.max(
+      this.lastPeakDetectionElapsedMs ?? -Infinity,
+      this.lastAutocorrElapsedMs ?? -Infinity
+    );
+    if (
+      Number.isFinite(lastCardiacActivityMs) &&
+      this.elapsedMs - lastCardiacActivityMs > NO_PEAK_TIMEOUT_MS
+    ) {
+      this.updateQuality(0);
+    }
+
     if (SCG_DEBUG && this.sampleCount % Math.round(this.sampleRateHz * 2) < 1) {
       const recentFiltered = this.filteredHistory.slice(-Math.round(this.sampleRateHz * 0.5));
       const filteredVariance =
@@ -484,14 +487,16 @@ class SCGService {
       );
     }
 
-    // Set quality to moderate if we have any samples flowing, regardless of peaks
-    // This lets us observe the signal even before peak detection kicks in
-    if (this.sampleCount > 20 && this.currentQuality === 0) {
+    // Set quality to moderate while acquiring before any heartbeat has been detected.
+    if (
+      this.sampleCount > 20 &&
+      this.currentQuality === 0 &&
+      this.lastPeakDetectionElapsedMs === null &&
+      this.lastAutocorrElapsedMs === null
+    ) {
       this.updateQuality(0.3);
     }
   }
-
-  // ─── Hilbert envelope ────────────────────────────────────────────────────────
 
   /**
    * Computes the Hilbert-transform envelope of the incoming sample stream.
@@ -504,48 +509,33 @@ class SCGService {
    * @returns instantaneous envelope amplitude
    */
   private hilbertEnvelope(sample: number): number {
-    // Push into delay line
-    this.hilbertBuffer.push(sample);
-    if (this.hilbertBuffer.length > 2 * HILBERT_N + 1) {
-      this.hilbertBuffer.shift();
+    if (this.hilbertCount < HILBERT_TAPS) {
+      const slot = (this.hilbertHead + this.hilbertCount) % HILBERT_TAPS;
+      this.hilbertBuffer[slot] = sample;
+      this.hilbertCount++;
+      if (this.hilbertCount < HILBERT_TAPS) {
+        return Math.abs(sample);
+      }
+    } else {
+      this.hilbertBuffer[this.hilbertHead] = sample;
+      this.hilbertHead++;
+      if (this.hilbertHead === HILBERT_TAPS) this.hilbertHead = 0;
     }
 
-    if (this.hilbertBuffer.length < 2 * HILBERT_N + 1) {
-      return Math.abs(sample);
-    }
-
-    // Apply Hilbert FIR to get the quadrature component
-    const coeffs = this.hilbertCoeffs;
+    // Apply only non-zero odd taps of the Hilbert FIR for the quadrature component.
     let quadrature = 0;
-    for (let k = 0; k < coeffs.length; k++) {
-      quadrature += coeffs[k] * this.hilbertBuffer[k];
+    for (let k = 1; k < HILBERT_TAPS; k += 2) {
+      const slot = this.hilbertHead + k;
+      const sampleAtK = this.hilbertBuffer[slot >= HILBERT_TAPS ? slot - HILBERT_TAPS : slot];
+      quadrature += HILBERT_COEFFS[k] * sampleAtK;
     }
 
     // The in-phase component is delayed by N samples to match Hilbert latency
-    const inPhase = this.hilbertBuffer[HILBERT_N];
+    const midSlot = this.hilbertHead + HILBERT_N;
+    const inPhase = this.hilbertBuffer[midSlot >= HILBERT_TAPS ? midSlot - HILBERT_TAPS : midSlot];
 
     return Math.sqrt(inPhase * inPhase + quadrature * quadrature);
   }
-
-  /**
-   * Build the 17-tap discrete Hilbert FIR coefficients with Hanning window.
-   *   h[n] = 2/(π*(n-N)) for odd (n-N), 0 for even (n-N)
-   *   windowed by w[n] = 0.5 * (1 - cos(2π*n / (2N)))
-   */
-  private buildHilbertCoeffs(): void {
-    const N = HILBERT_N;
-    const taps = 2 * N + 1;
-    this.hilbertCoeffs = new Array(taps).fill(0);
-    for (let n = 0; n < taps; n++) {
-      const k = n - N; // centre at 0
-      if (k !== 0 && k % 2 !== 0) {
-        const hanning = 0.5 * (1 - Math.cos((2 * Math.PI * n) / (2 * N)));
-        this.hilbertCoeffs[n] = (2 / (Math.PI * k)) * hanning;
-      }
-    }
-  }
-
-  // ─── Template matching ───────────────────────────────────────────────────────
 
   /**
    * Compute the normalised cross-correlation between two equal-length vectors.
@@ -565,16 +555,11 @@ class SCGService {
     return denom > 1e-12 ? dot / denom : 0;
   }
 
-  /**
-   * Update / set the template by averaging the waveform segments around the
-   * most recent `count` detected peaks.
-   */
   private rebuildTemplate(): void {
     const W = this.TEMPLATE_WINDOW_SAMPLES;
-    const recentPeaks = this.detectedPeakSampleIndices.slice(-5);
     const segments: number[][] = [];
 
-    for (const peakIdx of recentPeaks) {
+    for (const peakIdx of this.detectedPeakSampleIndices) {
       const segment = this.extractSegmentAroundSample(peakIdx, W);
       if (segment === null) continue;
       const norm = Math.sqrt(segment.reduce((sum, value) => sum + value * value, 0));
@@ -596,15 +581,26 @@ class SCGService {
   }
 
   /**
-   * Extract a ±W sample window from filteredHistory centred on `peakSampleIdx`.
+   * Combined group delay (in samples) introduced between `filteredHistory` and
+   * the smoothed Hilbert envelope peak used by the peak detector.
+   */
+  private getEnvelopeDelaySamples(): number {
+    const hilbertDelay = this.hilbertCount >= HILBERT_TAPS ? HILBERT_N : 0;
+    return hilbertDelay + Math.floor((this.envelopeSmoothSamples - 1) / 2);
+  }
+
+  /**
+   * Extract a ±W sample window from filteredHistory centred on the cardiac complex
+   * corresponding to `peakSampleIdx` (compensating for Hilbert + envelope lag).
    * Returns null if insufficient history is available.
    */
   private extractSegmentAroundSample(peakSampleIdx: number, W: number): number[] | null {
     // filteredHistory holds the last filteredHistoryMaxLen samples.
     // The most recent sample is at sampleIndex - 1.
+    const centerIdx = peakSampleIdx - this.getEnvelopeDelaySamples();
     const oldestAvailable = this.sampleIndex - this.filteredHistory.length;
-    const startIdx = peakSampleIdx - W;
-    const endIdx = peakSampleIdx + W;
+    const startIdx = centerIdx - W;
+    const endIdx = centerIdx + W;
 
     if (startIdx < oldestAvailable || endIdx >= this.sampleIndex) return null;
 
@@ -628,65 +624,45 @@ class SCGService {
     if (segment === null) return false;
 
     const ncc = this.normalizedCrossCorrelation(this.template, segment);
-    if (ncc >= this.TEMPLATE_NCC_THRESHOLD) {
-      this.templateMatchCount++;
-      return true;
-    }
-    return false;
+    return ncc >= this.TEMPLATE_NCC_THRESHOLD;
   }
-
-  // ─── Internal helpers ────────────────────────────────────────────────────────
 
   private axisCalibrated = false;
   private bestAxis: 'x' | 'y' | 'z' = 'z';
   private calibrationSamples: { x: number; y: number; z: number }[] = [];
 
-  /**
-   * Extract the best acceleration axis for cardiac signal detection.
-   *
-   * Auto-detects which axis has gravity (largest absolute mean) during the
-   * first 30 samples. The gravity axis is perpendicular to the chest surface
-   * and carries the strongest cardiac vibration signal.
-   *
-   * Works in any orientation: face-up (Z), face-down (Z), on-side (X or Y).
-   */
   private extractSignal(event: MotionSample): number | null {
     const acc = event.accelerationIncludingGravity ?? event.acceleration;
     if (!acc) return null;
 
-    const x = acc.x ?? 0;
-    const y = acc.y ?? 0;
-    const z = acc.z ?? 0;
-
-    // Auto-calibrate: find the axis carrying gravity (largest mean absolute value)
-    if (!this.axisCalibrated) {
-      this.calibrationSamples.push({ x, y, z });
-      if (this.calibrationSamples.length >= 30) {
-        const avgX = this.calibrationSamples.reduce((s, v) => s + Math.abs(v.x), 0) / 30;
-        const avgY = this.calibrationSamples.reduce((s, v) => s + Math.abs(v.y), 0) / 30;
-        const avgZ = this.calibrationSamples.reduce((s, v) => s + Math.abs(v.z), 0) / 30;
-
-        if (avgX >= avgY && avgX >= avgZ) this.bestAxis = 'x';
-        else if (avgY >= avgX && avgY >= avgZ) this.bestAxis = 'y';
-        else this.bestAxis = 'z';
-
-        this.axisCalibrated = true;
-        this.debug(
-          `SCG: Auto-calibrated axis=${this.bestAxis} (avgX=${avgX.toFixed(2)} avgY=${avgY.toFixed(2)} avgZ=${avgZ.toFixed(2)})`
-        );
+    // People often start the reading before positioning the phone. Recheck
+    // gravity in blocks and require a clear lead before switching axes.
+    const sample = { x: acc.x ?? 0, y: acc.y ?? 0, z: acc.z ?? 0 };
+    this.calibrationSamples.push(sample);
+    if (this.calibrationSamples.length === AXIS_WINDOW) {
+      const totals = { x: 0, y: 0, z: 0 };
+      for (const value of this.calibrationSamples) {
+        totals.x += Math.abs(value.x);
+        totals.y += Math.abs(value.y);
+        totals.z += Math.abs(value.z);
       }
-      return z; // Use Z during calibration
+      this.calibrationSamples = [];
+      const axis =
+        totals.x >= totals.y && totals.x >= totals.z ? 'x' : totals.y >= totals.z ? 'y' : 'z';
+      if (
+        axis !== this.bestAxis &&
+        (!this.axisCalibrated || totals[axis] > totals[this.bestAxis] * 1.25)
+      ) {
+        this.bestAxis = axis;
+        if (this.hpFilter) {
+          this.sampleCount = 1;
+          this.resetSignalPipeline(sample[axis]);
+          this.updateQuality(0);
+        }
+      }
+      this.axisCalibrated = true;
     }
-
-    // Return the gravity-aligned axis
-    switch (this.bestAxis) {
-      case 'x':
-        return x;
-      case 'y':
-        return y;
-      case 'z':
-        return z;
-    }
+    return sample[this.bestAxis];
   }
 
   private getAccelerationMagnitude(event: MotionSample): number | null {
@@ -702,31 +678,51 @@ class SCGService {
     return magnitude;
   }
 
-  private estimateSampleRateFromWallClock(): void {
+  private estimateSampleRateFromWallClock(initialValue?: number): void {
     const timestamps = this.rateEstimationTimestamps;
     if (timestamps.length < 2) return;
 
     const intervals: number[] = [];
     for (let i = 1; i < timestamps.length; i++) {
-      intervals.push(timestamps[i] - timestamps[i - 1]);
+      const dt = timestamps[i] - timestamps[i - 1];
+      if (dt > 0) intervals.push(dt);
     }
-    const avgIntervalMs = intervals.reduce((a, b) => a + b, 0) / intervals.length;
-    if (avgIntervalMs > 0) {
-      const estimated = 1000 / avgIntervalMs;
+    if (intervals.length === 0) return;
+
+    const medianIntervalMs = median(intervals);
+    if (medianIntervalMs > 0) {
+      const estimated = 1000 / medianIntervalMs;
       if (estimated >= 10 && estimated <= 1000) {
-        this.applySampleRate(estimated);
+        this.applySampleRate(estimated, initialValue);
       }
     }
   }
 
-  private applySampleRate(hz: number): void {
+  private applySampleRate(hz: number, initialValue?: number): void {
     if (this.rateEstimated) return;
     this.sampleRateHz = hz;
     this.rateEstimated = true;
     this.rebuildFiltersAndDetector();
+    if (initialValue !== undefined) this.hpFilter?.settleAt(initialValue);
     if (hz < MIN_RECOMMENDED_SAMPLE_RATE_HZ) {
       console.warn(`SCG: low sample rate detected (${hz.toFixed(1)} Hz). Accuracy may be reduced.`);
     }
+  }
+
+  /** Clears continuous filter/beat history after a signal gap or gravity-axis switch. */
+  private resetSignalPipeline(initialValue: number): void {
+    this.rebuildFiltersAndDetector();
+    this.hpFilter?.settleAt(initialValue);
+    this.filteredHistory = [];
+    this.detectedPeakSampleIndices = [];
+    this.peakCount = 0;
+    this.lastPeakElapsedMs = null;
+    this.lastPeakDetectionElapsedMs = null;
+    this.lastAutocorrElapsedMs = null;
+    this.template = null;
+    this.recentIBIs = [];
+    this.calibrationSamples = [];
+    this.lastSignal = null;
   }
 
   private rebuildFiltersAndDetector(): void {
@@ -742,13 +738,14 @@ class SCGService {
       Math.round(fs * 6) // 6 seconds for autocorrelation
     );
 
-    // Rebuild Hilbert coefficients for the (potentially new) sample rate
-    this.buildHilbertCoeffs();
-    this.hilbertBuffer = [];
+    this.hilbertHead = 0;
+    this.hilbertCount = 0;
 
-    // Envelope smoothing window
     this.envelopeSmoothSamples = Math.max(1, Math.round(fs * ENVELOPE_SMOOTH_SECONDS));
-    this.envelopeBuffer = [];
+    this.envelopeBuffer = new Float64Array(this.envelopeSmoothSamples);
+    this.envelopeHead = 0;
+    this.envelopeCount = 0;
+    this.envelopeSum = 0;
 
     const minPeakDistance = Math.max(1, Math.floor(fs * (60 / MAX_HEART_RATE_BPM)));
     this.peakDetectorStartSampleIndex = this.sampleIndex;
@@ -767,84 +764,33 @@ class SCGService {
    * the timing of the quantization steps still carries cardiac periodicity.
    */
   private estimateHRFromAutocorrelation(): HeartRateEstimate | null {
-    // Use the filtered signal history (high-pass removes gravity)
     const data = this.filteredHistory;
     if (data.length < Math.round(this.sampleRateHz * 3)) return null; // need 3+ seconds
 
     const N = Math.min(data.length, Math.round(this.sampleRateHz * 5));
-    const segment = data.slice(-N);
+    const result = estimateHeartRateByAutocorrelation(data.slice(-N), {
+      sampleRateHz: this.sampleRateHz,
+      minBpm: 40,
+      maxBpm: 150,
+      minCorrelation: 0.15,
+    });
 
-    // Compute mean
-    let mean = 0;
-    for (let i = 0; i < N; i++) mean += segment[i];
-    mean /= N;
-
-    // Center
-    const centered = segment.map((v) => v - mean);
-
-    // Autocorrelation for lags corresponding to 40-150 BPM
-    const minLag = Math.round((this.sampleRateHz * 60) / 150); // ~25 at 60Hz
-    const maxLag = Math.round((this.sampleRateHz * 60) / 40); // ~90 at 60Hz
-
-    const correlations: Array<{ lag: number; ncc: number }> = [];
-    let bestLag = 0;
-    let bestCorr = -Infinity;
-
-    for (let lag = minLag; lag <= maxLag && lag < N; lag++) {
-      let corr = 0,
-        norm1 = 0,
-        norm2 = 0;
-      const len = N - lag;
-      for (let i = 0; i < len; i++) {
-        corr += centered[i] * centered[i + lag];
-        norm1 += centered[i] * centered[i];
-        norm2 += centered[i + lag] * centered[i + lag];
-      }
-      const denom = Math.sqrt(norm1 * norm2);
-      const ncc = denom > 0 ? corr / denom : 0;
-      correlations.push({ lag, ncc });
-      if (ncc > bestCorr) {
-        bestCorr = ncc;
-        bestLag = lag;
-      }
-    }
-
-    if (bestLag > 0 && bestCorr > 0) {
-      const localPeak = correlations.find((point, index) => {
-        const previous = correlations[index - 1]?.ncc ?? -Infinity;
-        const next = correlations[index + 1]?.ncc ?? -Infinity;
-        return point.ncc >= bestCorr * 0.8 && point.ncc >= previous && point.ncc >= next;
-      });
-      bestLag = localPeak?.lag ?? bestLag;
-      bestCorr = localPeak?.ncc ?? bestCorr;
-    }
-
-    const intervalMs = (bestLag / this.sampleRateHz) * 1000;
-    const hr = 60000 / intervalMs;
+    if (!result) return null;
 
     this.debug(
-      `SCG autocorr: corr=${bestCorr.toFixed(3)} lag=${bestLag} HR=${hr.toFixed(1)} BPM interval=${intervalMs.toFixed(0)}ms`
+      `SCG autocorr: corr=${result.correlation.toFixed(3)} lag=${result.lag} HR=${result.bpm.toFixed(1)} BPM interval=${result.intervalMs.toFixed(0)}ms`
     );
-
-    if (
-      bestCorr < 0.15 ||
-      bestLag === 0 ||
-      !Number.isFinite(intervalMs) ||
-      intervalMs < 400 ||
-      intervalMs > 1500
-    ) {
-      return null;
-    }
 
     const estimate: HeartRateEstimate = {
       timestamp: this.toMonotonicTimestamp(this.elapsedMs),
-      bpm: hr,
-      quality: Math.min(1, bestCorr),
+      bpm: result.bpm,
+      quality: Math.min(1, result.correlation),
       source: 'scg',
       method: 'autocorrelation-estimate',
     };
+    this.lastAutocorrElapsedMs = this.elapsedMs;
     this.callbacks.onHeartRateEstimate?.(estimate);
-    this.updateQuality(Math.min(1, bestCorr * 1.5));
+    this.updateQuality(Math.min(1, result.correlation * 1.5));
     return estimate;
   }
 
@@ -866,7 +812,6 @@ class SCGService {
       return 0;
     }
 
-    // IBI regularity quality
     if (this.recentIBIs.length >= MIN_IBI_FOR_QUALITY) {
       return assessIBIQuality(this.recentIBIs);
     }
@@ -902,10 +847,13 @@ class SCGService {
     this.hpFilter = null;
     this.lpFilter = null;
     this.peakDetector = null;
-    this.hilbertBuffer = [];
-    this.hilbertCoeffs = [];
-    this.envelopeBuffer = [];
+    this.hilbertHead = 0;
+    this.hilbertCount = 0;
     this.envelopeSmoothSamples = Math.round(DEFAULT_SAMPLE_RATE_HZ * ENVELOPE_SMOOTH_SECONDS);
+    this.envelopeBuffer = new Float64Array(this.envelopeSmoothSamples);
+    this.envelopeHead = 0;
+    this.envelopeCount = 0;
+    this.envelopeSum = 0;
     this.rateEstimationTimestamps = [];
     this.rateEstimated = false;
     this.sampleRateHz = DEFAULT_SAMPLE_RATE_HZ;
@@ -914,18 +862,19 @@ class SCGService {
     this.lastSignal = null;
     this.lastPeakElapsedMs = null;
     this.lastPeakDetectionElapsedMs = null;
+    this.lastAutocorrElapsedMs = null;
     this.recentIBIs = [];
     this.sampleCount = 0;
     this.currentQuality = 0;
     this.motionGate = new AdaptiveMotionGate();
     this.template = null;
-    this.templateMatchCount = 0;
     this.filteredHistory = [];
     this.axisCalibrated = false;
     this.bestAxis = 'z';
     this.calibrationSamples = [];
     this.filteredHistoryMaxLen = Math.round(DEFAULT_SAMPLE_RATE_HZ * 6);
     this.detectedPeakSampleIndices = [];
+    this.peakCount = 0;
     this.sampleIndex = 0;
     this.peakDetectorStartSampleIndex = 0;
     this.pendingPeaks = [];
@@ -939,5 +888,4 @@ class SCGService {
   }
 }
 
-// Singleton export, matching the pattern used by ttsService
 export const scgService = new SCGService();

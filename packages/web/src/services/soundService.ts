@@ -12,7 +12,7 @@ class SoundService {
   private isEnabled = false;
   private currentTheme: SoundTheme = 'wood';
   private playbackGeneration = 0;
-  private reverbs = new WeakMap<AudioContext, { input: GainNode; output: GainNode }>();
+  private reverbs = new WeakMap<AudioContext, GainNode>();
   private noise = new WeakMap<AudioContext, AudioBuffer>();
 
   private createReverb(ctx: AudioContext) {
@@ -40,9 +40,8 @@ class SoundService {
     out.gain.value = 0.35;
     delay.connect(out);
     out.connect(ctx.destination);
-    const reverb = { input, output: out };
-    this.reverbs.set(ctx, reverb);
-    return reverb;
+    this.reverbs.set(ctx, input);
+    return input;
   }
 
   private applySoftSaturation(ctx: AudioContext, node: AudioNode) {
@@ -60,10 +59,15 @@ class SoundService {
   }
 
   private getContext() {
-    if (!this.audioContext) {
-      const AC =
-        window.AudioContext || (window as unknown as Record<string, unknown>).webkitAudioContext;
-      if (AC) this.audioContext = new (AC as unknown as typeof AudioContext)();
+    if (this.audioContext) return this.audioContext;
+    try {
+      const AudioContextClass =
+        window.AudioContext ??
+        (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (AudioContextClass) this.audioContext = new AudioContextClass();
+    } catch {
+      // The device can be temporarily unavailable. Retry on the next tap or cue.
+      return null;
     }
     return this.audioContext;
   }
@@ -96,14 +100,6 @@ class SoundService {
     this.currentTheme = theme;
   }
 
-  public getTheme() {
-    return this.currentTheme;
-  }
-
-  // ------------------------------------------------------------
-  // PUBLIC API (same)
-  // ------------------------------------------------------------
-
   public playClick() {
     this.playCue('beat');
   }
@@ -118,7 +114,7 @@ class SoundService {
     if (!ctx) return;
     const generation = ++this.playbackGeneration;
     const play = () => {
-      if (cue === 'beat') this.playTick(ctx, 1.0);
+      if (cue === 'beat') this.playTick(ctx);
       else this.playPhaseTone(ctx);
     };
 
@@ -191,31 +187,36 @@ class SoundService {
       });
   }
 
-  // ------------------------------------------------------------
-  // Tick dispatcher
-  // ------------------------------------------------------------
-
-  private playTick(ctx: AudioContext, accent: number) {
+  private playTick(ctx: AudioContext) {
     switch (this.currentTheme) {
       case 'water':
-        return this.waterTick(ctx, accent);
+        return this.waterTick(ctx);
       case 'wind':
-        return this.windTick(ctx, accent);
+        return this.windTick(ctx);
       case 'subtle':
-        return this.subtleTick(ctx, accent);
+        return this.subtleTick(ctx);
       case 'chimes':
-        return this.chimesTick(ctx, accent);
-      case 'wood':
+        return this.chimesTick(ctx);
       default:
-        return this.defaultTick(ctx, accent);
+        return this.defaultTick(ctx);
     }
   }
 
-  // ------------------------------------------------------------
-  // Tick implementations
-  // ------------------------------------------------------------
+  private tickEnvelope(
+    ctx: AudioContext,
+    time: number,
+    peak: number,
+    attack: number,
+    duration: number
+  ) {
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0, time);
+    gain.gain.linearRampToValueAtTime(peak, time + attack);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + duration);
+    return gain;
+  }
 
-  private defaultTick(ctx: AudioContext, accent: number) {
+  private defaultTick(ctx: AudioContext) {
     const t = ctx.currentTime;
 
     const osc = ctx.createOscillator();
@@ -223,23 +224,17 @@ class SoundService {
     osc.type = 'sine';
     osc.frequency.value = 240;
 
-    const gain = ctx.createGain();
-    const peak = 0.4 * accent;
+    const gain = this.tickEnvelope(ctx, t, 0.4, 0.02, 0.1);
 
-    gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(peak, t + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
-
-    const rev = this.createReverb(ctx);
     osc.connect(gain);
-    gain.connect(rev.input);
+    gain.connect(this.createReverb(ctx));
     this.releaseOnEnd(osc, gain);
 
     osc.start(t);
     osc.stop(t + 0.1);
   }
 
-  private waterTick(ctx: AudioContext, accent: number) {
+  private waterTick(ctx: AudioContext) {
     const t = ctx.currentTime;
 
     const osc = ctx.createOscillator();
@@ -249,25 +244,19 @@ class SoundService {
     osc.frequency.setValueAtTime(base, t);
     osc.frequency.exponentialRampToValueAtTime(base * 0.85, t + 0.06);
 
-    const gain = ctx.createGain();
-    const peak = 0.33 * accent;
-
-    gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(peak, t + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+    const gain = this.tickEnvelope(ctx, t, 0.33, 0.012, 0.22);
 
     const saturated = this.applySoftSaturation(ctx, gain);
 
-    const rev = this.createReverb(ctx);
     osc.connect(gain);
-    saturated.connect(rev.input);
+    saturated.connect(this.createReverb(ctx));
     this.releaseOnEnd(osc, gain, saturated);
 
     osc.start(t);
     osc.stop(t + 0.28);
   }
 
-  private windTick(ctx: AudioContext, accent: number) {
+  private windTick(ctx: AudioContext) {
     const t = ctx.currentTime;
 
     const noise = this.makeNoise(ctx);
@@ -277,12 +266,7 @@ class SoundService {
     band.frequency.value = 1400;
     band.Q.value = 1.8;
 
-    const gain = ctx.createGain();
-    const peak = 0.3 * accent;
-
-    gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(peak, t + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+    const gain = this.tickEnvelope(ctx, t, 0.3, 0.02, 0.18);
 
     const saturated = this.applySoftSaturation(ctx, gain);
 
@@ -294,16 +278,12 @@ class SoundService {
     osc.type = 'sine';
     osc.frequency.value = 500;
 
-    const toneGain = ctx.createGain();
-    toneGain.gain.setValueAtTime(0, t);
-    toneGain.gain.linearRampToValueAtTime(peak * 0.4, t + 0.02);
-    toneGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
+    const toneGain = this.tickEnvelope(ctx, t, 0.12, 0.02, 0.14);
 
     osc.connect(toneGain);
     toneGain.connect(gain);
 
-    const rev = this.createReverb(ctx);
-    saturated.connect(rev.input);
+    saturated.connect(this.createReverb(ctx));
     this.releaseOnEnd(noise, osc, band, toneGain, gain, saturated);
 
     noise.start(t);
@@ -313,19 +293,14 @@ class SoundService {
     osc.stop(t + 0.2);
   }
 
-  private subtleTick(ctx: AudioContext, accent: number) {
+  private subtleTick(ctx: AudioContext) {
     const t = ctx.currentTime;
 
     const osc = ctx.createOscillator();
     osc.type = 'sine';
     osc.frequency.value = 660;
 
-    const gain = ctx.createGain();
-    const peak = 0.12 * accent;
-
-    gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(peak, t + 0.01);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.13);
+    const gain = this.tickEnvelope(ctx, t, 0.12, 0.01, 0.13);
 
     osc.connect(gain);
     gain.connect(ctx.destination);
@@ -335,25 +310,19 @@ class SoundService {
     osc.stop(t + 0.14);
   }
 
-  private chimesTick(ctx: AudioContext, accent: number) {
+  private chimesTick(ctx: AudioContext) {
     const t = ctx.currentTime;
 
     const osc = ctx.createOscillator();
     osc.type = 'triangle';
     osc.frequency.value = 1200;
 
-    const gain = ctx.createGain();
-    const peak = 0.38 * accent;
-
-    gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(peak, t + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+    const gain = this.tickEnvelope(ctx, t, 0.38, 0.015, 0.3);
 
     const saturated = this.applySoftSaturation(ctx, gain);
 
-    const rev = this.createReverb(ctx);
     osc.connect(gain);
-    saturated.connect(rev.input);
+    saturated.connect(this.createReverb(ctx));
     this.releaseOnEnd(osc, gain, saturated);
 
     osc.start(t);

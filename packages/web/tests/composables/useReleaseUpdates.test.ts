@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushPromises } from '@vue/test-utils';
 import { waitForUpdate } from '../timing';
 import {
   clearUpdateSettings,
   downloadsUrl,
   useReleaseUpdates,
 } from '../../src/composables/useReleaseUpdates';
-import { UPDATE_SETTINGS_KEY } from '../../src/constants/storageKeys';
+import { UPDATE_CACHE_KEY, UPDATE_SETTINGS_KEY } from '../../src/constants/storageKeys';
 
 const getRelease = vi.fn();
 const updates = useReleaseUpdates();
@@ -74,10 +75,10 @@ describe('GitHub updates', () => {
     updates.setEnabled(true);
     clearUpdateSettings();
     respond(release('v9.0.0'));
-    await Promise.resolve();
-    await Promise.resolve();
+    await flushPromises();
     expect(updates.showNotice.value).toBe(false);
     expect(updates.latest.value).toBe('');
+    expect(localStorage.getItem(UPDATE_CACHE_KEY)).toBeNull();
     expect(localStorage.getItem(UPDATE_SETTINGS_KEY)).toBeNull();
   });
 
@@ -93,18 +94,71 @@ describe('GitHub updates', () => {
     respond(release('v1.1.0'));
     await waitForUpdate(() => expect(updates.checking.value).toBe(false));
     expect(localStorage.getItem(UPDATE_SETTINGS_KEY)).toBeNull();
+    expect(localStorage.getItem(UPDATE_CACHE_KEY)).toBeNull();
     await updates.check(true);
     expect(updates.enabled.value).toBe(false);
     expect(getRelease).toHaveBeenCalledTimes(1);
   });
 
-  it('aborts an outstanding request when another window disables checks', () => {
-    getRelease.mockReturnValue(new Promise(() => {}));
+  it('ignores a late response when another window disables checks', async () => {
+    let respond!: (data: ReturnType<typeof release>) => void;
+    getRelease.mockReturnValue(
+      new Promise((resolve) => {
+        respond = resolve;
+      })
+    );
     updates.setEnabled(true);
     localStorage.removeItem(UPDATE_SETTINGS_KEY);
     window.dispatchEvent(new StorageEvent('storage', { key: UPDATE_SETTINGS_KEY }));
     expect(getRelease.mock.calls[0][1].signal.aborted).toBe(true);
+    respond(release('v9.0.0'));
+    await flushPromises();
     expect(updates.enabled.value).toBe(false);
+    expect(updates.latest.value).toBe('');
+    expect(localStorage.getItem(UPDATE_SETTINGS_KEY)).toBeNull();
+    expect(localStorage.getItem(UPDATE_CACHE_KEY)).toBeNull();
+  });
+
+  it('keeps a fresh opt-in and replaces a corrupt cache after a successful check', async () => {
+    localStorage.setItem(UPDATE_CACHE_KEY, '{');
+    getRelease.mockResolvedValueOnce(release('v1.1.0'));
+    expect(updates.setEnabled(true)).toBe(true);
+    await flushPromises();
+    expect(updates.enabled.value).toBe(true);
+    expect(updates.showNotice.value).toBe(true);
+    expect(JSON.parse(localStorage.getItem(UPDATE_CACHE_KEY)!)).toMatchObject({ latest: '1.1.0' });
+  });
+
+  it('falls back to the inline cache only with readable opt-in', async () => {
+    localStorage.setItem(
+      UPDATE_SETTINGS_KEY,
+      JSON.stringify({ enabled: true, latest: '1.1.0', checked: Date.now() })
+    );
+    localStorage.setItem(UPDATE_CACHE_KEY, '{');
+    await updates.check(true);
+    expect(updates.enabled.value).toBe(true);
+    expect(updates.latest.value).toBe('1.1.0');
+    localStorage.setItem(UPDATE_SETTINGS_KEY, '{');
+    localStorage.setItem(UPDATE_CACHE_KEY, JSON.stringify({ enabled: true, latest: '1.2.0' }));
+    await updates.check(true);
+    expect(updates.enabled.value).toBe(false);
+    expect(updates.latest.value).toBe('');
+    expect(getRelease).not.toHaveBeenCalled();
+  });
+
+  it('skips a rejected automatic reservation and allows a manual check', async () => {
+    const request = vi.fn().mockRejectedValue(new Error('lock unavailable'));
+    vi.stubGlobal('navigator', { locks: { request }, onLine: true });
+    localStorage.setItem(UPDATE_SETTINGS_KEY, JSON.stringify({ enabled: true }));
+    window.dispatchEvent(new StorageEvent('storage', { key: UPDATE_SETTINGS_KEY }));
+    await expect(updates.check(true)).resolves.toBeUndefined();
+    expect(request).toHaveBeenCalledExactlyOnceWith(UPDATE_CACHE_KEY, expect.any(Function));
+    expect(getRelease).not.toHaveBeenCalled();
+    expect(localStorage.getItem(UPDATE_CACHE_KEY)).toBeNull();
+    getRelease.mockResolvedValueOnce(release('v1.2.0'));
+    await updates.check();
+    expect(updates.latest.value).toBe('1.2.0');
+    expect(request).toHaveBeenCalledOnce();
   });
 
   it('limits automatic attempts after an HTTP failure but allows a manual retry', async () => {

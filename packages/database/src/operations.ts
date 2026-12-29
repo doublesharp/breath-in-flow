@@ -1,9 +1,15 @@
-import { prisma } from './client';
-import type { ExerciseConfig, Session, SessionSet, ExtendedHold } from '@prisma/client';
+import { prisma } from './client.js';
+import type { ExerciseConfig, Prisma, Session, SessionSet, ExtendedHold } from '@prisma/client';
 
-// ============================================
+export type SessionWithSets = Prisma.SessionGetPayload<{
+  include: { sets: { include: { extendedHolds: true } } };
+}>;
+
+export type SessionWithRelations = Prisma.SessionGetPayload<{
+  include: { config: true; sets: { include: { extendedHolds: true } } };
+}>;
+
 // Practice Config Operations
-// ============================================
 
 export interface CreateConfigInput {
   name: string;
@@ -23,6 +29,17 @@ export interface CreateConfigInput {
 }
 
 export async function createConfig(input: CreateConfigInput): Promise<ExerciseConfig> {
+  if (input.isDefault) {
+    return prisma.$transaction(async (tx) => {
+      await tx.exerciseConfig.updateMany({
+        where: { isDefault: true },
+        data: { isDefault: false },
+      });
+      return tx.exerciseConfig.create({
+        data: input,
+      });
+    });
+  }
   return prisma.exerciseConfig.create({
     data: input,
   });
@@ -44,6 +61,18 @@ export async function updateConfig(
   id: string,
   input: Partial<CreateConfigInput>
 ): Promise<ExerciseConfig> {
+  if (input.isDefault) {
+    return prisma.$transaction(async (tx) => {
+      await tx.exerciseConfig.updateMany({
+        where: { isDefault: true, NOT: { id } },
+        data: { isDefault: false },
+      });
+      return tx.exerciseConfig.update({
+        where: { id },
+        data: input,
+      });
+    });
+  }
   return prisma.exerciseConfig.update({
     where: { id },
     data: input,
@@ -63,21 +92,10 @@ export async function getDefaultConfig(): Promise<ExerciseConfig | null> {
 }
 
 export async function setDefaultConfig(id: string): Promise<ExerciseConfig> {
-  return prisma.$transaction(async (tx) => {
-    await tx.exerciseConfig.updateMany({
-      where: { isDefault: true },
-      data: { isDefault: false },
-    });
-    return tx.exerciseConfig.update({
-      where: { id },
-      data: { isDefault: true },
-    });
-  });
+  return updateConfig(id, { isDefault: true });
 }
 
-// ============================================
 // Session Operations
-// ============================================
 
 export interface CreateSessionInput {
   configId?: string;
@@ -96,47 +114,29 @@ export async function createSession(input: CreateSessionInput): Promise<Session>
   });
 }
 
-export async function getSession(id: string): Promise<Session | null> {
-  return prisma.session.findUnique({
-    where: { id },
-    include: {
-      sets: {
-        include: {
-          extendedHolds: true,
-        },
-        orderBy: { setNumber: 'asc' },
-      },
-    },
+const orderedSets = {
+  include: { extendedHolds: true },
+  orderBy: { setNumber: 'asc' },
+} as const;
+
+export async function getSession(id: string): Promise<SessionWithSets | null> {
+  return prisma.session.findUnique({ where: { id }, include: { sets: orderedSets } });
+}
+
+function listSessions(take?: number): Promise<SessionWithRelations[]> {
+  return prisma.session.findMany({
+    take,
+    orderBy: { startedAt: 'desc' },
+    include: { config: true, sets: orderedSets },
   });
 }
 
-export async function getAllSessions(): Promise<Session[]> {
-  return prisma.session.findMany({
-    orderBy: { startedAt: 'desc' },
-    include: {
-      config: true,
-      sets: {
-        include: {
-          extendedHolds: true,
-        },
-      },
-    },
-  });
+export async function getAllSessions(): Promise<SessionWithRelations[]> {
+  return listSessions();
 }
 
-export async function getRecentSessions(limit: number = 10): Promise<Session[]> {
-  return prisma.session.findMany({
-    take: limit,
-    orderBy: { startedAt: 'desc' },
-    include: {
-      config: true,
-      sets: {
-        include: {
-          extendedHolds: true,
-        },
-      },
-    },
-  });
+export async function getRecentSessions(limit: number = 10): Promise<SessionWithRelations[]> {
+  return listSessions(limit);
 }
 
 export async function updateSession(
@@ -155,23 +155,11 @@ export async function updateSession(
 }
 
 export async function completeSession(id: string): Promise<Session> {
-  return prisma.session.update({
-    where: { id },
-    data: {
-      status: 'COMPLETED',
-      completedAt: new Date(),
-    },
-  });
+  return updateSession(id, { status: 'COMPLETED', completedAt: new Date() });
 }
 
 export async function cancelSession(id: string): Promise<Session> {
-  return prisma.session.update({
-    where: { id },
-    data: {
-      status: 'CANCELLED',
-      completedAt: new Date(),
-    },
-  });
+  return updateSession(id, { status: 'CANCELLED', completedAt: new Date() });
 }
 
 export async function deleteSession(id: string): Promise<void> {
@@ -180,9 +168,7 @@ export async function deleteSession(id: string): Promise<void> {
   });
 }
 
-// ============================================
 // Session Set Operations
-// ============================================
 
 export interface CreateSetInput {
   sessionId: string;
@@ -205,25 +191,31 @@ export async function updateSet(
     notes: string;
   }>
 ): Promise<SessionSet> {
-  return prisma.sessionSet.update({
-    where: { id },
-    data,
+  if (data.completedAt === undefined) {
+    return prisma.sessionSet.update({ where: { id }, data });
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const updated = await tx.sessionSet.update({ where: { id }, data });
+    const completedSets = await tx.sessionSet.count({
+      where: {
+        sessionId: updated.sessionId,
+        completedAt: { not: null },
+      },
+    });
+    await tx.session.update({
+      where: { id: updated.sessionId },
+      data: { completedSets },
+    });
+    return updated;
   });
 }
 
 export async function completeSet(id: string, completedRepetitions: number): Promise<SessionSet> {
-  return prisma.sessionSet.update({
-    where: { id },
-    data: {
-      completedRepetitions,
-      completedAt: new Date(),
-    },
-  });
+  return updateSet(id, { completedRepetitions, completedAt: new Date() });
 }
 
-// ============================================
 // Extended Hold Operations
-// ============================================
 
 export interface CreateExtendedHoldInput {
   setId: string;
@@ -240,9 +232,7 @@ export async function createExtendedHold(input: CreateExtendedHoldInput): Promis
   });
 }
 
-// ============================================
 // Statistics
-// ============================================
 
 export async function getSessionStats() {
   const sessions = await prisma.session.findMany({
@@ -258,24 +248,21 @@ export async function getSessionStats() {
 
   const totalSessions = sessions.length;
   const totalSets = sessions.reduce((acc, s) => acc + s.sets.length, 0);
-  const totalExtendedHolds = sessions.reduce(
-    (acc, s) => acc + s.sets.reduce((a, set) => a + set.extendedHolds.length, 0),
-    0
-  );
-
-  // Calculate average hold times
   const allHolds = sessions.flatMap((s) => s.sets.flatMap((set) => set.extendedHolds));
   const avgHoldTime =
     allHolds.length > 0
       ? allHolds.reduce((acc, h) => acc + h.actualDuration, 0) / allHolds.length
       : 0;
 
-  const maxHoldTime = allHolds.length > 0 ? Math.max(...allHolds.map((h) => h.actualDuration)) : 0;
+  let maxHoldTime = 0;
+  for (const hold of allHolds) {
+    if (hold.actualDuration > maxHoldTime) maxHoldTime = hold.actualDuration;
+  }
 
   return {
     totalSessions,
     totalSets,
-    totalExtendedHolds,
+    totalExtendedHolds: allHolds.length,
     avgHoldTime,
     maxHoldTime,
   };
@@ -288,11 +275,7 @@ export async function getConfigStats(configId: string) {
       status: 'COMPLETED',
     },
     include: {
-      sets: {
-        include: {
-          extendedHolds: true,
-        },
-      },
+      sets: true,
     },
   });
 

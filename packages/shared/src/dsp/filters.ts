@@ -87,49 +87,6 @@ export class SOSFilter {
   }
 }
 
-/**
- * Compute a lowpass pole-pair section via the bilinear transform, a0 = 1.
- * damping = 1/Q is determined by the poles of the complete Butterworth filter.
- */
-function butterworth2ndOrderLP(
-  cutoffHz: number,
-  sampleRateHz: number,
-  damping: number
-): BiquadFilter {
-  const k = Math.tan((Math.PI * cutoffHz) / sampleRateHz);
-  const k2 = k * k;
-  const norm = 1 / (1 + damping * k + k2);
-
-  const b0 = k2 * norm;
-  const b1 = 2 * k2 * norm;
-  const b2 = k2 * norm;
-  const a1 = 2 * (k2 - 1) * norm;
-  const a2 = (1 - damping * k + k2) * norm;
-
-  return new BiquadFilter([b0, b1, b2], [1, a1, a2]);
-}
-
-/**
- * Compute 2nd order Butterworth highpass digital coefficients via bilinear transform.
- */
-function butterworth2ndOrderHP(
-  cutoffHz: number,
-  sampleRateHz: number,
-  damping: number
-): BiquadFilter {
-  const k = Math.tan((Math.PI * cutoffHz) / sampleRateHz);
-  const k2 = k * k;
-  const norm = 1 / (1 + damping * k + k2);
-
-  const b0 = norm;
-  const b1 = -2 * norm;
-  const b2 = norm;
-  const a1 = 2 * (k2 - 1) * norm;
-  const a2 = (1 - damping * k + k2) * norm;
-
-  return new BiquadFilter([b0, b1, b2], [1, a1, a2]);
-}
-
 function butterworthSections(
   cutoffHz: number,
   sampleRateHz: number,
@@ -140,9 +97,10 @@ function butterworthSections(
     throw new RangeError('Filter order must be a positive integer');
   }
   const sections: BiquadFilter[] = [];
+  const k = Math.tan((Math.PI * cutoffHz) / sampleRateHz);
+  const k2 = k * k;
   if (order % 2 === 1) {
     // The unpaired real pole contributes one first-order section.
-    const k = Math.tan((Math.PI * cutoffHz) / sampleRateHz);
     const b0 = (highpass ? 1 : k) / (1 + k);
     sections.push(new BiquadFilter([b0, highpass ? -b0 : b0, 0], [1, (k - 1) / (k + 1), 0]));
   }
@@ -150,11 +108,11 @@ function butterworthSections(
   // Q = 0.541196... and 1.306562..., not two identical order-2 sections.
   for (let i = Math.floor(order / 2) - 1; i >= 0; i--) {
     const damping = 2 * Math.sin(((2 * i + 1) * Math.PI) / (2 * order));
-    sections.push(
-      highpass
-        ? butterworth2ndOrderHP(cutoffHz, sampleRateHz, damping)
-        : butterworth2ndOrderLP(cutoffHz, sampleRateHz, damping)
-    );
+    const norm = 1 / (1 + damping * k + k2);
+    const b0 = highpass ? norm : k2 * norm;
+    const a1 = 2 * (k2 - 1) * norm;
+    const a2 = (1 - damping * k + k2) * norm;
+    sections.push(new BiquadFilter([b0, highpass ? -2 * b0 : 2 * b0, b0], [1, a1, a2]));
   }
   return sections;
 }

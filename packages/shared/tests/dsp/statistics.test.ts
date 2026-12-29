@@ -1,3 +1,4 @@
+import { createRng, randomInt } from '../random.js';
 import { describe, it, expect } from 'vitest';
 import {
   mean,
@@ -7,18 +8,6 @@ import {
   movingAverage,
   movingStandardDeviation,
 } from '../../src/dsp/statistics.js';
-
-function createRng(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 0x100000000;
-  };
-}
-
-function randomInt(rng: () => number, min: number, max: number): number {
-  return Math.floor(rng() * (max - min + 1)) + min;
-}
 
 describe('mean', () => {
   it('computes the mean of a simple array', () => {
@@ -103,8 +92,7 @@ describe('movingAverage', () => {
   it('smooths a step function', () => {
     const data = [0, 0, 0, 10, 10, 10];
     const result = movingAverage(data, 3);
-    // Middle values should be intermediate
-    expect(result[2]).toBeLessThan(result[4]);
+    expect(result).toEqual([0, 0, 10 / 3, 20 / 3, 10, 10]);
   });
 
   it('returns empty array for empty input', () => {
@@ -120,15 +108,21 @@ describe('movingAverage', () => {
 });
 
 describe('movingStandardDeviation', () => {
-  it('returns same length as input', () => {
+  it('uses population deviation and a truncated final window', () => {
     const data = [1, 2, 3, 4, 5];
-    expect(movingStandardDeviation(data, 3)).toHaveLength(5);
+    expect(movingStandardDeviation(data, 3)).toEqual([
+      Math.sqrt(2 / 3),
+      Math.sqrt(2 / 3),
+      Math.sqrt(2 / 3),
+      Math.sqrt(2 / 3),
+      0.5,
+    ]);
   });
 
   it('returns near-zero for constant signal', () => {
     const data = [5, 5, 5, 5, 5];
     const result = movingStandardDeviation(data, 3);
-    result.forEach((val) => expect(val).toBeCloseTo(0));
+    expect(result).toEqual([0, 0, 0, 0, 0]);
   });
 
   it('returns empty array for empty input', () => {

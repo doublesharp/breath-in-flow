@@ -9,7 +9,7 @@
     <div class="h-36 rounded-xl bg-surface-inset">
       <canvas ref="canvasEl" class="h-full w-full" role="img" aria-label="Pulse during this measurement" />
     </div>
-    <p v-if="visible.some(isWeak)" class="mt-1.5 text-xs text-muted">Dotted where the signal was weak.</p>
+    <p v-if="hasWeakVisible" class="mt-1.5 text-xs text-muted">Dotted where the signal was weak.</p>
   </figure>
 </template>
 
@@ -25,6 +25,7 @@ import {
   roundTicks,
   secondTicks,
   strokeLine,
+  valueBounds,
   type Point,
 } from '../charts/canvas';
 
@@ -41,15 +42,27 @@ const latest = computed(() => props.hrData.at(-1));
 const windowStart = computed(() =>
   latest.value ? Math.max(props.hrData[0].time, latest.value.time - props.duration) : 0
 );
-// One beat before the window lets the line enter from the edge instead of starting inside it.
 const visible = computed(() => {
   const points = props.hrData;
-  const cutoff = windowStart.value - 2;
+  const cutoff = windowStart.value;
   let start = points.length;
   while (start > 0 && points[start - 1].time >= cutoff) start--;
-  return points.slice(start);
+  const inView = points.slice(start);
+  // Clip the entering segment before computing the scale and signal warning.
+  const first = inView[0];
+  if (start > 0 && first.time > cutoff) {
+    const before = points[start - 1];
+    const fraction = (cutoff - before.time) / (first.time - before.time);
+    inView.unshift({
+      time: cutoff,
+      hr: before.hr + (first.hr - before.hr) * fraction,
+      quality: before.quality,
+    });
+  }
+  return inView;
 });
 const isWeak = (point: HrDataPoint) => point.quality < 0.4;
+const hasWeakVisible = computed(() => visible.value.some(isWeak));
 
 function draw() {
   const surface = prepareCanvas(canvasEl.value);
@@ -59,12 +72,11 @@ function draw() {
   const bottom = plot.top + plot.height;
 
   // Scaled to what is on screen, so an early outlier can't flatten the rest of a recording.
-  const pulses = visible.value.map((point) => point.hr);
-  const low = Math.min(...pulses);
-  const high = Math.max(...pulses);
-  const margin = Math.max(5, (high - low) * 0.15);
-  const min = low - margin;
-  const max = high + margin;
+  const { min, max } = valueBounds(
+    visible.value.map((point) => point.hr),
+    5,
+    0.15
+  );
 
   const x = (time: number) => plot.left + ((time - windowStart.value) / props.duration) * plot.width;
   const y = (hr: number) => bottom - ((hr - min) / (max - min)) * plot.height;
@@ -85,7 +97,6 @@ function draw() {
       ctx.setLineDash(weak ? [0.5, 5] : []);
       strokeLine(ctx, points[i - 1], points[i]);
     }
-    ctx.setLineDash([]);
   });
   drawDot(ctx, points[points.length - 1], isWeak(latest.value) ? chartColors.muted : undefined);
 }

@@ -1,4 +1,4 @@
-import { PEAK_TIMING_TOLERANCE_MS, type IBISample } from '@breath-in-flow/shared';
+import { median, PEAK_TIMING_TOLERANCE_MS, type IBISample } from '@breath-in-flow/shared';
 
 export interface FusedIBISample extends IBISample {
   source: 'ppg' | 'scg' | 'fused';
@@ -24,12 +24,6 @@ const OFFSET_DISCOVERY_WINDOW_MS = 160;
 const OFFSET_CANDIDATE_LIMIT = 9;
 const MIN_OFFSET_CANDIDATES = 3;
 
-function median(values: readonly number[]): number {
-  const sorted = [...values].sort((left, right) => left - right);
-  const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 0 ? (sorted[middle - 1] + sorted[middle]) / 2 : sorted[middle];
-}
-
 function hasDirectPeakProvenance(sample: IBISample, source: Source): boolean {
   return sample.provenance?.source === source && sample.provenance.method === 'peak-detected';
 }
@@ -50,21 +44,16 @@ export class SensorFusionService {
   }
 
   addPPGSample(sample: IBISample): void {
-    if (!hasDirectPeakProvenance(sample, 'ppg')) return;
-    this.pendingPPG.push({
-      sample: { ...sample },
-      receivedAt: Date.now(),
-    });
-    this.tryMatch();
-    this.scheduleFlush();
+    this.enqueue(sample, 'ppg', this.pendingPPG);
   }
 
   addSCGSample(sample: IBISample): void {
-    if (!hasDirectPeakProvenance(sample, 'scg')) return;
-    this.pendingSCG.push({
-      sample: { ...sample },
-      receivedAt: Date.now(),
-    });
+    this.enqueue(sample, 'scg', this.pendingSCG);
+  }
+
+  private enqueue(sample: IBISample, source: Source, queue: PendingSample[]): void {
+    if (!hasDirectPeakProvenance(sample, source)) return;
+    queue.push({ sample: { ...sample }, receivedAt: performance.now() });
     this.tryMatch();
     this.scheduleFlush();
   }
@@ -137,6 +126,7 @@ export class SensorFusionService {
   }
 
   private emitMatch(ppgSample: IBISample, scgSample: IBISample): void {
+    const fusedTimestamp = (ppgSample.timestamp + scgSample.timestamp) / 2;
     const intervalDiff = Math.abs(ppgSample.interval - scgSample.interval);
     let interval: number;
     let confidence: number;
@@ -154,13 +144,30 @@ export class SensorFusionService {
         ((ppgSample.quality + scgSample.quality) / 2) * (this.consecutiveMatches >= 5 ? 1.2 : 1)
       );
     } else {
-      interval = ppgSample.quality >= scgSample.quality ? ppgSample.interval : scgSample.interval;
+      // After a single-sensor fallback beat, one sensor's interval may span the missed
+      // beat and overlap `lastEmitted`. Prefer the candidate consistent with the timeline.
+      const previous = this.lastEmitted;
+      let winner: IBISample | null = null;
+      if (previous && previous.source !== 'fused') {
+        const minPreviousBeat = previous.timestamp - PEAK_TIMING_TOLERANCE_MS;
+        const ppgConsistent = fusedTimestamp - ppgSample.interval >= minPreviousBeat;
+        const scgConsistent = fusedTimestamp - scgSample.interval >= minPreviousBeat;
+        if (ppgConsistent !== scgConsistent) {
+          winner = ppgConsistent ? ppgSample : scgSample;
+        }
+      }
+      if (winner) {
+        interval = winner.interval;
+        confidence = winner.quality * 0.7;
+      } else {
+        interval = ppgSample.quality >= scgSample.quality ? ppgSample.interval : scgSample.interval;
+        confidence = Math.max(ppgSample.quality, scgSample.quality) * 0.7;
+      }
       this.consecutiveMatches = 0;
-      confidence = Math.max(ppgSample.quality, scgSample.quality) * 0.7;
     }
 
     this.emit({
-      timestamp: (ppgSample.timestamp + scgSample.timestamp) / 2,
+      timestamp: fusedTimestamp,
       interval,
       quality: confidence,
       provenance: { source: 'fused', method: 'peak-detected' },
@@ -174,30 +181,27 @@ export class SensorFusionService {
   private scheduleFlush(): void {
     this.clearMatchTimeout();
     const oldestArrival = Math.min(
-      ...this.pendingPPG.map((entry) => entry.receivedAt),
-      ...this.pendingSCG.map((entry) => entry.receivedAt)
+      this.pendingPPG[0]?.receivedAt ?? Infinity,
+      this.pendingSCG[0]?.receivedAt ?? Infinity
     );
     if (!Number.isFinite(oldestArrival)) return;
 
-    const delay = Math.max(0, this.getPairingHorizonMs() - (Date.now() - oldestArrival));
+    const delay = Math.max(0, this.getPairingHorizonMs() - (performance.now() - oldestArrival));
     this.matchTimeoutId = setTimeout(() => this.flushExpired(), delay);
   }
 
   private flushExpired(): void {
     this.matchTimeoutId = null;
-    const expiry = Date.now() - this.getPairingHorizonMs();
+    const expiry = performance.now() - this.getPairingHorizonMs();
     const expired: Array<{ sample: IBISample; source: Source }> = [];
 
-    this.pendingPPG = this.pendingPPG.filter((entry) => {
-      if (entry.receivedAt > expiry) return true;
-      expired.push({ sample: entry.sample, source: 'ppg' });
-      return false;
-    });
-    this.pendingSCG = this.pendingSCG.filter((entry) => {
-      if (entry.receivedAt > expiry) return true;
-      expired.push({ sample: entry.sample, source: 'scg' });
-      return false;
-    });
+    const drain = (queue: PendingSample[], source: Source) => {
+      while (queue.length && queue[0].receivedAt <= expiry) {
+        expired.push({ sample: queue.shift()!.sample, source });
+      }
+    };
+    drain(this.pendingPPG, 'ppg');
+    drain(this.pendingSCG, 'scg');
 
     for (const { sample, source } of expired.sort(
       (left, right) => left.sample.timestamp - right.sample.timestamp
@@ -205,8 +209,6 @@ export class SensorFusionService {
       this.emitFallback(sample, source);
     }
     if (expired.length > 0) this.consecutiveMatches = 0;
-
-    this.tryMatch();
     this.scheduleFlush();
   }
 

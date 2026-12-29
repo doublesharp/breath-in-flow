@@ -1,4 +1,5 @@
-import { computed, ref, onMounted, onUnmounted } from 'vue';
+import { computed, ref, onMounted, onUnmounted, watch } from 'vue';
+import { assertDataWritable } from '@/services/dataReplacement';
 import { BACKUP_REMINDER_KEY } from '@/constants/storageKeys';
 
 const week = 7 * 24 * 60 * 60 * 1000;
@@ -16,8 +17,18 @@ function load() {
 }
 const reminder = ref(load());
 const error = ref(false);
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', ({ key }) => {
+    if (key === null || key === BACKUP_REMINDER_KEY) {
+      reminder.value = load();
+    }
+  });
+}
+
 function save(last: number, due: number) {
   try {
+    assertDataWritable();
     localStorage.setItem(BACKUP_REMINDER_KEY, JSON.stringify({ last, due }));
     reminder.value = { last, due };
     error.value = false;
@@ -34,13 +45,28 @@ export function clearBackupReminder() {
   error.value = false;
 }
 
+export function recordBackupExport() {
+  const current = load();
+  reminder.value = current;
+  const time = Date.now();
+  save(time, current.due > 0 ? time + week : 0);
+}
+
 export function useBackupReminder() {
   const now = ref(Date.now());
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const refresh = () => {
+    clearTimeout(timer);
     now.value = Date.now();
+    const remaining = reminder.value.due - now.value;
+    if (remaining > 0) timer = setTimeout(refresh, Math.min(remaining, week));
   };
+  watch(() => reminder.value.due, refresh, { immediate: true });
   onMounted(() => document.addEventListener('visibilitychange', refresh));
-  onUnmounted(() => document.removeEventListener('visibilitychange', refresh));
+  onUnmounted(() => {
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange', refresh);
+  });
   const enabled = computed(() => reminder.value.due > 0);
   return {
     reminderEnabled: enabled,
@@ -50,11 +76,9 @@ export function useBackupReminder() {
     ),
     backupDue: computed(() => enabled.value && now.value >= reminder.value.due),
     setReminder(enabled: boolean) {
-      return save(reminder.value.last, enabled ? Date.now() + week : 0);
-    },
-    recordExport() {
-      const time = Date.now();
-      save(time, enabled.value ? time + week : 0);
+      const current = load();
+      reminder.value = current;
+      return save(current.last, enabled ? Date.now() + week : 0);
     },
   };
 }

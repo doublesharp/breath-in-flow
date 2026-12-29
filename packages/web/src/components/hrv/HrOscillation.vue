@@ -17,7 +17,16 @@
 import { onMounted, ref, watch } from 'vue';
 import { useRedrawOnResize } from '@/composables/useRedrawOnResize';
 import { chartColors } from '../charts/chartColors';
-import { clipTo, drawGrid, drawLine, prepareCanvas, roundTicks, secondTicks, type Point } from '../charts/canvas';
+import {
+  clipTo,
+  drawGrid,
+  drawLine,
+  prepareCanvas,
+  roundTicks,
+  secondTicks,
+  valueBounds,
+  type Point,
+} from '../charts/canvas';
 
 const props = defineProps<{
   /** Seconds since the breathing guide started its first inhale. */
@@ -37,12 +46,11 @@ function draw() {
 
   const start = props.hrData[0].time;
   const end = props.hrData[props.hrData.length - 1].time;
-  const pulses = props.hrData.map((point) => point.hr);
-  const low = Math.min(...pulses);
-  const high = Math.max(...pulses);
-  const margin = Math.max(3, (high - low) * 0.15);
-  const min = low - margin;
-  const max = high + margin;
+  const { min, max } = valueBounds(
+    props.hrData.map((point) => point.hr),
+    3,
+    0.15
+  );
   const x = (time: number) => plot.left + ((time - start) / (end - start)) * plot.width;
   const y = (hr: number) => bottom - ((hr - min) / (max - min)) * plot.height;
 
@@ -65,7 +73,7 @@ function draw() {
   );
 }
 
-watch(() => props, draw, { deep: true });
+watch([() => props.hrData, () => props.inhaleSeconds, () => props.exhaleSeconds], draw);
 onMounted(draw);
 useRedrawOnResize(draw);
 </script>

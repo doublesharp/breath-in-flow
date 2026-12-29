@@ -11,19 +11,26 @@ import {
 } from '../../src/utils/practiceSummary';
 
 function config(overrides: Partial<BreathingConfig> = {}): BreathingConfig {
-  return { ...DEFAULT_BREATHING_CONFIG, ...overrides } as BreathingConfig;
+  return { ...DEFAULT_BREATHING_CONFIG, ...overrides };
 }
 
 describe('formatSessionDate', () => {
   const now = new Date(2026, 0, 2, 9, 0);
+  const time = { hour: 'numeric', minute: '2-digit' } as const;
+  const dateTime = { month: 'short', day: 'numeric', ...time } as const;
+  const clock = new Intl.DateTimeFormat(undefined, time);
+  const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short', ...dateTime });
+  const year = new Intl.DateTimeFormat(undefined, { year: 'numeric', ...dateTime });
 
   it.each([
-    [new Date(2026, 0, 2, 0, 5), 'Today, 12:05 AM'],
-    [new Date(2026, 0, 1, 23, 55), 'Yesterday, 11:55 PM'],
-    [new Date(2026, 0, 5, 18, 0), 'Mon, Jan 5, 6:00 PM'],
-    [new Date(2025, 11, 31, 18, 0), 'Dec 31, 2025, 6:00 PM'],
-  ])('names a day by how near it is: %s', (date, expected) => {
-    expect(formatSessionDate(date, now).replace(/\s/g, ' ')).toBe(expected);
+    [new Date(2026, 0, 2, 0, 5), 'Today, ', clock],
+    [new Date(2026, 0, 1, 23, 55), 'Yesterday, ', clock],
+    [new Date(2026, 0, 5, 18, 0), '', weekday],
+    [new Date(2025, 11, 31, 18, 0), '', year],
+  ] as const)('names a day by how near it is: %s', (date, prefix, format) => {
+    expect(formatSessionDate(date, now).replace(/\s/g, ' ')).toBe(
+      prefix + format.format(date).replace(/\s/g, ' ')
+    );
   });
 });
 
@@ -46,6 +53,10 @@ describe('formatSessionPattern', () => {
 describe('practiceCaution', () => {
   it.each([
     ['fast breathing', { inhaleTime: 2, exhaleTime: 2 }],
+    [
+      'a four-second fractional breath',
+      { inhaleTime: 1.1, inhaleHoldTime: 0.3, exhaleTime: 2.2, exhaleHoldTime: 0.4 },
+    ],
     ['a hold at your own pace', { extendedHoldEnabled: true, extendedHoldMode: 'TOLERANCE' }],
     ['a long hold inside each breath', { exhaleHoldTime: 15 }],
   ] as const)('warns before %s', (_name, overrides) => {
@@ -55,6 +66,7 @@ describe('practiceCaution', () => {
   it.each([
     ['box breathing', { inhaleTime: 4, inhaleHoldTime: 4, exhaleTime: 4, exhaleHoldTime: 4 }],
     ['4-7-8', { inhaleTime: 4, inhaleHoldTime: 7, exhaleTime: 8, exhaleHoldTime: 0 }],
+    ['just over four seconds', { inhaleTime: 2, exhaleTime: 2.0001 }],
     ['a field being edited', { inhaleTime: NaN }],
   ])('stays quiet for %s', (_name, overrides) => {
     expect(practiceCaution(config(overrides))).toBeNull();
@@ -84,42 +96,28 @@ describe('getPracticeSummary', () => {
     });
   });
 
-  it('includes recovery breaths for an inhale hold followed by an exhale hold', () => {
+  it.each([
+    ['INHALE', 'EXHALE', '46s'],
+    ['EXHALE', 'INHALE', '42s'],
+    ['INHALE', 'INHALE', '46s'],
+    ['EXHALE', 'EXHALE', '38s'],
+  ] as const)('counts the lead-ins for timed %s then %s holds', (first, second, duration) => {
     expect(
       getPracticeSummary(
         config({
           repetitions: 1,
           targetSets: 1,
           extendedHoldEnabled: true,
-          extendedHoldType: 'INHALE',
+          extendedHoldType: first,
           extendedHoldMode: 'TIMED',
           extendedHoldDuration: 10,
           secondExtendedHoldEnabled: true,
-          secondExtendedHoldType: 'EXHALE',
+          secondExtendedHoldType: second,
           secondExtendedHoldMode: 'TIMED',
           secondExtendedHoldDuration: 20,
         })
       )
-    ).toEqual({ duration: '46s', detail: '1 breath · 1 set' });
-  });
-
-  it('includes the recovery inhale for an exhale hold followed by an inhale hold', () => {
-    expect(
-      getPracticeSummary(
-        config({
-          repetitions: 1,
-          targetSets: 1,
-          extendedHoldEnabled: true,
-          extendedHoldType: 'EXHALE',
-          extendedHoldMode: 'TIMED',
-          extendedHoldDuration: 10,
-          secondExtendedHoldEnabled: true,
-          secondExtendedHoldType: 'INHALE',
-          secondExtendedHoldMode: 'TIMED',
-          secondExtendedHoldDuration: 20,
-        })
-      )
-    ).toEqual({ duration: '42s', detail: '1 breath · 1 set' });
+    ).toEqual({ duration, detail: '1 breath · 1 set' });
   });
 
   it('marks tolerance holds as additional time while retaining scheduled preparation', () => {
@@ -178,44 +176,6 @@ describe('getPracticeSummary', () => {
         config({ inhaleTime: 32.1, exhaleTime: 32.1, repetitions: 1, targetSets: 1 })
       )
     ).toEqual({ duration: '1m 4.2s', detail: '1 breath · 1 set' });
-  });
-
-  it('prepares independently for two inhale holds', () => {
-    expect(
-      getPracticeSummary(
-        config({
-          repetitions: 1,
-          targetSets: 1,
-          extendedHoldEnabled: true,
-          extendedHoldType: 'INHALE',
-          extendedHoldMode: 'TIMED',
-          extendedHoldDuration: 10,
-          secondExtendedHoldEnabled: true,
-          secondExtendedHoldType: 'INHALE',
-          secondExtendedHoldMode: 'TIMED',
-          secondExtendedHoldDuration: 20,
-        })
-      )
-    ).toEqual({ duration: '46s', detail: '1 breath · 1 set' });
-  });
-
-  it('does not add preparation between two exhale holds', () => {
-    expect(
-      getPracticeSummary(
-        config({
-          repetitions: 1,
-          targetSets: 1,
-          extendedHoldEnabled: true,
-          extendedHoldType: 'EXHALE',
-          extendedHoldMode: 'TIMED',
-          extendedHoldDuration: 10,
-          secondExtendedHoldEnabled: true,
-          secondExtendedHoldType: 'EXHALE',
-          secondExtendedHoldMode: 'TIMED',
-          secondExtendedHoldDuration: 20,
-        })
-      )
-    ).toEqual({ duration: '38s', detail: '1 breath · 1 set' });
   });
 
   it('recognizes a tolerance-mode second hold', () => {
@@ -365,13 +325,20 @@ describe('practice duration controls', () => {
     expect(practiceLengths({ ...routine, targetSets: 2 })).toEqual([]);
     expect(practiceLengths({ ...routine, extendedHoldEnabled: true })).toEqual([]);
     expect(
-      practiceLengths(config({ inhaleTime: 1, exhaleTime: 1, targetSets: 1 })).every(
-        (item) => item.count <= 100
+      practiceLengths(config({ inhaleTime: 1, exhaleTime: 1, targetSets: 1 })).map(
+        (item) => item.count
       )
-    ).toBe(true);
+    ).toEqual([4, 30, 90]);
     expect(
       practiceLengths(config({ inhaleTime: 3.7, exhaleTime: 5.5, targetSets: 1 }))
     ).toContainEqual({ count: 7, label: '1m 4.4s' });
+  });
+
+  it('agrees with the summary at whole seconds and rounds real fractions up', () => {
+    const routine = config({ inhaleTime: 1, exhaleTime: 1.1, repetitions: 10, targetSets: 1 });
+    expect(getPracticeSummary(routine)?.duration).toBe('21s');
+    expect(remainingPracticeTime(routine, 'INHALE', 1, 1)).toBe('21s');
+    expect(remainingPracticeTime(routine, 'EXHALE', 10, 1.0001)).toBe('2s');
   });
 
   it('includes only the unelapsed phases and avoids guesses for open-ended sessions', () => {

@@ -10,7 +10,8 @@
           aria-labelledby="clear-journal-title"
           aria-describedby="clear-journal-detail"
           class="flow-overlay z-[100]"
-          @click.self="confirmingClear = false"
+          :aria-busy="clearing"
+          @click.self="cancelClear"
         >
           <div class="flow-confirm flow-paper">
             <FlowIcon name="trash" class="confirm-icon text-danger" />
@@ -26,8 +27,8 @@
             </p>
             <p v-if="clearError" role="alert" class="mt-3 text-danger">{{ clearError }}</p>
             <div class="flow-actions">
-              <button type="button" class="btn-secondary" @click="confirmingClear = false">Cancel</button>
-              <button type="button" class="btn-danger" @click="clearJournal">Clear journal</button>
+              <button type="button" class="btn-secondary" :disabled="clearing" @click="cancelClear">Cancel</button>
+              <button type="button" class="btn-danger" :disabled="clearing" @click="clearJournal">Clear journal</button>
             </div>
           </div>
         </div>
@@ -136,11 +137,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, nextTick, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, ref, shallowRef, watch } from 'vue';
 import type { BreathingConfig, Session } from '@breath-in-flow/shared';
 import FlowIcon from './FlowIcon.vue';
 import SessionDetails from './SessionDetails.vue';
 import { useStorage } from '../composables';
+import { useLocalDay } from '../composables/useLocalDay';
 import { useModalIsolation } from '../composables/useModalIsolation';
 import { feelings } from '../utils/feelings';
 import { isEvening, sessionLine } from '../utils/practiceSummary';
@@ -149,25 +151,7 @@ const emit = defineEmits<{ repeat: [config: BreathingConfig]; analytics: []; pra
 const storage = useStorage();
 
 const sessions = computed(() => storage.getAllSessions());
-const localDay = ref(new Date());
-let midnight: ReturnType<typeof setTimeout>;
-function refreshDay() {
-  const now = new Date();
-  localDay.value = now;
-  clearTimeout(midnight);
-  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-  midnight = setTimeout(refreshDay, next.getTime() - now.getTime());
-}
-onMounted(() => {
-  refreshDay();
-  document.addEventListener('visibilitychange', refreshDay);
-  window.addEventListener('focus', refreshDay);
-});
-onUnmounted(() => {
-  clearTimeout(midnight);
-  document.removeEventListener('visibilitychange', refreshDay);
-  window.removeEventListener('focus', refreshDay);
-});
+const localDay = useLocalDay();
 const week = computed(() => {
   const today = localDay.value;
   const days = Array.from({ length: 7 }, (_, index) => {
@@ -254,9 +238,14 @@ async function continueAfterDelete() {
 }
 
 const confirmingClear = ref(false);
+const clearing = ref(false);
 const clearError = ref('');
 const clearDialogRef = ref<HTMLElement | null>(null);
-useModalIsolation(clearDialogRef, confirmingClear, { onEscape: () => (confirmingClear.value = false) });
+useModalIsolation(clearDialogRef, confirmingClear, { onEscape: cancelClear });
+
+function cancelClear() {
+  if (!clearing.value) confirmingClear.value = false;
+}
 
 function askToClear() {
   clearError.value = '';
@@ -264,13 +253,19 @@ function askToClear() {
 }
 
 async function clearJournal() {
+  if (clearing.value) return;
+  clearing.value = true;
   try {
-    storage.deleteAllSessions();
+    await storage.withJournalWrite(() => {
+      storage.deleteAllSessions();
+      confirmingClear.value = false;
+    });
   } catch {
     clearError.value = 'Your journal could not be cleared. Please try again.';
     return;
+  } finally {
+    clearing.value = false;
   }
-  confirmingClear.value = false;
   await focusSession(0);
 }
 </script>

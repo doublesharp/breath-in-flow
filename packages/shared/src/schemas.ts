@@ -1,8 +1,6 @@
 import { z } from 'zod';
 
-// ============================================
 // Text Limits
-// ============================================
 
 // Longest text each record accepts. Inputs apply the same limits: a stored record
 // that fails its schema is skipped when the app loads, so it must never be written.
@@ -11,17 +9,13 @@ export const MAX_SESSION_NOTES_LENGTH = 1000;
 export const MAX_CHECK_IN_COMMENT_LENGTH = 500;
 export const MAX_TRIAL_NOTES_LENGTH = 500;
 
-// ============================================
 // Sound Theme Schemas
-// ============================================
 
 export const SoundThemeSchema = z.enum(['wood', 'water', 'wind', 'subtle', 'chimes']);
 
 export type SoundTheme = z.infer<typeof SoundThemeSchema>;
 
-// ============================================
 // Breathing Configuration Schemas
-// ============================================
 
 export const BreathingPhaseSchema = z.enum([
   'IDLE',
@@ -58,7 +52,6 @@ const BaseBreathingConfigSchema = z.object({
   // Repetitions before extended hold
   repetitions: z.number().int().min(1).max(100).default(4),
 
-  // Extended hold configuration
   extendedHoldEnabled: z.boolean().default(false),
   extendedHoldType: ExtendedHoldTypeSchema.default('EXHALE'),
   extendedHoldMode: ExtendedHoldModeSchema.default('TOLERANCE'),
@@ -70,11 +63,9 @@ const BaseBreathingConfigSchema = z.object({
   secondExtendedHoldMode: ExtendedHoldModeSchema.default('TIMED'),
   secondExtendedHoldDuration: z.number().min(0).max(300).default(15),
 
-  // Set configuration
   targetSets: z.number().int().min(0).max(20).default(0), // 0 means record as you go
   restBetweenSetsSeconds: z.number().int().min(0).max(600).default(0),
 
-  // Audio configuration
   soundEnabled: z.boolean().default(true),
   soundTheme: SoundThemeSchema.default('wood'),
 
@@ -82,41 +73,41 @@ const BaseBreathingConfigSchema = z.object({
   ttsEnabled: z.boolean().default(false),
   ttsVoice: z.string().max(200).optional(),
 
-  // Metadata
   createdAt: z.date().optional(),
   updatedAt: z.date().optional(),
 });
 
-// Apply refinements for validation
+type ExtendedHoldValidationFields = z.infer<typeof BaseBreathingConfigSchema>;
+
+function hasValidFirstExtendedHold(data: ExtendedHoldValidationFields): boolean {
+  return (
+    !data.extendedHoldEnabled || data.extendedHoldMode !== 'TIMED' || data.extendedHoldDuration > 0
+  );
+}
+
+function hasValidSecondExtendedHold(data: ExtendedHoldValidationFields): boolean {
+  return (
+    !data.extendedHoldEnabled ||
+    !data.secondExtendedHoldEnabled ||
+    data.secondExtendedHoldMode !== 'TIMED' ||
+    data.secondExtendedHoldDuration > 0
+  );
+}
+
+const FIRST_HOLD_ERROR = {
+  message: 'Extended hold duration must be greater than 0 for TIMED mode',
+  path: ['extendedHoldDuration'],
+};
+
+const SECOND_HOLD_ERROR = {
+  message: 'Second extended hold duration must be greater than 0 for TIMED mode',
+  path: ['secondExtendedHoldDuration'],
+};
+
 export const BreathingConfigSchema = BaseBreathingConfigSchema.refine(
-  (data) => {
-    // If extended hold is enabled with TIMED mode, duration must be positive
-    if (data.extendedHoldEnabled && data.extendedHoldMode === 'TIMED') {
-      return data.extendedHoldDuration > 0;
-    }
-    return true;
-  },
-  {
-    message: 'Extended hold duration must be greater than 0 for TIMED mode',
-    path: ['extendedHoldDuration'],
-  }
-).refine(
-  (data) => {
-    // If second extended hold is enabled with TIMED mode, duration must be positive
-    if (
-      data.extendedHoldEnabled &&
-      data.secondExtendedHoldEnabled &&
-      data.secondExtendedHoldMode === 'TIMED'
-    ) {
-      return data.secondExtendedHoldDuration > 0;
-    }
-    return true;
-  },
-  {
-    message: 'Second extended hold duration must be greater than 0 for TIMED mode',
-    path: ['secondExtendedHoldDuration'],
-  }
-);
+  hasValidFirstExtendedHold,
+  FIRST_HOLD_ERROR
+).refine(hasValidSecondExtendedHold, SECOND_HOLD_ERROR);
 
 export type BreathingConfig = z.infer<typeof BreathingConfigSchema>;
 
@@ -125,42 +116,12 @@ export const CreateBreathingConfigSchema = BaseBreathingConfigSchema.omit({
   createdAt: true,
   updatedAt: true,
 })
-  .refine(
-    (data) => {
-      // If extended hold is enabled with TIMED mode, duration must be positive
-      if (data.extendedHoldEnabled && data.extendedHoldMode === 'TIMED') {
-        return data.extendedHoldDuration > 0;
-      }
-      return true;
-    },
-    {
-      message: 'Extended hold duration must be greater than 0 for TIMED mode',
-      path: ['extendedHoldDuration'],
-    }
-  )
-  .refine(
-    (data) => {
-      // If second extended hold is enabled with TIMED mode, duration must be positive
-      if (
-        data.extendedHoldEnabled &&
-        data.secondExtendedHoldEnabled &&
-        data.secondExtendedHoldMode === 'TIMED'
-      ) {
-        return data.secondExtendedHoldDuration > 0;
-      }
-      return true;
-    },
-    {
-      message: 'Second extended hold duration must be greater than 0 for TIMED mode',
-      path: ['secondExtendedHoldDuration'],
-    }
-  );
+  .refine(hasValidFirstExtendedHold, FIRST_HOLD_ERROR)
+  .refine(hasValidSecondExtendedHold, SECOND_HOLD_ERROR);
 
 export type CreateBreathingConfig = z.infer<typeof CreateBreathingConfigSchema>;
 
-// ============================================
 // Session Schemas
-// ============================================
 
 export const ExtendedHoldRecordSchema = z.object({
   id: z.string().uuid().optional(),
@@ -175,8 +136,8 @@ export type ExtendedHoldRecord = z.infer<typeof ExtendedHoldRecordSchema>;
 
 export const SessionSetSchema = z.object({
   id: z.string().uuid().optional(),
-  setNumber: z.number().min(1),
-  completedRepetitions: z.number().min(0),
+  setNumber: z.number().int().min(1),
+  completedRepetitions: z.number().int().min(0),
   extendedHolds: z.array(ExtendedHoldRecordSchema).default([]),
   partialHold: ExtendedHoldRecordSchema.optional(),
   startedAt: z.date(),
@@ -189,9 +150,7 @@ export type SessionSet = z.infer<typeof SessionSetSchema>;
 export const SessionStatusSchema = z.enum(['IN_PROGRESS', 'COMPLETED', 'CANCELLED']);
 export type SessionStatus = z.infer<typeof SessionStatusSchema>;
 
-// ============================================
 // User Preferences and Check-In Schemas
-// ============================================
 
 export const UserGoalSchema = z.enum([
   'RELAX',
@@ -247,7 +206,7 @@ export const SessionSchema = z.object({
   status: SessionStatusSchema.default('IN_PROGRESS'),
   sets: z.array(SessionSetSchema).default([]),
   targetSets: z.number().int().min(0).default(0),
-  completedSets: z.number().min(0).default(0),
+  completedSets: z.number().int().min(0).default(0),
   startedAt: z.date(),
   completedAt: z.date().optional(),
   notes: z.string().max(MAX_SESSION_NOTES_LENGTH).optional(),
@@ -256,16 +215,7 @@ export const SessionSchema = z.object({
 
 export type Session = z.infer<typeof SessionSchema>;
 
-export const CreateSessionSchema = z.object({
-  configId: z.string().uuid().optional(),
-  config: BreathingConfigSchema,
-});
-
-export type CreateSession = z.infer<typeof CreateSessionSchema>;
-
-// ============================================
 // Timer State Schema
-// ============================================
 
 export const TimerStateSchema = z.object({
   phase: BreathingPhaseSchema,
@@ -284,49 +234,12 @@ export const TimerStateSchema = z.object({
 
 export type TimerState = z.infer<typeof TimerStateSchema>;
 
-// ============================================
-// Measurement Record Metadata
-// ============================================
-
-export const MeasurementRecordMetadataSchema = z.object({
-  // Version 1 represents legacy records created before provenance was stored.
-  algorithmVersion: z.number().int().positive().default(1),
-  sampleProvenance: z
-    .object({
-      sources: z.array(z.enum(['ppg', 'scg', 'fused'])),
-      detectionMethods: z.array(z.literal('peak-detected')),
-    })
-    .optional(),
-});
-
-export type MeasurementRecordMetadata = z.infer<typeof MeasurementRecordMetadataSchema>;
-
-// ============================================
 // Default Values
-// ============================================
 
-export const DEFAULT_BREATHING_CONFIG: CreateBreathingConfig = {
+export const DEFAULT_BREATHING_CONFIG: CreateBreathingConfig = CreateBreathingConfigSchema.parse({
   name: 'Default',
-  inhaleTime: 4,
-  inhaleHoldTime: 0,
-  exhaleTime: 4,
-  exhaleHoldTime: 0,
-  repetitions: 4,
-  extendedHoldEnabled: false,
-  extendedHoldType: 'EXHALE',
-  extendedHoldMode: 'TOLERANCE',
-  extendedHoldDuration: 0,
-  secondExtendedHoldEnabled: false,
-  secondExtendedHoldType: 'INHALE',
-  secondExtendedHoldMode: 'TIMED',
-  secondExtendedHoldDuration: 15,
-  targetSets: 0,
-  restBetweenSetsSeconds: 0,
-  soundEnabled: true,
-  soundTheme: 'wood',
-  ttsEnabled: false,
   ttsVoice: undefined,
-};
+});
 
 export const INITIAL_TIMER_STATE: TimerState = {
   phase: 'IDLE',
@@ -342,9 +255,7 @@ export const INITIAL_TIMER_STATE: TimerState = {
   isRecoveryExhale: false,
 };
 
-// ============================================
 // Utility Types
-// ============================================
 
 export interface PhaseInfo {
   phase: BreathingPhase;
@@ -367,80 +278,80 @@ function getBreathInstruction(duration: number, type: 'inhale' | 'exhale'): stri
   }
 }
 
-export function getPhaseInfo(phase: BreathingPhase, config?: BreathingConfig): PhaseInfo {
-  const baseInfo: Record<
-    BreathingPhase,
-    Omit<PhaseInfo, 'instruction'> & { instruction: string | ((c: BreathingConfig) => string) }
-  > = {
-    IDLE: {
-      phase: 'IDLE',
-      label: 'Ready',
-      instruction: 'Press Start to begin',
-      color: 'gray',
-    },
-    INHALE: {
-      phase: 'INHALE',
-      label: 'Inhale',
-      instruction: (c: BreathingConfig) => getBreathInstruction(c.inhaleTime, 'inhale'),
-      color: 'green',
-    },
-    INHALE_HOLD: {
-      phase: 'INHALE_HOLD',
-      label: 'Hold',
-      instruction: 'Hold your breath',
-      color: 'amber',
-    },
-    EXHALE: {
-      phase: 'EXHALE',
-      label: 'Exhale',
-      instruction: (c: BreathingConfig) => getBreathInstruction(c.exhaleTime, 'exhale'),
-      color: 'blue',
-    },
-    EXHALE_HOLD: {
-      phase: 'EXHALE_HOLD',
-      label: 'Hold',
-      instruction: 'Hold empty',
-      color: 'amber',
-    },
-    EXTENDED_INHALE_HOLD: {
-      phase: 'EXTENDED_INHALE_HOLD',
-      label: 'Hold',
-      instruction: 'Hold as long as comfortable',
-      color: 'red',
-    },
-    EXTENDED_EXHALE_HOLD: {
-      phase: 'EXTENDED_EXHALE_HOLD',
-      label: 'Hold',
-      instruction: 'Hold as long as comfortable',
-      color: 'red',
-    },
-    SET_REST: {
-      phase: 'SET_REST',
-      label: 'Rest',
-      instruction: 'Recover before the next set',
-      color: 'teal',
-    },
-    SET_COMPLETE: {
-      phase: 'SET_COMPLETE',
-      label: 'Set complete',
-      instruction: 'Rest before next set',
-      color: 'emerald',
-    },
-    SESSION_COMPLETE: {
-      phase: 'SESSION_COMPLETE',
-      label: 'Well done',
-      instruction: 'Great job!',
-      color: 'emerald',
-    },
-    PAUSED: {
-      phase: 'PAUSED',
-      label: 'Paused',
-      instruction: 'Press Resume to continue',
-      color: 'gray',
-    },
-  };
+const PHASE_BASE_INFO: Record<
+  BreathingPhase,
+  Omit<PhaseInfo, 'instruction'> & { instruction: string | ((c: BreathingConfig) => string) }
+> = {
+  IDLE: {
+    phase: 'IDLE',
+    label: 'Ready',
+    instruction: 'Press Start to begin',
+    color: 'gray',
+  },
+  INHALE: {
+    phase: 'INHALE',
+    label: 'Inhale',
+    instruction: (c: BreathingConfig) => getBreathInstruction(c.inhaleTime, 'inhale'),
+    color: 'green',
+  },
+  INHALE_HOLD: {
+    phase: 'INHALE_HOLD',
+    label: 'Hold',
+    instruction: 'Hold your breath',
+    color: 'amber',
+  },
+  EXHALE: {
+    phase: 'EXHALE',
+    label: 'Exhale',
+    instruction: (c: BreathingConfig) => getBreathInstruction(c.exhaleTime, 'exhale'),
+    color: 'blue',
+  },
+  EXHALE_HOLD: {
+    phase: 'EXHALE_HOLD',
+    label: 'Hold',
+    instruction: 'Hold empty',
+    color: 'amber',
+  },
+  EXTENDED_INHALE_HOLD: {
+    phase: 'EXTENDED_INHALE_HOLD',
+    label: 'Hold',
+    instruction: 'Hold as long as comfortable',
+    color: 'red',
+  },
+  EXTENDED_EXHALE_HOLD: {
+    phase: 'EXTENDED_EXHALE_HOLD',
+    label: 'Hold',
+    instruction: 'Hold as long as comfortable',
+    color: 'red',
+  },
+  SET_REST: {
+    phase: 'SET_REST',
+    label: 'Rest',
+    instruction: 'Recover before the next set',
+    color: 'teal',
+  },
+  SET_COMPLETE: {
+    phase: 'SET_COMPLETE',
+    label: 'Set complete',
+    instruction: 'Rest before next set',
+    color: 'emerald',
+  },
+  SESSION_COMPLETE: {
+    phase: 'SESSION_COMPLETE',
+    label: 'Well done',
+    instruction: 'Great job!',
+    color: 'emerald',
+  },
+  PAUSED: {
+    phase: 'PAUSED',
+    label: 'Paused',
+    instruction: 'Press Resume to continue',
+    color: 'gray',
+  },
+};
 
-  const info = baseInfo[phase];
+export function getPhaseInfo(phase: BreathingPhase, config?: BreathingConfig): PhaseInfo {
+  const info = PHASE_BASE_INFO[phase];
   const instruction =
     typeof info.instruction === 'function'
       ? config
@@ -471,9 +382,7 @@ export const PHASE_INFO: Record<BreathingPhase, PhaseInfo> = {
   PAUSED: getPhaseInfo('PAUSED'),
 };
 
-// ============================================
 // Resonance Frequency Assessment Schemas
-// ============================================
 
 export const ASSESSMENT_TRIALS = [
   { rate: 6.5, inhaleTime: 3.7, exhaleTime: 5.5 },

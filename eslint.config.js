@@ -42,7 +42,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['**/*.{ts,tsx,vue}'],
+    files: ['**/*.{ts,mts,tsx,vue}'],
     rules: {
       '@typescript-eslint/no-unused-vars': [
         'error',

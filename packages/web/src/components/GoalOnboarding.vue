@@ -72,7 +72,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, onMounted } from 'vue';
+import { ref, toRef, watch } from 'vue';
 import type { UserGoal } from '@breath-in-flow/shared';
 import { useModalIsolation } from '../composables/useModalIsolation';
 import { goals } from '../constants/goals';
@@ -84,21 +84,12 @@ const selected = ref<UserGoal | null>(null);
 const dialogRef = ref<HTMLElement | null>(null);
 const titleRef = ref<HTMLElement | null>(null);
 
-// Onboarding is mandatory, so it renders open on first paint. useModalIsolation
-// activates on an open transition, so mirror the prop into this ref after mount
-// to run the focus trap and background isolation for the initially-open dialog.
-const isolationActive = ref(false);
-useModalIsolation(dialogRef, isolationActive, {
-  initialFocus: () => titleRef.value,
+const open = toRef(props, 'open');
+watch(open, () => {
+  selected.value = null;
 });
-watch(
-  () => props.open,
-  (open) => {
-    isolationActive.value = open;
-  }
-);
-onMounted(() => {
-  isolationActive.value = props.open;
+useModalIsolation(dialogRef, open, {
+  initialFocus: () => titleRef.value,
 });
 
 function save() {

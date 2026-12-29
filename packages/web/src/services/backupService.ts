@@ -16,11 +16,11 @@ import {
 } from '@breath-in-flow/shared';
 import type { HrvMeasurement, HrvStorageSnapshot } from '@/composables/useHrvStorage';
 import type { PracticeStorageSnapshot } from '@/composables/useStorage';
-import { assertUniqueRecordIds, type SafeParseSchema } from '@/utils/storedRecordValidation';
-
-// ---------------------------------------------------------------------------
-// Dependency-injection surface
-// ---------------------------------------------------------------------------
+import {
+  assertUniqueRecordIds,
+  restoreDateFields,
+  type SafeParseSchema,
+} from '@/utils/storedRecordValidation';
 
 // Every persistence backend the backup coordinator touches is injected so the
 // UI can wire the real composables while tests can drive each failure mode
@@ -49,10 +49,6 @@ export interface BackupRepositories {
     replace(value: BreathingConfig | null): void;
   };
 }
-
-// ---------------------------------------------------------------------------
-// Public value types
-// ---------------------------------------------------------------------------
 
 // The fully validated, Date-restored payload ready to be written by restoreBackup.
 export interface ParsedBackup {
@@ -97,27 +93,20 @@ export class BackupTooLargeError extends Error {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Data helpers (pure)
-// ---------------------------------------------------------------------------
+const textEncoder = new TextEncoder();
 
-// Date fields that live inside practice/config/session/assessment records and
-// must be re-hydrated to Date instances before nested schema validation.
-const DATE_FIELDS = ['startedAt', 'completedAt', 'createdAt', 'updatedAt'] as const;
-
-// Serialized backups carry dates as ISO strings; restore them in place so the
-// nested schemas (which require z.date()) accept the record.
-function restoreDates(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(restoreDates);
-  if (!value || typeof value !== 'object') return value;
-  return Object.fromEntries(
-    Object.entries(value).map(([key, nested]) => [
-      key,
-      DATE_FIELDS.includes(key as (typeof DATE_FIELDS)[number]) && typeof nested === 'string'
-        ? new Date(nested)
-        : restoreDates(nested),
-    ])
+function compareIndexedDbOrder<T extends { id: string; completedAt: Date }>(a: T, b: T): number {
+  return (
+    b.completedAt.getTime() - a.completedAt.getTime() || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
   );
+}
+
+function canonicalizeBackupData(data: BackupData): BackupData {
+  return {
+    ...data,
+    measurements: [...data.measurements].sort(compareIndexedDbOrder),
+    assessments: [...data.assessments].sort(compareIndexedDbOrder),
+  };
 }
 
 // Compares data in place, because a phone may not have room for copies of years of pulse readings.
@@ -145,13 +134,18 @@ function isSameData(a: unknown, b: unknown): boolean {
   );
 }
 
-function byteLength(text: string): number {
-  return new TextEncoder().encode(text).length;
+// Compares two BackupData snapshots. IndexedDB stores (measurements and assessments)
+// read back in cursor order (completedAt DESC, id DESC), so compare them in that
+// canonical order while keeping localStorage array order strict.
+function isSameBackupData(a: BackupData, b: BackupData): boolean {
+  return isSameData(canonicalizeBackupData(a), canonicalizeBackupData(b));
 }
 
-// ---------------------------------------------------------------------------
+function byteLength(text: string): number {
+  return textEncoder.encode(text).length;
+}
+
 // Validation (pure). The person restoring sees these messages.
-// ---------------------------------------------------------------------------
 
 const NOT_A_BACKUP = 'This file isn’t a Breath in Flow backup. Your data was not changed.';
 const TOO_LARGE_TO_RESTORE =
@@ -166,14 +160,10 @@ function damagedRecord(kind: string, reason?: unknown): BackupRestoreError {
 }
 
 function validateRecord<T>(schema: SafeParseSchema<T>, raw: unknown, kind: string): T {
-  const parsed = schema.safeParse(restoreDates(raw));
+  const parsed = schema.safeParse(restoreDateFields(raw));
   if (!parsed.success) throw damagedRecord(kind, parsed.error);
   return parsed.data;
 }
-
-// ---------------------------------------------------------------------------
-// Coordinator
-// ---------------------------------------------------------------------------
 
 export interface BackupService {
   /** The JSON text of the backup file, in parts. Joining years of pulse readings could take more memory than a phone has. */
@@ -184,7 +174,6 @@ export interface BackupService {
 }
 
 export function createBackupService(repositories: BackupRepositories): BackupService {
-  // Reads every store.
   async function currentData(): Promise<BackupData> {
     const practice = repositories.practice.exportState();
     const preferences = repositories.preferences.exportState();
@@ -294,7 +283,6 @@ export function createBackupService(repositories: BackupRepositories): BackupSer
   }
 
   async function parseBackupFile(file: Blob): Promise<ParsedBackup> {
-    // Reject on declared size BEFORE reading a single byte of the file.
     if (file.size > MAX_BACKUP_BYTES) {
       throw new BackupRestoreError('validate', TOO_LARGE_TO_RESTORE);
     }
@@ -305,8 +293,6 @@ export function createBackupService(repositories: BackupRepositories): BackupSer
   async function restoreBackup(parsed: ParsedBackup): Promise<void> {
     const expected = parsed.data;
 
-    // --- SNAPSHOT: capture every store BEFORE any write. No writes have
-    // happened yet, so a snapshot failure needs no rollback. ---
     let original: BackupData;
     try {
       original = await currentData();
@@ -345,7 +331,7 @@ export function createBackupService(repositories: BackupRepositories): BackupSer
     const rollbackAndThrow = async (stage: BackupRestoreStage, reason: unknown): Promise<never> => {
       try {
         await rollback();
-        if (!isSameData(await currentData(), original)) {
+        if (!isSameBackupData(await currentData(), original)) {
           throw new BackupRestoreError(
             'rollback',
             'Rollback did not restore the original state.',
@@ -367,7 +353,6 @@ export function createBackupService(repositories: BackupRepositories): BackupSer
       );
     };
 
-    // --- WRITE: practice, preferences, last-config, then the atomic HRV replace. ---
     try {
       // Practice spans separate localStorage keys and may need compensation even
       // when the call throws. The remaining repositories guarantee atomic failure.
@@ -383,14 +368,13 @@ export function createBackupService(repositories: BackupRepositories): BackupSer
       return rollbackAndThrow('write', error);
     }
 
-    // --- VERIFY: read every store back and require it to match what we wrote. ---
     let readBack: BackupData;
     try {
       readBack = await currentData();
     } catch (error) {
       return rollbackAndThrow('verify', error);
     }
-    if (!isSameData(readBack, expected)) {
+    if (!isSameBackupData(readBack, expected)) {
       return rollbackAndThrow(
         'verify',
         new Error('Read-back verification did not match the restored backup.')
